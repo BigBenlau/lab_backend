@@ -21,7 +21,7 @@ Python 3.14／FastAPI／Pydantic／sqlite3，原生HTML／CSS／JavaScript管理
 | scripts/maintenance.py | 公開檔案安裝、固定設定白名單、缺檔、靜態備份／恢復及監測 |
 | scripts/prepare_initial_data.py | 明確將前端首次來源轉成CSV＋公開檔案bundle，不開資料庫 |
 | scripts/sync_contracts.py | 真實路由→OpenAPI→公開前端型別 |
-| admin_frontend/admin/ | index.html、app.js、style.css；七個功能頁共用API與表單 |
+| admin_frontend/admin/ | index.html、app.js、style.css；八個功能頁共用API與表單，個人主頁以可視化方式編輯既有成員簡介及照片 |
 
 閱讀一次請求：`public.py → Store.read → 公開白名單 → JSON`；寫入則是`content.py → Store.change(operation) → 交易內授權／版本／關聯／容量檢查 → 內容與審計一起提交`。回呼operation執行時已持寫鎖。
 

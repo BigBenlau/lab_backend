@@ -32,7 +32,7 @@ async function renderers() {
     localStorage: {getItem() {}, setItem() {}}, location: {hash: '#home'}, history: {replaceState() {}},
     window: {addEventListener() {}, scrollTo() {}}, navigator: {clipboard: {writeText: async () => {}}}});
   let code = fs.readFileSync(path.join(root, 'public_frontend/dist/lab.js'), 'utf8').replace(/^import .*;\n/gm, '').replace(/\nstart\(\);\s*$/, '');
-  vm.runInContext(code + '\nglobalThis.render={paperActions,paperLink,image,authors,photoStack,memberLink,home,people,publications,route,start,setData(value){data=baseData=value;}};', context);
+  vm.runInContext(code + '\nglobalThis.render={prose,paperActions,paperLink,image,authors,photoStack,memberLink,home,people,publications,route,start,setData(value){data=baseData=value;}};', context);
   context.render.setData({...base(), people: [], publications: []});
   return {render: context.render, element, context};
 }
@@ -192,4 +192,17 @@ test('首次固定設定讀取失敗仍可點 Retry 載入首頁', async t => {
   failed = false;
   await element('#retry').onclick();
   assert.doesNotMatch(element('#content').innerHTML, /could not be loaded/);
+});
+
+test('简介显示Markdown链接和粗体，保留列表且不会执行HTML或危险链接', async () => {
+  const {render} = await renderers();
+  const html = render.prose('Hello **Researcher**. [University](https://example.org/a_(b)).\n\n- **Privacy**\n- [Email](mailto:lab@example.org)');
+  assert.match(html, /<strong>Researcher<\/strong>/);
+  assert.match(html, /href="https:\/\/example.org\/a_\(b\)"/);
+  assert.match(html, /<ul><li><strong>Privacy<\/strong><\/li>/);
+  assert.match(html, /href="mailto:lab@example.org"/);
+  const unsafe = render.prose('<img src=x onerror=alert(1)> [Bad](javascript:alert(1)) [Secret](https://user:pass@example.org/)');
+  assert.doesNotMatch(unsafe, /<img|href="(?:javascript:|data:|https:\/\/user:)/);
+  assert.match(unsafe, /&lt;img/);
+  assert.match(unsafe, /Bad/);
 });

@@ -54,7 +54,7 @@ function harness({ hash = '', session = false, override = () => undefined } = {}
   const schemas = Object.fromEntries(['people', 'publications', 'assets']
     .map((key) => [key, { type: 'object', properties: {} }]));
   const fallback = (url) => {
-    if (url.endsWith('/session')) return session ? reply(identity) : reply({ detail: '需登入' }, 401);
+    if (url.endsWith('/session')) return session ? reply(identity) : reply({ detail: '需登录' }, 401);
     if (url.endsWith('/login')) return reply(identity);
     if (url.endsWith('/schema')) return reply(schemas);
     if (url.endsWith('/references')) return reply({ people: [], publications: [], assets: [] });
@@ -71,13 +71,13 @@ function harness({ hash = '', session = false, override = () => undefined } = {}
     window: { addEventListener: (name, fn) => { events[name] = fn; } },
     fetch: async (url, options) => { calls.push({ url, options }); return await (override(url, options) ?? fallback(url)); },
     FormData: class extends Map { constructor(form) { super(form.querySelectorAll('input').map((input) => [input.getAttribute('name'), input.value])); } },
-    confirm: () => true, structuredClone, console,
+    confirm: () => true, structuredClone, console, URL,
   });
   vm.runInContext(script, context);
   return { context, nodes, calls, location, events, state: () => vm.runInContext('state', context) };
 }
 
-// 透過真實 submit 事件進入登入流程，確認表單欄位與 JSON 請求一致。
+// 透过真实 submit 事件进入登录流程，确认表单字段与 JSON 请求一致。
 async function login(app) {
   for (const [key, value] of Object.entries({ login: 'tester', password: 'example-password' })) {
     app.nodes['login-form'].querySelector(`[name=${key}]`).value = value;
@@ -85,7 +85,7 @@ async function login(app) {
   await app.nodes['login-form'].emit('submit');
 }
 
-test('匿名只能看到登入頁，登入成功後可切換全部管理功能', async () => {
+test('匿名只能看到登录页，登录成功后可切换全部管理功能', async () => {
   const app = harness(); await settle();
   assert.equal(app.nodes['admin-shell'].hidden, true);
   assert.equal(app.nodes['login-page'].hidden, false);
@@ -95,9 +95,9 @@ test('匿名只能看到登入頁，登入成功後可切換全部管理功能',
   await login(app);
   assert.equal(app.nodes['admin-shell'].hidden, false);
   assert.equal(app.nodes['login-page'].hidden, true);
-  assert.match(app.nodes.workspace.textContent, /管理總覽/);
-  assert.equal(app.nodes.navigation.querySelectorAll('a').length, 7);
-  for (const page of ['people', 'publications', 'assets', 'users', 'audit', 'account']) {
+  assert.match(app.nodes.workspace.textContent, /管理总览/);
+  assert.equal(app.nodes.navigation.querySelectorAll('a').length, 8);
+  for (const page of ['profile', 'people', 'publications', 'assets', 'users', 'audit', 'account']) {
     await app.context.navigate(page);
     assert.equal(app.location.hash, `#/${page}`);
     if (page === 'users') assert.match(app.nodes.workspace.textContent, /Second Admin · second/);
@@ -109,25 +109,25 @@ test('匿名只能看到登入頁，登入成功後可切換全部管理功能',
   assert.equal(sent.options.cache, 'no-store');
 });
 
-test('帳號或密碼錯誤不顯示管理頁，也不載入管理資料', async () => {
+test('账号或密码错误不显示管理页，也不载入管理资料', async () => {
   const app = harness({ override: (url) => url.endsWith('/login') ? reply({ detail: '帳號或密碼無效' }, 401) : undefined });
   await settle(); await login(app);
   assert.equal(app.nodes['admin-shell'].hidden, true);
-  assert.match(app.nodes['login-error'].textContent, /無效/);
+  assert.match(app.nodes['login-error'].textContent, /无效/);
   assert.equal(app.state().user, null);
   assert.equal(app.calls.some((call) => call.url.includes('/admin/')), false);
   assert.equal(app.nodes['login-form'].querySelector('[name=password]').value, '');
 });
 
-test('既有 Session 重新整理後直接回到指定功能頁', async () => {
+test('既有 Session 重新整理后直接回到指定功能页', async () => {
   const app = harness({ hash: '#/publications', session: true }); await settle();
   assert.equal(app.location.hash, '#/publications');
   assert.equal(app.nodes['admin-shell'].hidden, false);
-  assert.match(app.nodes.workspace.textContent, /論文/);
+  assert.match(app.nodes.workspace.textContent, /论文/);
   assert.equal(app.calls.some((call) => call.url.endsWith('/login')), false);
 });
 
-test('慢速舊頁面回應不能覆蓋已切換的新頁面', async () => {
+test('慢速旧页面回应不能覆盖已切换的新页面', async () => {
   const pending = deferred();
   const app = harness({ session: true, override: (url) => url.endsWith('/content/people') ? pending.promise : undefined });
   await settle();
@@ -136,15 +136,15 @@ test('慢速舊頁面回應不能覆蓋已切換的新頁面', async () => {
   pending.resolve(reply({ items: [{ data: { id: 'p1', name: 'Old Member' }, version: 1 }] }));
   await old;
   assert.equal(app.location.hash, '#/publications');
-  assert.match(app.nodes.workspace.textContent, /論文/);
+  assert.match(app.nodes.workspace.textContent, /论文/);
   assert.doesNotMatch(app.nodes.workspace.textContent, /Old Member/);
 });
 
-test('Session 過期清空私人畫面，登出後舊請求也不能重新填入', async () => {
+test('Session 过期清空私人画面，登出后旧请求也不能重新填入', async () => {
   let expired = true;
   const pending = deferred();
   const app = harness({ session: true, override: (url) => url.endsWith('/content/people')
-    ? expired ? reply({ detail: '登入已過期' }, 401) : pending.promise : undefined });
+    ? expired ? reply({ detail: '登录已过期' }, 401) : pending.promise : undefined });
   await settle(); await app.context.navigate('people');
   assert.equal(app.nodes['admin-shell'].hidden, true);
   assert.equal(app.nodes.workspace.children.length, 0);
@@ -168,35 +168,35 @@ function fill(form, values) {
 }
 async function openNewUser(app) {
   await app.context.navigate('users');
-  await findButton(app.nodes.workspace, '新增管理員').emit('click');
+  await findButton(app.nodes.workspace, '新增管理员').emit('click');
   const form = app.nodes.workspace.querySelector('form');
   assert.equal(form.getAttribute('method'), 'post');
   fill(form, { displayName: 'Third Admin', login: 'third', password: 'long-new-password', confirmPassword: 'long-new-password' });
   return form;
 }
 
-test('新增帳戶直接送出帳密，確認密碼不一致不送出，重複帳戶錯誤保留輸入', async () => {
+test('新增账户直接送出帐密，确认密码不一致不送出，重复账户错误保留输入', async () => {
   let duplicate = true;
   const app = harness({ session: true, override: (url, options) => {
     if (url.endsWith('/users') && options.method === 'POST') return duplicate
-      ? reply({ detail: '登入名稱已存在' }, 409) : reply({ id: 'third' }, 201);
+      ? reply({ detail: '登录名称已存在' }, 409) : reply({ id: 'third' }, 201);
   } });
   await settle(); const form = await openNewUser(app);
   fill(form, { confirmPassword: 'mismatch' }); await form.emit('submit');
-  assert.match(form.textContent, /兩次密碼不一致/);
+  assert.match(form.textContent, /两次密码不一致/);
   assert.equal(app.calls.some((call) => call.options.method === 'POST'), false);
   fill(form, { confirmPassword: 'long-new-password' }); await form.emit('submit');
-  assert.match(form.textContent, /登入名稱已存在/);
+  assert.match(form.textContent, /登录名称已存在/);
   assert.equal(form.querySelector('[name=login]').value, 'third');
   duplicate = false; await form.emit('submit');
   const sent = app.calls.find((call) => call.options.method === 'POST');
   assert.deepEqual(JSON.parse(sent.options.body), { displayName: 'Third Admin', login: 'third', password: 'long-new-password' });
   assert.equal(sent.options.headers['X-CSRF-Token'], 'test-csrf');
   assert.equal(app.nodes.workspace.querySelector('[name=password]'), undefined);
-  assert.match(app.nodes.notice.textContent, /管理員已建立/);
+  assert.match(app.nodes.notice.textContent, /管理员已建立/);
 });
 
-test('新增帳戶的慢速回應在登出後不能重新顯示管理頁', async () => {
+test('新增账户的慢速回应在登出后不能重新显示管理页', async () => {
   const pending = deferred();
   const app = harness({ session: true, override: (url, options) => url.endsWith('/users') && options.method === 'POST' ? pending.promise : undefined });
   await settle(); const form = await openNewUser(app);
@@ -207,7 +207,7 @@ test('新增帳戶的慢速回應在登出後不能重新顯示管理頁', async
   assert.equal(app.state().user, null);
 });
 
-test('內容頁完成新增、帶版本更新與刪除，衝突保留輸入', async () => {
+test('内容页完成新增、带版本更新与删除，冲突保留输入', async () => {
   let row = null, conflict = true;
   const app = harness({ session: true, override: (url, options) => {
     if (url.endsWith('/schema')) return reply({ people: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' } } } });
@@ -216,7 +216,7 @@ test('內容頁完成新增、帶版本更新與刪除，衝突保留輸入', as
       row = { data: JSON.parse(options.body).data, version: 1 }; return reply(row, 201);
     }
     if (url === `/api/v1/admin/content/people/${row?.data.id}` && options.method === 'PUT') {
-      if (conflict) return reply({ detail: '版本衝突' }, 409);
+      if (conflict) return reply({ detail: '版本冲突' }, 409);
       row = { data: JSON.parse(options.body).data, version: 2 }; return reply(row);
     }
     if (url === `/api/v1/admin/content/people/${row?.data.id}?version=2` && options.method === 'DELETE') { row = null; return reply({ ok: true }); }
@@ -229,11 +229,11 @@ test('內容頁完成新增、帶版本更新與刪除，衝突保留輸入', as
   form = app.nodes.workspace.querySelector('form');
   form.querySelectorAll('input')[0].value = 'Changed';
   await form.emit('submit');
-  assert.match(form.textContent, /版本衝突/);
+  assert.match(form.textContent, /版本冲突/);
   assert.equal(form.querySelectorAll('input')[0].value, 'Changed');
   conflict = false; await form.emit('submit');
   await findButton(app.nodes.workspace, '返回列表').emit('click');
-  await findButton(app.nodes.workspace, '刪除').emit('click');
+  await findButton(app.nodes.workspace, '删除').emit('click');
   assert.equal(row, null);
   const writes = app.calls.filter((call) => ['POST', 'PUT', 'DELETE'].includes(call.options.method));
   assert.deepEqual(writes.map((call) => call.options.method), ['POST', 'PUT', 'PUT', 'DELETE']);
@@ -242,7 +242,7 @@ test('內容頁完成新增、帶版本更新與刪除，衝突保留輸入', as
   assert.ok(writes.every((call) => call.options.headers['X-CSRF-Token'] === 'test-csrf'));
 });
 
-test('帳戶狀態、審計翻頁及密碼變更均由功能頁呼叫 API', async () => {
+test('账户状态、审计翻页及密码变更均由功能页呼叫 API', async () => {
   const app = harness({ session: true, override: (url, options) => {
     if (url === '/api/v1/admin/users/second' && options.method === 'PATCH') return reply({ ok: true });
     if (url.includes('/audit')) return reply({ items: [], total: 101 });
@@ -250,10 +250,10 @@ test('帳戶狀態、審計翻頁及密碼變更均由功能頁呼叫 API', asyn
   } });
   await settle(); await app.context.navigate('users');
   const controls = app.nodes.workspace.querySelectorAll('input'); controls[1].checked = true;
-  await app.nodes.workspace.querySelectorAll('button').filter((el) => el.textContent === '儲存狀態')[1].emit('click');
+  await app.nodes.workspace.querySelectorAll('button').filter((el) => el.textContent === '保存状态')[1].emit('click');
   const patch = app.calls.find((call) => call.options.method === 'PATCH');
   assert.deepEqual(JSON.parse(patch.options.body), { active: true, version: 1 });
-  await app.context.navigate('audit'); await findButton(app.nodes.workspace, '下一頁').emit('click');
+  await app.context.navigate('audit'); await findButton(app.nodes.workspace, '下一页').emit('click');
   assert.ok(app.calls.some((call) => call.url === '/api/v1/admin/audit?offset=100'));
   await app.context.navigate('account');
   const form = app.nodes.workspace.querySelector('form');
@@ -265,7 +265,7 @@ test('帳戶狀態、審計翻頁及密碼變更均由功能頁呼叫 API', asyn
   assert.equal(app.nodes.workspace.children.length, 0);
 });
 
-test('成員表單展示反向論文，送出僅含可寫欄位，照片可設為 null', async () => {
+test('成员表单展示反向论文，送出仅含可写字段，照片可设为 null', async () => {
   const components = JSON.parse(fs.readFileSync(path.join(root, 'docs/admin-openapi.json'), 'utf8')).components.schemas;
   const schema = { ...components.Person, $defs: components };
   const record = { data: { id: 'amy', familyName: 'Chen', givenName: 'Amy', englishName: null, alumniSince: '2026-06', memberships: [{role: 'masters_student', isCurrent: false}], name: 'Amy Chen', publicationIds: ['paper-1'], portrait: null }, version: 1, created: {at: '2026-11-06T00:00:00Z', by: 'admin1'}, updated: {at: '2026-11-06T00:00:00Z', by: 'admin1'} };
@@ -276,7 +276,7 @@ test('成員表單展示反向論文，送出僅含可寫欄位，照片可設�
     if (url.endsWith('/content/people/amy') && options.method === 'PUT') return reply(record);
   }});
   await settle(); await app.context.navigate('people');
-  await app.nodes.workspace.querySelectorAll('button').find(b => b.textContent === '開啟').emit('click');
+  await app.nodes.workspace.querySelectorAll('button').find(b => b.textContent === '开启').emit('click');
   assert.match(app.nodes.workspace.textContent, /Linked Paper/);
   assert.doesNotMatch(app.nodes.workspace.textContent, /paper-1/);
   assert.match(app.nodes.workspace.textContent, /familyName/);
@@ -317,14 +317,14 @@ test('成員表單展示反向論文，送出僅含可寫欄位，照片可設�
   assert.equal(purpose.read(), 'group_photo');
 });
 
-test('畢業年月使用month欄位，原樣提交YYYY-MM並可清空為null', async () => {
+test('毕业年月使用month字段，原样提交YYYY-MM并可清空为null', async () => {
   const components = JSON.parse(fs.readFileSync(path.join(root, 'docs/admin-openapi.json'), 'utf8')).components.schemas;
   const schema = {...components.Person, $defs: components};
   const app = harness({session: true}); await settle();
   const control = app.context.field('alumniSince', schema.properties.alumniSince, null, schema);
   const input = control.box.querySelectorAll('input').find(i => i.attrs.type === 'month');
   const absent = control.box.querySelectorAll('input').find(i => i.attrs.type === 'checkbox');
-  assert.match(control.box.textContent, /畢業年月/);
+  assert.match(control.box.textContent, /毕业年月/);
   assert.equal(control.read(), null); assert.equal(input.disabled, true);
   absent.checked = false; await absent.emit('change'); input.value = '2026-06';
   assert.equal(input.disabled, false); assert.equal(control.read(), '2026-06');
@@ -337,7 +337,7 @@ test('畢業年月使用month欄位，原樣提交YYYY-MM並可清空為null', a
   assert.equal(existing.read(), '2024-02');
 });
 
-test('只有已填歷任身份的校友能送出畢業年月；衝突保留輸入供清空', async () => {
+test('只有已填历任身份的校友能送出毕业年月；冲突保留输入供清空', async () => {
   const components = JSON.parse(fs.readFileSync(path.join(root, 'docs/admin-openapi.json'), 'utf8')).components.schemas;
   const schema = {...components.Person, $defs: components};
   const past = {role: 'masters_student', isCurrent: false}, current = {role: 'alumni', isCurrent: true};
@@ -353,12 +353,12 @@ test('只有已填歷任身份的校友能送出畢業年月；衝突保留輸�
       }
     }});
     await settle(); await app.context.navigate('people');
-    await findButton(app.nodes.workspace, '開啟').emit('click');
+    await findButton(app.nodes.workspace, '开启').emit('click');
     const form = app.nodes.workspace.querySelector('form');
     await form.emit('submit');
     assert.equal(app.calls.some(c => c.options.method === 'PUT'), allowed);
     if (!allowed) {
-      assert.match(form.textContent, /只有已填身份且全部非現任/);
+      assert.match(form.textContent, /只有已填身份且全部非现任/);
       const month = form.querySelectorAll('input').find(i => i.attrs.type === 'month');
       assert.equal(month.value, '2026-06');
       // 明確選null後可保存原身份，不能靠隱藏欄位默默丟棄日期。
@@ -373,7 +373,7 @@ test('只有已填歷任身份的校友能送出畢業年月；衝突保留輸�
   }
 });
 
-test('新資產metadata表單與論文PDF欄位可編輯／設為null', async () => {
+test('新资产metadata表单与论文PDF字段可编辑／设为null', async () => {
   const components = JSON.parse(fs.readFileSync(path.join(root, 'docs/admin-openapi.json'), 'utf8')).components.schemas;
   const app = harness({session: true}); await settle();
   const assetRoot = {...components.Asset, $defs: components};
@@ -392,7 +392,7 @@ test('新資產metadata表單與論文PDF欄位可編輯／設為null', async ()
   absent.checked = true; await absent.emit('change'); assert.equal(pdf.read(), null);
 });
 
-test('儲存等待期間鎖定整份內容表單，失敗解鎖且保留輸入', async () => {
+test('保存等待期间锁定整份内容表单，失败解锁且保留输入', async () => {
   const pending = deferred();
   const app = harness({ session: true, override: (url, options) => {
     if (url.endsWith('/schema')) return reply({ people: {type: 'object', properties: {id: {type: 'string'}, givenName: {type: 'string'}}} });
@@ -413,7 +413,7 @@ test('儲存等待期間鎖定整份內容表單，失敗解鎖且保留輸入',
   assert.match(form.textContent, /Too large/);
 });
 
-test('帳戶表單先收集輸入再鎖定，請求失敗後解鎖', async () => {
+test('账户表单先收集输入再锁定，请求失败后解锁', async () => {
   const pending = deferred();
   const app = harness({session: true, override: (url, options) => url.endsWith('/users') && options.method === 'POST' ? pending.promise : undefined});
   await settle(); const form = await openNewUser(app);
@@ -423,4 +423,28 @@ test('帳戶表單先收集輸入再鎖定，請求失敗後解鎖', async () =>
   pending.resolve(reply({detail: 'Conflict'}, 409)); await submitted;
   assert.equal(form.querySelector('fieldset').disabled, false);
   assert.equal(form.querySelector('[name=login]').value, 'third');
+});
+
+test('个人主页可直接登录回到编辑入口，匿名不读取成员资料', async () => {
+  const app = harness({ hash: '#/profile' }); await settle();
+  assert.equal(app.calls.some(call => call.url.includes('/admin/')), false);
+  await login(app);
+  assert.equal(app.location.hash, '#/profile');
+  assert.match(app.nodes.workspace.textContent, /个人主页/);
+  assert.match(app.nodes.workspace.textContent, /请先在「成员与校友」建立成员资料/);
+});
+
+test('个人主页保存只替换简介和照片，保留完整成员字段与版本', async () => {
+  const app = harness(); await settle();
+  const record = {data: {id: 'synthetic-person', name: 'Synthetic Name', familyName: 'Name', givenName: 'Synthetic', title: 'Professor', bioMarkdown: 'Original', portrait: null, memberships: [{role: 'faculty', isCurrent: true}], links: [{label: 'Keep', url: 'https://example.org/'}], publicEmail: 'person@example.org', interests: ['Privacy'], alumniSince: null, publicationIds: ['paper-1']}, version: 7};
+  const portrait = {url: '/assets/new.jpg', metadata: {mimeType: 'image/jpeg', alt: 'New portrait', caption: null, credit: ''}};
+  const updated = app.context.profileUpdate(record, 'New **biography**', portrait);
+  const plain = JSON.parse(JSON.stringify(updated));
+  const expected = {...record.data, bioMarkdown: 'New **biography**', portrait};
+  delete expected.name; delete expected.publicationIds;
+  assert.deepEqual(plain, {data: expected, version: 7});
+  assert.equal(record.data.bioMarkdown, 'Original');
+  assert.equal(record.data.portrait, null);
+  for (const bad of ['javascript:alert(1)', 'data:text/html,unsafe', 'https://user:password@example.org/']) assert.equal(app.context.safeProfileLink(bad), '');
+  assert.equal(app.context.safeProfileLink('https://example.org/path'), 'https://example.org/path');
 });

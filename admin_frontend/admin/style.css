@@ -97,3 +97,43 @@ th { background: #e7eff3; font-size: .9rem; }
 .content-list th:last-child { width: 12rem; }
 .content-list td:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .content-list td:last-child { white-space: nowrap; }
+
+/* 個人首頁以可視化編輯及即時預覽呈現；手機改為上下排列。 */
+.profile-intro { max-width: 52rem; color: #536c79; }
+.profile-picker { width: 100%; max-width: 32rem; font-size: 1rem; }
+.profile-picker select { width: 100%; font-size: 1rem; }
+.profile-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(280px, .8fr); gap: 1.5rem; align-items: start; }
+.profile-editor-panel, .profile-preview-panel { min-width: 0; }
+.profile-editor-panel label, .profile-editor-panel input, .profile-editor-panel select { font-size: 1rem; }
+.profile-preview-panel { position: sticky; top: 1.5rem; }
+.profile-toolbar { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .65rem; }
+.profile-toolbar button { min-height: 2.75rem; margin: 0; font-size: 1rem; }
+.profile-richtext { min-height: 20rem; padding: 1rem; border: 1px solid #b5c8d0; border-radius: .5rem; background: white; color: #173846; font-size: 1rem; line-height: 1.7; overflow-wrap: anywhere; }
+.profile-richtext p { margin-bottom: .85rem; }
+.profile-richtext p:last-child { margin-bottom: 0; }
+.profile-richtext a { color: #155366; text-decoration: underline; text-underline-offset: 3px; }
+.profile-richtext strong, .profile-richtext b { font-weight: 700; }
+.profile-richtext:focus-visible { outline: 3px solid #c68b29; outline-offset: 3px; }
+.profile-richtext[contenteditable=false] { background: #f0f3f5; color: #637580; }
+.profile-preview { overflow: hidden; padding: 1.25rem; border: 1px solid #d0dce0; border-radius: .65rem; background: #333; color: white; font: 1rem/1.65 Georgia, "Times New Roman", serif; overflow-wrap: anywhere; }
+.profile-preview > h2, .profile-preview > h3 { margin: -1.25rem -1.25rem 1.25rem; padding: 2rem 1rem; background: white; color: #0f0f0f; text-align: center; font: 700 1.75rem/1.2 system-ui, sans-serif; }
+.profile-preview img { display: block; width: 100%; max-width: 240px; height: auto; margin: 0 auto 1.25rem; }
+.profile-preview p { margin: 0 0 1rem; }
+.profile-preview p:last-child { margin-bottom: 0; }
+.profile-preview a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.profile-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: 1.25rem; }
+.profile-actions button { margin: 0; font-size: 1rem; }
+.profile-dialog { width: min(480px, 90vw); max-height: 90vh; overflow: auto; padding: 0; border: 1px solid #b5c8d0; border-radius: .75rem; color: #193347; background: white; }
+.profile-dialog::backdrop { background: #12384a80; }
+.profile-dialog form { padding: 1.5rem; border: 0; border-radius: 0; }
+.profile-dialog label, .profile-dialog input, .profile-dialog button { font-size: 1rem; }
+.profile-dialog input { width: 100%; }
+@media (max-width: 1000px) {
+  .profile-grid { grid-template-columns: minmax(0, 1fr); }
+  .profile-preview-panel { position: static; }
+}
+@media (max-width: 720px) {
+  .profile-grid { gap: 1.25rem; }
+  .profile-richtext { padding: .85rem; }
+  .profile-dialog form { padding: 1.25rem; }
+}

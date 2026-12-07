@@ -20,11 +20,69 @@ function image(id, cls='', priority=false) {
   const a=asset(id), url=safeUrl(a?.url,true);
   return url ? `<img class="${cls}" src="${esc(url)}" alt="${esc(a.alt)}" ${priority?'fetchpriority="high"':'loading="lazy"'}>` : '';
 }
+// 只解析正文需要的粗体与链接；文本和属性分别跳脱，不接受原始 HTML。
+function inlineMarkdown(value, allowLinks = true) {
+  const text = String(value || '');
+  const punctuation = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
+  function closing(token, start) {
+    for (let i = start; i < text.length; i++) {
+      if (text[i] === '\\' && punctuation.test(text[i + 1] || '')) { i++; continue; }
+      if (text.startsWith(token, i)) return i;
+    }
+    return -1;
+  }
+  function safeLink(value) {
+    const raw = value.trim();
+    if (!raw || /[\u0000-\u0020\u007f]/.test(raw)) return '';
+    try {
+      const url = new URL(raw);
+      if (!['http:', 'https:', 'mailto:'].includes(url.protocol) || url.username || url.password) return '';
+      if (url.protocol === 'mailto:' && (!url.pathname || url.pathname.startsWith('//'))) return '';
+      return url.href;
+    } catch { return ''; }
+  }
+  let html = '', buffer = '';
+  const flush = () => { html += esc(buffer); buffer = ''; };
+  for (let i = 0; i < text.length;) {
+    if (text[i] === '\\' && punctuation.test(text[i + 1] || '')) {
+      buffer += text[i + 1]; i += 2; continue;
+    }
+    if (text.startsWith('**', i)) {
+      const end = closing('**', i + 2);
+      if (end > i + 2) {
+        flush(); html += `<strong>${inlineMarkdown(text.slice(i + 2, end), allowLinks)}</strong>`;
+        i = end + 2; continue;
+      }
+    }
+    if (allowLinks && text[i] === '[') {
+      const end = closing(']', i + 1);
+      if (end > i + 1 && text[end + 1] === '(') {
+        let cursor = end + 2, depth = 1, destination = '';
+        while (cursor < text.length && depth) {
+          const char = text[cursor++];
+          if (char === '\\' && punctuation.test(text[cursor] || '')) { destination += text[cursor++]; continue; }
+          if (char === '(') depth++;
+          if (char === ')' && --depth === 0) break;
+          if (char !== ')' || depth) destination += char;
+        }
+        if (!depth) {
+          flush(); const href = safeLink(destination), label = inlineMarkdown(text.slice(i + 1, end), false);
+          html += href ? `<a href="${esc(href)}" rel="noopener noreferrer">${label}</a>` : label;
+          i = cursor; continue;
+        }
+      }
+    }
+    buffer += text[i++];
+  }
+  flush();
+  return html;
+}
+
 // 只顯示段落、換行及清單；原始 HTML 一律跳脫，避免內容執行腳本。
 function prose(value) {
-  return String(value || '').split(/\n\s*\n/).filter(Boolean).map(block => block.split('\n').every(line=>line.startsWith('- ')) ? `<ul>${block.split('\n').map(line=>`<li>${esc(line.slice(2))}</li>`).join('')}</ul>` : `<p>${esc(block).replaceAll('\n','<br>')}</p>`).join('');
+  return String(value || '').split(/\n\s*\n/).filter(Boolean).map(block => block.split('\n').every(line=>line.startsWith('- ')) ? `<ul>${block.split('\n').map(line=>`<li>${inlineMarkdown(line.slice(2))}</li>`).join('')}</ul>` : `<p>${inlineMarkdown(block).replaceAll('\n','<br>')}</p>`).join('');
 }
-const heading = (title,description='',kicker=data.siteSettings.name.replace(/\s+Lab$/i,'')) => `<header class="page-heading">${kicker?`<p class="eyebrow">${esc(kicker)}</p>`:''}<h1>${esc(title)}</h1>${description?`<p>${esc(description)}</p>`:''}</header>`;
+const heading = (title,description='',kicker=data?.siteSettings?.name?.replace(/\s+Lab$/i,'')||'CASINO') => `<header class="page-heading">${kicker?`<p class="eyebrow">${esc(kicker)}</p>`:''}<h1>${esc(title)}</h1>${description?`<p>${esc(description)}</p>`:''}</header>`;
 // 固定品牌名稱來自後端設定；文字仍先跳脫。
 const fullName = value => esc(value);
 function paperPage(p) {

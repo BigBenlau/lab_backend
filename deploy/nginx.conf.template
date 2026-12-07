@@ -112,6 +112,12 @@ http {
         }
         # 不代理公開API或內部探測；管理靜態檔與官網根目錄分開。
         location /api/ { return 404; }
+        # 個人主頁編輯器只預覽已公開的圖片，沿用同一份唯讀資源目錄。
+        location ~* ^/assets/.+\.(svg|png|jpe?g|webp)$ {
+            disable_symlinks on;
+            root /srv/public;
+            try_files $uri =404;
+        }
         location / {
             root /srv/admin;
             try_files $uri $uri/ =404;
