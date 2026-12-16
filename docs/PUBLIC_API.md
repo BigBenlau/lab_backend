@@ -40,6 +40,8 @@
 
 ## 頁面與資料規則
 
+成员列表与详情直接显示各自的 `title`，保留原文或空字符串。不要根据英文名、姓名或校友身份推断职衔。
+
 | 頁面 | 對應資料與顯示 |
 |---|---|
 | 首頁 | assets回全部metadata.purpose=group_photo的合照，保留入庫順序；前端不再維護固定ID清單。recentPublications回入庫倒序前三篇的標題、年份、類型與會議資訊；counts.publications為全站論文數。 |

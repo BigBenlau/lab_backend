@@ -147,6 +147,19 @@ test('首頁保留全部合照且不顯示近期論文，英文名可空且不�
   }
 });
 
+test('同英文名校友的职衔来自各自记录，列表和详情都保留空值与原文', async () => {
+  const {pageData} = await api;
+  for (const englishName of ['Molly','Brian']) {
+    const rows=['Research Associate',''].map((title,i)=>person({id:'example'+i, englishName, title,
+      memberships:[{role:'research_assistant', isCurrent:false}]}));
+    assert.deepEqual(pageData(base(),'member',null,rows).people.map(p=>p.title),rows.map(p=>p.title));
+    for (const row of rows) {
+      const detail=pageData(base(),'member',row.id,{person:row,publications:[]});
+      assert.equal(detail.people[0].title,row.title);
+    }
+  }
+});
+
 test('校友年月在列表和個人頁一致；空身份不誤判校友；保留API人名排序', async () => {
   const {pageData} = await api, {render, element} = await renderers();
   const alum = person({memberships: [{role: 'student', isCurrent: false}], alumniSince: '2025-06'});

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from contextlib import contextmanager
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
@@ -23,7 +24,7 @@ from lab_backend.cli import atomic_json, backup_job, backup_state, content_hash,
 from lab_backend.config import Config
 from pydantic import Field
 from lab_backend.models import Id, Link, Model, MODELS, Short, data_only, empty_state, new_metadata, now, validate_state
-from lab_backend.store import Store, exclusive_lock, json_loads, read_file, sync_dir, validate_capacity, write_new
+from lab_backend.store import Store, StoreError, exclusive_lock, json_loads, read_file, sync_dir, validate_capacity, write_new
 
 MAX_STATIC_FILE = 256 * 1024 * 1024
 MAX_STATIC_TOTAL = 10 * 1024 * 1024 * 1024
@@ -33,7 +34,9 @@ MANAGED_PATH = re.compile(r'assets/(?:(?:portraits|groups|images)/[0-9a-f]{32}\.
 # 月份最長 31 天，額外預留 1 天供排程完成。
 DEFAULT_MAX_BACKUP_HOURS = 32 * 24
 MAX_SITE_FILE = 1024 * 1024
-STATIC_SUFFIXES = {'.svg', '.png', '.jpg', '.jpeg', '.webp', '.pdf'}
+MEDIA_TYPES = {'.pdf': 'application/pdf', '.webp': 'image/webp', '.png': 'image/png',
+               '.jpeg': 'image/jpeg', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml'}
+STATIC_SUFFIXES = set(MEDIA_TYPES)
 
 
 class SiteSettings(Model):
@@ -125,13 +128,34 @@ def is_asset_link(url):
     return not (parsed.scheme or parsed.netloc) and parsed.path.removeprefix('./').lstrip('/').startswith('assets/')
 
 
+def media_url(resource, row):
+    """照片、论文和普通资产分别由所属记录维护，个人链接不当作头像。"""
+    if not row:
+        return None
+    if resource == 'people':
+        return (row.get('portrait') or {}).get('url')
+    return row['pdfPath'] if resource == 'publications' else row['url']
+
+
+def linked_assets(resource, row):
+    """个人链接中的简历等同站文件同样需要保留，但不能要求它们必须是图片。"""
+    if resource == 'people':
+        for index, link in enumerate(row['links']):
+            if is_asset_link(link['url']):
+                yield ['links', index, 'url'], link['url']
+    elif resource == 'publications' and is_asset_link(row['sourceUrl']):
+        yield ['sourceUrl'], row['sourceUrl']
+
+
 def content_links(state):
-    """SQLite、首次轉換及缺檔檢查共用三類內容的檔案引用規則。"""
-    return ([a['url'] for a in state['assets']]
-            + [p['portrait']['url'] for p in state['people'] if p['portrait']]
-            + [p['pdfPath'] for p in state['publications'] if p['pdfPath']]
-            + [link['url'] for p in state['people'] for link in p['links'] if is_asset_link(link['url'])]
-            + [p['sourceUrl'] for p in state['publications'] if is_asset_link(p['sourceUrl'])])
+    """导入、缺档检查和回收共用同一组引用，避免漏掉只在个人链接中使用的文件。"""
+    links = []
+    for resource in ('assets', 'people', 'publications'):
+        for row in state[resource]:
+            if url := media_url(resource, row):
+                links.append(url)
+            links.extend(url for _, url in linked_assets(resource, row))
+    return links
 
 
 def copy_public(root, target, files):
@@ -160,13 +184,16 @@ def install_public(store, source, apply=False):
         if target.exists() or target.is_symlink() or source.is_symlink():
             raise ValueError('只允許首次安裝到不存在的 public 目錄')
         root = source.resolve(strict=True)
-        check_site(root, load_site(root), store.read())
+        rows = store.read(tuple(MODELS))
+        check_site(root, load_site(root), rows)
+        check_content_media(root, rows)
         files = static_files(root)
         if apply:
             pending = store.root / ('.public-' + uuid.uuid4().hex)
             try:
                 copy_public(root, pending, files)
-                check_site(pending, load_site(pending), store.read())
+                check_site(pending, load_site(pending), rows)
+                check_content_media(pending, rows)
                 for folder, _, _ in os.walk(pending, topdown=False):
                     sync_dir(Path(folder))
                 pending.rename(target)
@@ -220,10 +247,105 @@ def checked_file(root, relative):
     return path
 
 
-def check_files(store, web_root):
-    """離線查SQLite中的本地圖片／PDF；外部URL只列為未驗證，不發送請求。"""
+class MediaFileError(ValueError):
+    """只带表单字段位置，便于后台指出具体链接。错误中不包含用户填写的网址。"""
+    code = 'file_missing'
+
+    def __init__(self, message, *, field=None):
+        super().__init__(message)
+        self.field = field
+
+
+class MediaTypeError(MediaFileError):
+    """文件用途或文件头不匹配，与缺档分开报告。"""
+    code = 'file_type'
+
+
+def media_header_matches(suffix, head):
+    """仅识别已处理文件的类型，不在写锁内解码整张图片或重做上传安全检查。"""
+    if suffix == '.pdf':
+        return head.startswith(b'%PDF-')
+    if suffix == '.webp':
+        return head.startswith(b'RIFF') and head[8:12] == b'WEBP'
+    if suffix == '.png':
+        return head.startswith(b'\x89PNG\r\n\x1a\n')
+    if suffix in ('.jpg', '.jpeg'):
+        return head.startswith(b'\xff\xd8\xff')
+    if suffix == '.svg':
+        # 旧静态 SVG 可以含 XML 声明和注释。只读根元素，不解析实体或下载外部资源。
+        from defusedxml import ElementTree
+        try:
+            _, root = next(ElementTree.iterparse(io.BytesIO(head), events=('start',)))
+            return root.tag in ('svg', '{http://www.w3.org/2000/svg}svg')
+        except (ElementTree.ParseError, ValueError, LookupError, StopIteration):
+            return False
+    return False
+
+
+def check_media(web, resource, row, *, source=None):
+    """主文件和附带链接分别核对。暂存上传只对应主文件，不能用它替其他链接通过验证。"""
+    for field, link in linked_assets(resource, row):
+        try:
+            check_local_media(web, local_asset(link))
+        except MediaTypeError:
+            raise MediaTypeError('链接中的文件类型不匹配', field=field) from None
+        except (ValueError, OSError):
+            raise MediaFileError('链接中的文件不存在或不可读', field=field) from None
+    url = media_url(resource, row)
+    if not url:
+        return
+    relative = local_asset(url)
+    metadata = row.get('metadata', {})
+    pdf = resource == 'publications' or metadata.get('mimeType') == 'application/pdf'
+    if relative is None:
+        # 外部链接不发请求。头像和合照拒绝明确的 PDF 地址，普通链接允许任意网页。
+        path = urllib.parse.urlsplit(urllib.parse.unquote(url)).path
+        if (resource == 'people' or metadata.get('purpose') == 'group_photo') and path.lower().endswith('.pdf'):
+            raise MediaTypeError('照片不能引用 PDF')
+        return
+    check_local_media(web, relative, pdf=pdf, source=source)
+
+
+def check_local_media(web, relative, *, pdf=None, source=None):
+    """pdf 为 None 时允许图片和文档。新文件取转换结果，改名或恢复读取原文件。"""
+    suffix = Path(relative).suffix.lower()
+    if suffix not in MEDIA_TYPES or (pdf is not None and pdf != (suffix == '.pdf')):
+        raise MediaTypeError('文件后缀与用途不符')
+    if web is None:  # 首次 CSV 导入尚未安装文件，随后由 install_public 核实。
+        return
+    if isinstance(source, bytes):
+        head = source[:8192]
+    else:
+        path = source if source is not None else checked_file(web, relative)
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as handle:
+            head = handle.read(8192)
+    if not media_header_matches(suffix, head):
+        raise MediaTypeError('文件头与后缀不符')
+
+
+def check_content_media(web, rows):
+    """首次来源和安装后的实际副本都需符合相同的媒体用途要求。"""
+    for resource in MODELS:
+        for row in rows[resource]:
+            check_media(web, resource, row)
+
+
+def check_files(store, web_root, *, verify_types=False):
+    """手动检查可找出历史类型错误。恢复旧备份沿用原有完整性要求，不改写旧数据。"""
     root = web_root.resolve(strict=True)
-    return file_report(root, store.read())
+    state = store.read(tuple(MODELS))
+    report = file_report(root, state)
+    if verify_types and not report['missing']:
+        invalid = {}
+        for resource in MODELS:
+            for row in state[resource]:
+                try:
+                    check_media(root, resource, row)
+                except MediaTypeError:
+                    invalid[resource] = invalid.get(resource, 0) + 1
+        if invalid:
+            report.update(ok=False, invalidTypes=invalid)
+    return report
 
 
 def file_report(root, state):
@@ -585,6 +707,13 @@ def monitor(store, probe, min_free=256*1024*1024, max_backup_hours=DEFAULT_MAX_B
         free = min(shutil.disk_usage(path.parent).free for path in (store.content_path, store.admin_path))
         if free < min_free: alerts.append({'code': 'LOW_DISK', 'freeBytes': free})
         try:
+            with store.connection(content=False) as conn:
+                _, audit_bytes = store.audit_capacity(conn)
+            if audit_bytes is not None:
+                alerts.append({'code': 'AUDIT_CAPACITY', 'bytes': audit_bytes})
+        except StoreError:
+            alerts.append({'code': 'AUDIT_STATUS_UNAVAILABLE'})
+        try:
             jobs = backup_state(store)
             if jobs.get('snapshot', {}).get('ok') is False:
                 alerts.append({'code': 'BACKUP_FAILED_OR_MISSING', 'kind': 'snapshot'})
@@ -649,7 +778,7 @@ def main():
                              expected_version=args.expected_version, apply=args.apply)
         elif args.command == 'rebuild-site': result = rebuild_site(store, args.document, args.assets_root, args.apply)
         elif args.command == 'install-public': result = install_public(store, args.source, args.apply)
-        elif args.command == 'check-files': result = check_files(store, args.web_root)
+        elif args.command == 'check-files': result = check_files(store, args.web_root, verify_types=True)
         elif args.command == 'backup-static':
             manifest = backup_static(store, args.web_root, args.output, args.version, args.database_backup)
             result = {'ok': True, 'version': manifest['version'], 'files': len(manifest['files'])}

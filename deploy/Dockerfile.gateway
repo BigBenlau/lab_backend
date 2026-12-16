@@ -5,19 +5,21 @@ COPY admin_frontend/admin /srv/admin
 COPY public_frontend/deliverables/logo/casino-symbol.svg /srv/admin/casino-symbol.svg
 COPY public_frontend/dist/lab.html /srv/code/index.html
 COPY public_frontend/dist/lab.js public_frontend/dist/api.js public_frontend/dist/lab.css public_frontend/dist/gold.css /srv/code/
+# 与官网数据卷分开。根白名单只传递个人站的公开文件。
+COPY personal_frontend/dist/ /srv/personal/
 COPY deploy/nginx.conf.template /etc/lab/nginx.conf.template
 COPY deploy/acme-stream.conf /etc/lab/acme-stream.conf
 COPY deploy/https-redirect.conf /etc/lab/https-redirect.conf
 COPY deploy/gateway-entrypoint.sh /etc/lab/entrypoint.sh
 # 程式與設定保留root擁有、讓執行帳戶可讀；腳本由/bin/sh讀取，不需執行位元。
 RUN chmod 0755 /srv /etc/nginx \
-    && find /srv/admin /srv/code /etc/lab -type d -exec chmod 0755 {} + \
-    && find /srv/admin /srv/code /etc/lab -type f -exec chmod 0644 {} +
+    && find /srv/admin /srv/code /srv/personal /etc/lab -type d -exec chmod 0755 {} + \
+    && find /srv/admin /srv/code /srv/personal /etc/lab -type f -exec chmod 0644 {} +
 USER 10001:10001
 # 在构建时确认图片预览所需的会话校验模块和静态目录权限，不读取运行中的数据或凭证。
 RUN nginx -V 2>&1 | grep -q -- '--with-http_auth_request_module' \
     && test -x /etc/nginx && test -x /srv/code && test -x /srv/admin && test -x /etc/lab \
-    && for file in /etc/nginx/mime.types /etc/lab/* /srv/code/* /srv/admin/*; do \
+    && for file in /etc/nginx/mime.types /etc/lab/* /srv/code/* /srv/admin/* /srv/personal/index.html /srv/personal/styles.css /srv/personal/assets/*.jpg /srv/personal/assets/fonts/*.woff2 /srv/personal/assets/fonts/fonts.css; do \
          test -r "$file" || exit 1; \
        done \
     && printf '%s\n' 'pid /tmp/nginx.pid; error_log stderr; events {} include /etc/lab/acme-stream.conf;' > /tmp/check-stream.conf \

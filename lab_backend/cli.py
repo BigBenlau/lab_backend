@@ -5,7 +5,7 @@ import getpass
 import hashlib
 import json
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import io
 import os
 from pathlib import Path
@@ -17,12 +17,17 @@ from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from .config import Config
-from .models import FILES, MODELS, new_metadata, validate_state
+from .models import FILES, MODELS, blank_content_field, new_metadata, now, validate_state
 from .auth import NewLocalUser, audit, build_user, strong_password
-from .store import (DB_VERSION, Store, decode_csv, encode_csv, exclusive_lock, json_loads,
+from .store import (DB_VERSION, PendingMedia, Store, decode_csv, encode_csv, exclusive_lock, json_loads,
                     read_file, write_new, validate_capacity, sync_dir)
 
 BACKUP_MAGIC = f'LABSQL{DB_VERSION}\0'.encode()
+SNAPSHOT_LOCK_SECONDS = 10
+
+
+class ImportRowError(ValueError):
+    """仅向操作者显示固定表名、数据序号和受控原因，不回显单元格、路径或个人资料。"""
 
 
 def operator():
@@ -71,7 +76,14 @@ def local_admin(store, recover=False):
 
 def import_csv(store, directory: Path, apply=False):
     """離線整批新增內容；預設只預覽，套用時重新驗證。"""
+    from scripts.maintenance import MediaTypeError, check_media
     with store.maintenance():
+        # 首次初始化先导 CSV、后安装静态文件。安装时会对完整目录再次核对文件头。
+        web = store.root / 'public'
+        try:
+            web.lstat()
+        except FileNotFoundError:
+            web = None
         if not directory.is_dir() or directory.is_symlink():
             raise ValueError('請指定含內容 CSV 的普通目錄')
         allowed = {FILES[k]: k for k in MODELS}
@@ -89,14 +101,27 @@ def import_csv(store, directory: Path, apply=False):
             for resource, rows in incoming.items():
                 ids = {r['id'] for r in state[resource]}
                 batch_ids = set()
-                for raw in rows:
-                    data = MODELS[resource].model_validate(raw).model_dump()
+                # 介绍等字段可能跨多行，按 CSV 数据记录计数，表头不计入序号。
+                for position, raw in enumerate(rows, 1):
+                    location = f'{FILES[resource]} 第 {position} 条数据'
+                    try:
+                        data = MODELS[resource].model_validate(raw).model_dump()
+                    except ValueError:
+                        raise ImportRowError(f'{location}未通过字段校验') from None
                     if data['id'] in batch_ids:
-                        raise ValueError('同批 CSV 有重複 ID')
+                        raise ImportRowError(f'{location}与本批较早的记录 ID 重复')
                     batch_ids.add(data['id'])
                     if data['id'] in ids:
                         counts['skipped'] += 1
                         continue
+                    if field := blank_content_field(resource, data):
+                        raise ImportRowError(f'{location}的 {field} 不能只有空白')
+                    try:
+                        check_media(web, resource, data)
+                    except MediaTypeError:
+                        raise ImportRowError(f'{location}的文件类型、后缀或用途不匹配') from None
+                    except (ValueError, OSError):
+                        raise ImportRowError(f'{location}的本地文件引用无效、缺失或不可读') from None
                     state[resource].append({**data, **new_metadata(operator())})
                     counts['added'] += 1
             audit(state, operator(), 'content.import', f"added={counts['added']};skipped={counts['skipped']}")
@@ -152,37 +177,42 @@ def backup_state(store):
     return data
 
 
+def record_backup(store, kind, entry):
+    """未能取得文件锁也要报告。独立的短锁保护状态读改写，不覆盖其他任务的新结果。"""
+    private = store.admin_path.parent
+    with exclusive_lock(private / 'backup-status.lock', create=True, timeout=2):
+        state = backup_state(store)
+        entry['finishedAt'] = now()
+        entry['lastSuccessAt'] = entry['finishedAt'] if entry['ok'] else state.get(kind, {}).get('lastSuccessAt')
+        if kind == 'snapshot' and entry['ok']:
+            # 完整版本交付后，才原子更新数据库和静态文件的配对状态。
+            for part in ('database', 'static'):
+                state[part] = {**entry.pop(part), 'version': entry['version'], 'at': entry['at'],
+                               'ok': True, 'lastSuccessAt': entry['lastSuccessAt']}
+        state[kind] = entry
+        atomic_json(private / 'backup-status.json', state)
+
+
 @contextmanager
 def backup_job(store, kind, version):
-    """記錄成功與失敗；排程可檢查上次成功時間，不依賴終端輸出。"""
-    from .models import now
+    """只重试月快照取得锁的步骤。开始生成版本后绝不重放写入。"""
     if not version or len(version) > 100 or not version.isascii() or not all(c.isalnum() or c in '._-' for c in version):
         raise ValueError('備份版本須為1–100字元的英數字、點、底線或連字號')
-    # 与内容写入共用同一把锁，跨越 yield 覆盖整个备份过程，确保文件和数据库对应。
-    # 如果上次操作中断，先由管理服务核对审计记录并完成恢复，避免备份到不完整的版本。
-    with exclusive_lock(store.admin_path.parent / 'backup.lock', create=True):
-        state = backup_state(store)
-        prior = state.get(kind, {})
-        entry = {'version': version, 'at': now(), 'ok': False, 'lastSuccessAt': prior.get('lastSuccessAt')}
+    entry = {'version': version, 'at': now()}
+    with ExitStack() as locks:
         try:
-            if (store.admin_path.parent / 'upload-journal' / 'pending.json').exists():
-                raise ValueError('文件操作尚未恢复，请先启动管理服务完成恢复')
+            timeout = SNAPSHOT_LOCK_SECONDS if kind == 'snapshot' else 0
+            locks.enter_context(exclusive_lock(store.admin_path.parent / 'backup.lock', create=True, timeout=timeout))
+            backup_state(store)  # 状态损坏时不得继续发布新版本。
+            store.require_media_settled()
             yield entry
         except Exception as exc:
-            entry['errorType'] = type(exc).__name__
-            state[kind] = entry
-            atomic_json(store.admin_path.parent / 'backup-status.json', state)
             print('ALERT backup_failed kind=' + kind, file=sys.stderr)
+            record_backup(store, kind, {'version': version, 'at': entry['at'], 'ok': False,
+                                        'errorType': type(exc).__name__})
             raise
         else:
-            entry.update(ok=True, lastSuccessAt=now())
-            if kind == 'snapshot':
-                # 三個檔案同時交付後才更新監測所讀的兩個狀態。
-                for part in ('database', 'static'):
-                    state[part] = {**entry.pop(part), 'version': version, 'at': entry['at'],
-                                   'ok': True, 'lastSuccessAt': entry['lastSuccessAt']}
-            state[kind] = entry
-            atomic_json(store.admin_path.parent / 'backup-status.json', state)
+            record_backup(store, kind, {**entry, 'ok': True})
 
 
 def backup(store, output: Path, version=None):
@@ -273,7 +303,7 @@ def prune_audit(store, output: Path, keep_days=90):
 
 
 def main():
-    """解析離線子指令；錯誤只顯示類型，避免洩漏憑證輸入。"""
+    """解析离线子命令。仅展示已脱敏的维护提示，其余错误只显示类型。"""
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('init')
@@ -314,6 +344,9 @@ def main():
                 for resource in MODELS:
                     write_new(args.directory / FILES[resource], encode_csv(resource, [], private=False).encode('utf-8'))
                 print('已產生空標頭模板，未匯入內容。')
+    except (PendingMedia, ImportRowError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     except Exception as exc:
         # 不列出 traceback/原始驗證輸入，以免 CLI 將 passwordHash 或密鑰寫到日誌。
         print(f'操作失敗（{type(exc).__name__}）。檢查輸入、格式、權限、密碼及服務是否已停止。', file=sys.stderr)

@@ -299,6 +299,22 @@ META = {'_version': 1}
 ROW_LIMITS = {'assets': 1000, 'users': 1000}
 
 
+def blank_content_field(resource, data):
+    """只检查新写入的必填文字。读取历史记录与恢复快照时保留原文。"""
+    if resource == 'people':
+        for field in ('familyName', 'givenName'):
+            if not data[field].strip():
+                return field
+        if any(not link['label'].strip() for link in data['links']):
+            return 'links'
+    elif resource == 'publications':
+        if not data['title'].strip():
+            return 'title'
+        if any(not author['name'].strip() for author in data['authors']):
+            return 'authors'
+    return None
+
+
 def new_metadata(actor: str = 'system') -> dict:
     """API／CSV 新增共用一次時間取樣，避免兩個紀錄分別組裝而遺漏。"""
     stamp = ChangeStamp(at=now(), by=actor).model_dump()

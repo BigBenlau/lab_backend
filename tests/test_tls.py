@@ -6,6 +6,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.serialization import Encoding, load_pem_private_key
 
 
 class CertificateTests(unittest.TestCase):
@@ -43,7 +48,9 @@ class CertificateTests(unittest.TestCase):
 echo "lab $*" >> "$TEST_ROOT/trace"
 case "$1" in
   ps) [ "${OFFLINE:-0}" = 1 ] || echo gateway ;;
-  exec) exit 0 ;;
+  exec)
+    case "$*" in *"server_name www.ye.wang;"*) [ "${OLD_GATEWAY:-0}" = 0 ] || exit 1 ;; esac
+    exit 0 ;;
   *) exit 90 ;;
 esac
 ''')
@@ -111,7 +118,7 @@ exec ''' + shlex.quote(self.openssl) + ' "$@"')
         journal = self.journal.read_text()
         for secret in ('ops@example.org', '/state/accounts/', 'sensitive-output-from-lego', 'PRIVATE KEY'):
             self.assertNotIn(secret, journal + result.stdout + result.stderr)
-        for secret in (str(self.root), self.ip, *self.domains, 'Fingerprint', '.key', '.pem'):
+        for secret in (str(self.root), self.ip, *self.domains, 'www.ye.wang', 'Fingerprint', '.key', '.pem'):
             self.assertNotIn(secret, journal)
         calls = self.trace.read_text()
         self.assertNotRegex(calls, r'lab (stop|restart|up|start) ')
@@ -121,7 +128,11 @@ exec ''' + shlex.quote(self.openssl) + ' "$@"')
         """只允许固定事件与证书的 UTC 到期时间。检查顺序、优先级及是否重记。"""
         expected = []
         for event in events:
-            priority = 'daemon.err' if event.startswith('FAILED ') else 'daemon.info'
+            priority = 'daemon.info'
+            if event.startswith(('FAILED ', 'CERT_EXPIRED ', 'CERT_UNREADABLE ')):
+                priority = 'daemon.err'
+            elif event.startswith('CERT_EXPIRING '):
+                priority = 'daemon.warning'
             if event in ('CHECK_OK', 'INSTALL_SUCCESS', 'REPAIR_SUCCESS', 'RENEW_SUCCESS'):
                 expiry = subprocess.check_output(
                     [self.openssl, 'x509', '-in', self.mounts[0] / 'cert.pem', '-noout',
@@ -175,6 +186,55 @@ exec ''' + shlex.quote(self.openssl) + ' "$@"')
         self.invoke('renew')
         self.assert_events('CHECK_OK')
 
+    def test_personal_dns_cutover_and_automatic_renewal(self):
+        """部署不改变续期目标。扩展失败不阻断旧站，成功后原来的 cron 续签全部名称。"""
+        old = self.candidate(self.sans)
+        self.invoke('issue', OFFLINE='1')
+        self.assertNotIn('www.ye.wang', self.invoke('renew'))
+        self.assertNotIn('docker run', self.invoke('renew', '--add-www', OLD_GATEWAY='1', success=False))
+        self.assert_events('FAILED stage=gateway')
+        self.invoke('renew', '--add-www', FAIL_ISSUE='1', success=False)
+        self.assert_events('RENEW_STARTED', 'FAILED stage=issuance')
+        # 缺少 www 的证书不能通过五项检查，也不能覆盖旧站缓存。
+        self.invoke('renew', '--add-www', success=False)
+        self.assertNotIn('docker run', self.invoke('renew'))
+        expanded = self.sans + ['DNS:www.ye.wang']
+        new = self.candidate(expanded)
+        self.invoke('renew', '--add-www', FAIL_ADMIN='1', success=False)
+        self.assert_events('RENEW_STARTED', 'CERTIFICATE_ISSUED', 'FAILED stage=handshake')
+        self.assertTrue(all((mount / 'cert.pem').read_bytes() == old for mount in self.mounts))
+        self.assertNotIn('www.ye.wang', self.invoke('renew'))
+        calls = self.invoke('renew', '--add-www')
+        self.assertNotIn('docker run', calls)
+        self.assert_events('NGINX_RELOADED', 'RENEW_SUCCESS')
+        self.assertTrue(all((mount / 'cert.pem').read_bytes() == new for mount in self.mounts))
+        calls = self.invoke('renew')
+        self.assert_events('CHECK_OK')
+        self.assertEqual(calls.count('s_client '), 10)
+        self.assertEqual(calls.count('-servername www.ye.wang -verify_hostname www.ye.wang'), 2)
+        (self.mounts[0] / 'cert.pem').write_text('synthetic damage')
+        calls = self.invoke('renew')
+        self.assertNotIn('docker run', calls)
+        self.assertEqual(calls.count('s_client '), 10)
+        self.assert_events('NGINX_RELOADED', 'REPAIR_SUCCESS')
+        self.assertEqual((self.mounts[0] / 'cert.pem').read_bytes(), new)
+        self.candidate(expanded, days=2)
+        shutil.copyfile(self.root / 'candidate.crt', self.cache / f'lab-web-www-{self.ip}.crt')
+        self.candidate(expanded)
+        calls = self.invoke('renew')
+        self.assertIn('--domains www.ye.wang', calls)
+        self.assertEqual(calls.count('s_client '), 10)
+        self.assert_events('RENEW_STARTED', 'CERTIFICATE_ISSUED', 'NGINX_RELOADED', 'RENEW_SUCCESS')
+
+    def test_fresh_install_with_personal_dns_already_configured(self):
+        self.candidate(self.sans + ['DNS:www.ye.wang'])
+        self.assertIn('--domains www.ye.wang', self.invoke('issue', '--add-www', OFFLINE='1'))
+        self.assert_events('ISSUE_STARTED', 'CERTIFICATE_ISSUED', 'INSTALL_SUCCESS')
+        self.assertEqual(self.invoke('renew').count('s_client '), 10)
+        self.assert_events('CHECK_OK')
+        self.assertEqual(self.invoke('renew', '--other', success=False), '')
+        self.assert_events('FAILED stage=configuration')
+
     def test_repair_and_logging_failures_do_not_count_as_renewals(self):
         self.candidate(self.sans)
         self.invoke('issue', OFFLINE='1')
@@ -207,13 +267,57 @@ exec ''' + shlex.quote(shutil.which('mv')) + ' "$@"')
             self.assertEqual((directory / 'cert.pem').read_bytes(), old)
 
     def test_issuance_and_early_errors_are_sanitized(self):
+        # 保留一个可识别域名的挂载，模拟需要签发、另一份挂载缺失的主机。
+        (self.mounts[0] / 'cert.pem').write_bytes(self.candidate(self.sans, days=2))
         self.invoke('renew', success=False, FAIL_ISSUE='1')
-        self.assert_events('RENEW_STARTED', 'FAILED stage=issuance')
+        self.assert_events('RENEW_STARTED', 'FAILED stage=issuance', 'CERT_UNREADABLE endpoint=admin')
         self.assertFalse((self.state / 'pending').exists())
         self.invoke('renew', success=False, OFFLINE='1', FAIL_LOGGER='1')
-        self.assert_events('FAILED stage=gateway')
+        self.assert_events('FAILED stage=gateway', 'CERT_UNREADABLE endpoint=admin')
         self.invoke('ops@example.org', success=False)
         self.assert_events('FAILED stage=configuration')
+
+    def test_renewal_never_infers_sites_from_cache_when_mounts_are_missing(self):
+        """旧缓存仍有效也不能据此移除已经启用的个人站。配置不明时保留运行中的网关。"""
+        self.candidate(self.sans)
+        self.invoke('issue', OFFLINE='1')
+        self.candidate(self.sans + ['DNS:www.ye.wang'])
+        self.invoke('renew', '--add-www')
+        for mount in self.mounts:
+            (mount / 'cert.pem').unlink()
+        self.assertEqual(self.invoke('renew', success=False), '')
+        self.assert_events('FAILED stage=configuration', 'CERT_UNREADABLE endpoint=public',
+                           'CERT_UNREADABLE endpoint=admin')
+        self.assertFalse(any((mount / 'cert.pem').exists() for mount in self.mounts))
+        (self.mounts[0] / 'cert.pem').write_bytes(self.candidate(['DNS:unrelated.example.org']))
+        self.assertEqual(self.invoke('renew', success=False), '')
+        self.assert_events('FAILED stage=configuration', 'CERT_UNREADABLE endpoint=admin')
+
+    def test_expiry_checks_mounted_files_independently_of_fresh_cache(self):
+        """真实 OpenSSL 检查临期与过期叶证书。即使网关或续期失败，也须产生独立告警。"""
+        current = self.candidate(self.sans)
+        self.invoke('issue', OFFLINE='1')
+        self.assertEqual(self.invoke('check-expiry'), '')
+        self.assert_events()
+        key = load_pem_private_key((self.root / 'candidate.key').read_bytes(), password=None)
+        name = x509.load_pem_x509_certificate(current).subject
+        now = datetime.now(timezone.utc)
+        for mount, hours in zip(self.mounts, (12, -1)):
+            cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+                    .public_key(key.public_key()).serial_number(x509.random_serial_number())
+                    .add_extension(x509.SubjectAlternativeName([x509.DNSName(self.domains[0])]), critical=False)
+                    .not_valid_before(now - timedelta(days=2)).not_valid_after(now + timedelta(hours=hours))
+                    .sign(key, hashes.SHA256()))
+            (mount / 'cert.pem').write_bytes(cert.public_bytes(Encoding.PEM))
+        events = ['CERT_EXPIRING endpoint=public', 'CERT_EXPIRED endpoint=admin']
+        self.assertEqual(self.invoke('check-expiry', success=False), '')
+        self.assert_events(*events)
+        self.invoke('renew', success=False, OFFLINE='1')
+        self.assert_events('FAILED stage=gateway', *events)
+        # 缓存修复并重载后不应继续对已被替换的旧证书告警。
+        self.invoke('renew')
+        self.assert_events('NGINX_RELOADED', 'RENEW_SUCCESS')
+        self.assertTrue(all((mount / 'cert.pem').read_bytes() == current for mount in self.mounts))
 
     def test_fresh_certificate_recovers_missing_key_from_live_mount(self):
         self.candidate(self.sans)

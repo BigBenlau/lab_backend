@@ -51,6 +51,17 @@ class InitialDataTests(unittest.TestCase):
             (self.source / asset['url'].lstrip('/')).write_text('<svg/>')
         self.output = self.root / 'bundle'
 
+    def test_seed_rejects_blank_titles_and_mislabeled_images(self):
+        self.snapshot['publications'][0]['title'] = '   '
+        self.save_source()
+        self.assert_failure('content_blank')
+        self.snapshot = seed()
+        self.save_source()
+        (self.source / 'assets/portrait.svg').write_bytes(b'%PDF-1.7 DO_NOT_LOG_PRIVATE')
+        for apply in (False, True):
+            self.assert_failure('asset_type_mismatch', apply=apply)
+            self.assertFalse(self.output.exists())
+
     def test_extra_assets_require_explicit_selection(self):
         (self.source / 'assets/unused.pdf').write_bytes(b'%PDF')
         prepare(self.source, self.output, True)

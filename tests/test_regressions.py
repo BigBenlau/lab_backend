@@ -104,7 +104,16 @@ class RegressionTests(unittest.TestCase):
         for relative in names:
             path = self.store.root / 'public/assets' / relative
             path.parent.mkdir(exist_ok=True, parents=True)
-            path.write_bytes(b'synthetic')
+            if path.suffix == '.svg':
+                path.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+            elif path.suffix == '.pdf':
+                import pikepdf
+                with pikepdf.new() as pdf:
+                    pdf.add_blank_page()
+                    pdf.save(path)
+            else:
+                from PIL import Image
+                Image.new('RGB', (2, 2)).save(path)
 
     def test_http_rejects_storage_capacity_before_committing(self):
         """小型HTTP請求也可能令整表超限；回422且仍可讀寫原資料。"""
@@ -347,6 +356,7 @@ class RegressionTests(unittest.TestCase):
 
     def test_three_resources_round_trip(self):
         """三類新增／修改／刪除立即反映公開查詢；衍生欄位不回傳寫入。"""
+        self.add_files('logo.svg')
         sample = sample_data()
         state = state_from_sample(sample); state['users'] = [self.user]; self.store.replace(state)
         async def run(app):
@@ -1001,6 +1011,27 @@ class RegressionTests(unittest.TestCase):
             self.store.read(('users',))
         self.assertFalse(any('ATTACH' in statement for statement in statements))
         self.assertFalse(any('audit' in statement.lower() for statement in statements))
+        statements.clear()
+        with patch('lab_backend.store.sqlite3.connect', side_effect=traced):
+            self.store.change(lambda s: audit(s, 'admin1', 'auth.login'), resources=('users',))
+        self.assertFalse(any('ATTACH' in statement for statement in statements))
+        self.assertEqual(self.store.read_audit()['total'], 1)
+
+    def test_media_preview_reads_only_the_requested_content_row(self):
+        self.add_files('logo.svg')
+        async def run(app):
+            token, _ = app.state.security.issue(self.user)
+            store = app.state.store
+            with patch.object(store, 'read_rows', wraps=store.read_rows) as select:
+                status, _ = await request(app, '/api/v1/admin/media/assets/logo', token=token)
+            self.assertEqual(status, 200)
+            calls = [args for args in select.call_args_list if args.args[1] == 'assets']
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0].kwargs, {'suffix': 'WHERE id=?', 'parameters': ('logo',)})
+        self.store.change(lambda s: s['assets'].extend(
+            {**Asset(id=f'other{i}', url='/assets/logo.svg').model_dump(), **new_metadata()} for i in range(100)))
+        self.store.change(lambda s: s['assets'].append({**Asset(id='logo', url='/assets/logo.svg').model_dump(), **new_metadata()}))
+        self.with_app(run)
 
     def test_read_transaction_stays_consistent_and_new_request_sees_commit(self):
         self.store.change(lambda s: s['people'].append({**Person(familyName='Test', id='p1', givenName='Old').model_dump(), **new_metadata()}))
@@ -1095,6 +1126,59 @@ class RegressionTests(unittest.TestCase):
             import_csv(self.store, directory, apply=True)
         self.assertEqual(self.public.read(('people',))['people'], [])
         self.assertEqual(self.store.read_audit()['total'], 0)
+
+    def test_csv_whitespace_and_media_rules_apply_to_new_rows_only(self):
+        """任何一项有误都不能部分提交；旧数据仍可读、同 ID 仍跳过。"""
+        valid = Person(id='ok', familyName='Example', givenName='Test').model_dump()
+        legacy = dict(valid, id='legacy', familyName='   ')
+        self.store.change(lambda s: s['people'].append({**legacy, **new_metadata()}))
+        before = self.store.read(include_audit=True)
+        self.add_files('document.pdf')
+        paper = Publication(id='p', title='Example', year=2026, authors=[Author(name='Test')]).model_dump()
+        batch = self.csv_batch([valid, legacy])
+        for field in ('familyName', 'givenName', 'links', 'portrait', 'title', 'authors'):
+            value = {'links': [{'url': 'https://example.org', 'label': '  '}],
+                     'authors': [{'personId': None, 'name': '\t'}],
+                     'portrait': {'url': '/assets/document.pdf'}}.get(field, ' \u3000')
+            resource = 'publications' if field in ('title', 'authors') else 'people'
+            extra = [dict(paper, **{field: value})] if resource == 'publications' else []
+            people = [valid, legacy] if extra else [valid, legacy, dict(valid, id='bad', **{field: value})]
+            self.csv_batch(people)
+            (batch / 'publications.csv').write_text(encode_csv('publications', extra, private=False))
+            for apply in (False, True):
+                with self.subTest(field=field, apply=apply), self.assertRaises(ValueError):
+                    import_csv(self.store, batch, apply)
+                self.assertEqual(self.store.read(include_audit=True), before)
+        (batch / 'publications.csv').unlink()
+        import_csv(self.store, self.csv_batch([valid, legacy]), apply=True)
+        self.assertEqual(len(self.store.read(('people',))['people']), 2)
+
+    def test_csv_linked_files_and_private_diagnostics(self):
+        """个人链接独立于头像。多行内容仍按数据序号报错，不能泄露姓名和文件名。"""
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from lab_backend.cli import main
+
+        self.add_files('avatar.png')
+        person = Person(id='p1', familyName='Example', givenName='PrivateTest',
+                        bioMarkdown='First line\nSecond line').model_dump()
+        linked = dict(person, id='p2', links=[{'label': 'CV', 'url': './assets/private-cv.pdf'}])
+        directory = self.csv_batch([person, linked])
+        before = self.store.read(include_audit=True)
+        for content, reason in [(None, '本地文件引用无效、缺失或不可读'),
+                                (b'\x89PNG\r\n\x1a\n', '文件类型、后缀或用途不匹配')]:
+            if content:
+                (self.store.root / 'public/assets/private-cv.pdf').write_bytes(content)
+            for flags in ([], ['--apply']):
+                output = StringIO()
+                argv = ['cli', 'import-csv', str(directory), *flags]
+                with self.env(), redirect_stderr(output), patch.object(sys, 'argv', argv):
+                    self.assertEqual(main(), 1)
+                self.assertEqual(output.getvalue().strip(), f'people.csv 第 2 条数据的{reason}')
+                self.assertEqual(self.store.read(include_audit=True), before)
+        self.add_files('private-cv.pdf')
+        import_csv(self.store, directory, apply=True)
+        self.assertEqual(len(self.store.read(('people',))['people']), 2)
 
     def test_people_and_publications_can_exceed_planning_estimates(self):
         """30 人／300 篇不是上限，CSV、API 新增修改與公開讀取都可超出估算。"""

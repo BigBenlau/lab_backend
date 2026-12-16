@@ -36,9 +36,14 @@ http {
     map $scheme $hsts { https "max-age=31536000"; default ""; }
     ${HTTPS_REDIRECT_INCLUDE}
     # 官網相簿需要行內CSS，管理頁不需要；按listener選擇，不信任請求Host。
-    map $server_port $content_security_policy {
+    map $server_port $listener_policy {
         default "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
         ${PUBLIC_LISTEN_PORT} "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+    }
+    # 使用实际匹配的 server_name。管理端口仍使用管理策略，个人站无需任何脚本。
+    map $server_name $content_security_policy {
+        default $listener_policy;
+        www.ye.wang "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     }
     add_header Strict-Transport-Security $hsts always;
     add_header X-Content-Type-Options nosniff always;
@@ -93,6 +98,23 @@ http {
         location = /data/site.json { alias /srv/public/site.json; }
         location ~* ^/assets/.+\.(svg|png|jpe?g|webp|pdf)$ {
             root /srv/public;
+            try_files $uri =404;
+        }
+        location / { return 404; }
+    }
+
+    # 同一个公开端口按域名分站。此站只读镜像内的文件，未知路径不能回退到官网或 API。
+    server {
+        include /tmp/personal-transport.conf;
+        server_name www.ye.wang;
+        root /srv/personal;
+        disable_symlinks on;
+        autoindex off;
+        client_max_body_size 1k;
+        if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+        location = / { try_files /index.html =404; }
+        location ~ ^/(index\.html|styles\.css|robots\.txt|sitemap\.xml)$ { try_files $uri =404; }
+        location ~ ^/assets/([a-zA-Z0-9_-]+\.jpg|fonts/(fonts\.css|[a-zA-Z0-9_-]+\.(woff2|txt)))$ {
             try_files $uri =404;
         }
         location / { return 404; }

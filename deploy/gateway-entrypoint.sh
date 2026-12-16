@@ -18,14 +18,15 @@ write_names() {
     # 只接受憑證中逐項列出的網站名稱與 IPv4，避免將任意 Host 或 SAN 寫入轉址設定。
     sans=$(openssl x509 -in "$1/cert.pem" -noout -ext subjectAltName)
     printf '%s\n' "$sans" | tr ',' '\n' | sed -nE \
-        -e 's/^[[:space:]]*DNS:(casino\.ye\.wang|crab\.ye\.wang|ye\.wang)[[:space:]]*$/\1 \1;/p' \
+        -e 's/^[[:space:]]*DNS:(casino\.ye\.wang|crab\.ye\.wang|ye\.wang|www\.ye\.wang)[[:space:]]*$/\1 \1;/p' \
         -e 's/^[[:space:]]*IP Address:(([0-9]{1,3}\.){3}[0-9]{1,3})[[:space:]]*$/\1 \1;/p' > "$2.next"
     mv "$2.next" "$2"
 }
 
 write_transport() {
     # 路徑及端口皆為固定值；HTTP完全不生成憑證指令。
-    printf 'listen %s%s default_server;\n' "$2" "$tls_suffix" > "$1"
+    # 同一公开端口只有实验室官网是默认站点。个人站使用相同协议及证书。
+    printf 'listen %s%s%s;\n' "$2" "$tls_suffix" "${6:+ $6}" > "$1"
     if [ "${LAB_HTTP_TEST:-false}" = false ]; then
         printf 'ssl_certificate %s/cert.pem;\nssl_certificate_key %s/key.pem;\n' "$3" "$3" >> "$1"
         printf 'ssl_protocols TLSv1.2 TLSv1.3;\nssl_session_tickets off;\n' >> "$1"
@@ -49,8 +50,9 @@ if [ "${LAB_HTTP_TEST:-false}" = false ]; then
 fi
 # 續期與回復都先更新允許轉址的名稱，再由維護腳本平滑重載既有 master。
 if [ "${1:-}" = refresh-redirects ]; then exit 0; fi
-write_transport /tmp/public-transport.conf "$public_listener" /run/public-tls "" '$public_redirect_host'
-write_transport /tmp/admin-transport.conf "$admin_port" /run/tls ":$admin_port" '$admin_redirect_host'
+write_transport /tmp/public-transport.conf "$public_listener" /run/public-tls "" '$public_redirect_host' default_server
+write_transport /tmp/personal-transport.conf "$public_listener" /run/public-tls "" '$public_redirect_host'
+write_transport /tmp/admin-transport.conf "$admin_port" /run/tls ":$admin_port" '$admin_redirect_host' default_server
 export PUBLIC_LISTEN_PORT ACME_STREAM_INCLUDE HTTPS_REDIRECT_INCLUDE
 # 僅替換模式指定的設定，不展開 Nginx 的 $host、$uri 等變數。
 envsubst '${PUBLIC_LISTEN_PORT} ${ACME_STREAM_INCLUDE} ${HTTPS_REDIRECT_INCLUDE}' < /etc/lab/nginx.conf.template > /tmp/nginx.conf

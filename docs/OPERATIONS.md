@@ -1,11 +1,12 @@
 # 香港 SAS 網站操作手冊
 
-網站已上線。日常運作有三個容器：`gateway` 提供兩個網站和 HTTPS，`public-api` 唯讀，`admin-api` 負責登入與寫入。成員、論文、作者關聯及相簿存在 SQLite，照片、PDF 與固定頁面設定存在同一個 Docker 資料卷的 `public/`。正式官網接受 80 轉 443，管理後台使用 27182。
+现有实验室网站使用三个常驻容器。`gateway` 负责实验室官网、独立个人站和管理后台的 HTTPS，`public-api` 只读，`admin-api` 负责登录与写入。实验室的图片、PDF 和固定设置保存在数据卷的 `public/`，独立个人站的文件来自 Git。公开入口使用 80 转 443，管理入口保持 27182。
 
 | 現在要做的事 | 從哪裡開始 |
 |---|---|
+| 已有 HTTPS 网站，先部署个人站再修改 DNS | [接入 www.ye.wang](#personal-site) |
 | 已部署的 SAS 套用完整更新（可停機） | [更新程式、檢查入口、啟用每月備份](#update) |
-| 编辑个人主页，管理照片、论文 PDF 和回收站 | [后台内容与文件管理](#media) |
+| 编辑成员简介，管理照片、论文 PDF 和回收站 | [后台内容与文件管理](#media) |
 | 確認備份可用，繼續對外服務 | [恢復演練](#verify) |
 | 回到指定日期，或從異地備份重建 | [正式恢復與退回](#recover) |
 | 更新续期脚本、只看成功换证记录 | [HTTPS 与续期](#site-cutover) |
@@ -22,24 +23,9 @@
 
 ### 1.1 拉取已發布的 main
 
-**開發電腦，只在發布這版時執行。** 完成審查和修正後，在專案根目錄的 `main` 分支暫存這次要發布的檔案。官網目錄及配套的本機 Retry 測試留待單獨提交。檢查暫存清單後才提交並推送。
+本版取消按英文名指定校友职衔。更新前在“成员与校友”核对需要显示的职衔，空值会继续留空。代码不会自动修改生产数据。按下文同时更新两个镜像和主机上的 `lab-tls`。原有两条 cron 的时间不变。
 
-```sh
-git status --short --branch
-git add -u -- . ':(exclude)public_frontend/**' ':(exclude)tests/public_frontend.test.cjs'
-git add -- scripts/convert_media.py tests/test_admin_media.py
-git diff --cached --stat
-git diff --cached --check
-```
-
-```sh
-test "$(git branch --show-current)" = main &&
-  git diff --cached --quiet -- public_frontend/ tests/public_frontend.test.cjs &&
-  git commit -m "Update admin UI, media uploads and recovery" &&
-  git push origin main
-```
-
-**生產 SAS，每次更新從這裡開始。** 以平常維護這份 Git 工作目錄的帳戶執行。若有本機程式修改或分支分歧，先處理再更新。記下拉取前的提交號供退回時使用。
+**生产 SAS** 上用平常维护这份 Git 工作目录的账号执行。先确认所需提交已经发布到远端 `main`。若有本机修改或分支分歧，先处理再更新。记下拉取前的提交号，供需要时退回。仅接入个人站时，完成本节后转到[个人站切换](#personal-site)。
 
 ```sh
 cd -- "$(sudo cat /var/lib/lab-tls/project)"
@@ -54,7 +40,7 @@ git rev-parse --short HEAD
   test -z "$(git status --porcelain)"
   git pull --ff-only origin main
   test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
-  git ls-files --error-unmatch deploy/backup.sh deploy/check-site.sh deploy/compose.recovery.yml scripts/convert_media.py
+  git ls-files --error-unmatch deploy/backup.sh deploy/check-site.sh deploy/compose.recovery.yml scripts/convert_media.py personal_frontend/dist/index.html
   git log -1 --oneline
 )
 ```
@@ -70,7 +56,7 @@ ss -ltnp 'sport = :80'
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
 ```
 
-下面這組命令先核對線上管理 API 正在使用的資料卷，接著建置兩個映像。兩個 API 共用 `lab-api:demo`；`lab-gateway:demo` 包含兩個網站的程式與 Nginx 設定。`check-config` 用現有憑證啟動臨時設定檢查。成功後才安裝續期與備份命令。此時原站仍在服務。
+下面这组命令先核对线上管理 API 的数据卷，再构建两个镜像。两个 API 共用 `lab-api:demo`。`lab-gateway:demo` 包含三个前端和 Nginx 配置。`check-config` 用现有证书检查新配置。成功后再安装续期和备份命令，此时原站仍在服务。
 
 ```sh
 (
@@ -126,6 +112,7 @@ read -r VERSION && /usr/local/sbin/lab-backup verify "$VERSION"
   done
   sh deploy/lab.sh maintenance check-files /data/public
   /usr/local/sbin/lab-tls renew
+  /usr/local/sbin/lab-tls check-expiry
 )
 ```
 
@@ -229,6 +216,8 @@ journalctl -t lab-backup --since '35 days ago' --no-pager
 | `site.json` | 可閱讀的 UTF-8 整站內容。包含固定設定及三類業務資料，保留 ID、作者關聯、論文入庫順序與檔案路徑。含成員資料，請私下保存。 |
 | `public.zip` | 照片、品牌图、PDF、固定设置、后台文件清单及逐文件校验值。静态原件合计最多 10 GiB。不打包私有回收站和暂存文件，外部链接只保留网址。 |
 | `database.zip` | 免密碼的 SQLite10 邏輯備份，保存五張表，包含管理帳戶、密碼雜湊、編輯版本及審計。可讀取壓縮檔的人也可讀取其中資料，請限制存取。 |
+
+**快照遇到上传占锁时**，容器每隔最多 250 毫秒重试一次，累计等待最多 10 秒。超时会返回失败，保留上次成功时间和两份文件的配对状态。`sh deploy/lab.sh maintenance monitor` 会报告 `BACKUP_FAILED_OR_MISSING`，其中 `kind` 是 `snapshot`。确认上传结束且没有待恢复的文件操作后，手动运行 `/usr/local/sbin/lab-backup run`。成功后再查监测结果。无需添加排程或改动 `versions/`。
 
 瀏覽器讀取的 `/data/site.json` 只有品牌及固定頁面設定。**備份的整站 `site.json` 要放在私人版本目錄**。把它上傳到官網或複製到 `/data/public/site.json` 會暴露整站資料，也會破壞前端的固定設定格式。
 
@@ -372,13 +361,94 @@ recover_tool rebuild /input/public.zip /input/database.enc --apply < /var/lib/la
 
 ## 4. HTTPS 与自动续期
 
-账号 A 维护 DNS，账号 B 在 SAS 部署。A 将根域名 `ye.wang` 的 A 记录设为 SAS 公网 IPv4。`casino`、`crab` 可各用 CNAME 指向 `ye.wang`，或各用 A 记录指向同一 IPv4。这套配置使用 IPv4 直连。B 的 lego 容器通过公网 443 完成 Let’s Encrypt 验证，无需使用 A 的 DNS 密钥。证书包括三个域名和一个 IP，适用于 443 和 27182。
+账号 A 维护 DNS，账号 B 在 SAS 部署。A 将根域名 `ye.wang` 的 A 记录设为 SAS 公网 IPv4。`casino`、`crab` 可各用 CNAME 指向 `ye.wang`，或各用 A 记录指向同一 IPv4。这套配置使用 IPv4 直连。B 的 lego 容器通过公网 443 完成 [Let’s Encrypt TLS-ALPN-01 验证](https://letsencrypt.org/docs/challenge-types/#tls-alpn-01)，无需使用 A 的 DNS 密钥。基础证书覆盖三个实验室域名及公网 IPv4，加入个人站后增加 `www.ye.wang`。443 和 27182 共用一张证书。
 
 gateway 在 443 将验证握手分流给临时 lego 容器。脚本每 6 小时检查一次，在证书剩余约 72 小时时续签。新证书安装后平滑重载 Nginx，官网和后台继续使用原 gateway。
 
-### 4.1 已上线的 SAS 只更新续期日志
+<a id="personal-site"></a>
 
-先按第 1.1 节将已发布的代码拉到 SAS。cron 调用的是独立安装的脚本，拉取代码后还要在 root 终端执行以下命令。无需重建镜像、停止容器或重新申请证书。
+### 已有 HTTPS 网站接入 www.ye.wang
+
+适用于已经运行后台 v3 的 SAS。`ye.wang`、`casino.ye.wang`、`crab.ye.wang` 和公网 IP 继续提供实验室官网。`www.ye.wang` 单独提供个人站。两个公开站点使用同一套 80 和 443，后台仍用 27182 并保留原有云防火墙限制。已完成整站升级的主机可从下方的本机预检开始，先确认新续期脚本已安装。
+
+**第一步，账号 B 先更新网关。** 保持原 DNS 和证书。按第 1.1 节拉取已发布的版本，然后进入 `sudo -i`。这次仅重建 gateway，切换时三个网页入口会短暂中断。不要执行 `init`、`seed` 或删除数据卷。
+
+```sh
+(
+  set -eu
+  cd -- "$(cat /var/lib/lab-tls/project)"
+  sh deploy/lab.sh check-web
+  sh deploy/lab.sh config --quiet
+  sh deploy/lab.sh build --pull gateway
+  sh deploy/lab.sh run --rm --no-deps -T gateway check-config
+  docker image inspect goacme/lego:v5.6.0 >/dev/null 2>&1 || docker pull goacme/lego:v5.6.0
+  # 切换期间与续期及数据卷切换互斥，完成后释放锁。
+  (
+    flock -w 360 9
+    sh deploy/lab.sh up -d --no-deps --force-recreate gateway
+    sh deploy/lab.sh exec -T gateway sh -ec '
+      for i in 1 2 3 4 5 6 7 8 9 10; do
+        if [ -s /tmp/nginx.pid ]; then exit 0; fi
+        sleep 1
+      done
+      exit 1'
+    sh deploy/lab.sh exec -T gateway nginx -t -c /tmp/nginx.conf
+    install -o root -g root -m 0700 deploy/tls.sh /usr/local/sbin/lab-tls
+  ) 9>/var/lib/lab-tls/lock
+  /usr/local/sbin/lab-tls renew
+)
+```
+
+**本机预检。** 仍在 SAS 的 root 终端执行。先以现有 `ye.wang` 证书建立可信连接，再用 `Host` 选择个人站，比较仓库文件和实际页面。此处只检查路由和文件，尚未验证 `www` 的 DNS 或证书。
+
+```sh
+(
+  set -eu
+  cd -- "$(cat /var/lib/lab-tls/project)"
+  probe() {
+    curl -4 -sS --noproxy '*' --max-time 10 --resolve ye.wang:443:127.0.0.1 \
+      -H 'Host: www.ye.wang' "$@"
+  }
+  probe -f https://ye.wang/ | cmp - personal_frontend/dist/index.html
+  probe -f https://ye.wang/styles.css | cmp - personal_frontend/dist/styles.css
+  for path in /api/home /api/v1/auth/session /data/site.json; do
+    test "$(probe -o /dev/null -w '%{http_code}' "https://ye.wang$path")" = 404
+  done
+  echo '个人站页面、样式及路径隔离已核对'
+)
+```
+
+**第二步，账号 A 修改 DNS。** 确认可以替换旧的 `www` 站点，记下原记录以便退回。在阿里云 DNS 的 `ye.wang` 解析中将主机记录 `www` 设为 A，记录值填 SAS 公网 IPv4。也可使用一条指向 `ye.wang` 的 CNAME。两种方式选一种，检查旧的冲突记录、AAAA 和代理配置。别改 `@`、`casino` 或 `crab`。从外部网络及 SAS 确认 `www.ye.wang` 已解析到这台 SAS。
+
+**第三步，账号 B 扩展证书。** 从新 DNS 生效到签发完成之间，直接访问 `www` 可能遇到证书名称错误，80 也不会将访客转到未覆盖的域名。待解析一致后立即执行。不要用 `curl -k` 跳过证书检查。
+
+```sh
+(
+  set -eu
+  cd -- "$(cat /var/lib/lab-tls/project)"
+  test "$(getent ahostsv4 www.ye.wang | awk '{print $1}' | sort -u)" = "$(cat /var/lib/lab-tls/ip)" ||
+    { echo 'www 解析与登记的公网 IP 不一致，暂缓签发' >&2; exit 1; }
+  /usr/local/sbin/lab-tls renew --add-www
+  curl -4 -fsS --noproxy '*' --max-time 10 --resolve www.ye.wang:443:127.0.0.1 \
+    https://www.ye.wang/ | cmp - personal_frontend/dist/index.html
+  /usr/local/sbin/lab-tls renew
+  journalctl -t lab-tls --since '10 minutes ago' --no-hostname --no-pager _UID=0
+)
+```
+
+`--add-www` 只在首次加入时使用。脚本单独缓存扩展后的证书，检查完整名称、证书链、私钥和两个端口的十组握手，使用 [Nginx 平滑重载](https://nginx.org/en/docs/control.html)生效。首次加入失败时保留或恢复原证书，修复 DNS 或网关问题后重试该命令。新证书安装成功后，原有 `lab-tls renew` 从已安装的证书识别 `www`，不修改 cron，也不需要再重建容器。以后所有域名都必须持续指向 SAS，否则共用证书可能续期失败。不要换回只支持旧域名的续期脚本。
+
+**第四步，在云防火墙允许访问后台的外部电脑验证。** 用真实 DNS 和系统信任链核对四个官网入口及个人站。最后一行应为 `www.ye.wang 通過`。脚本会检查个人站图片、字体、80 转址及敏感路径返回 404。五个入口还会逐一验证管理端口的明文导航跳转至同名 HTTPS 27182、登录页可读、匿名会话查询返回 401。
+
+```sh
+printf 'SAS 公网 IPv4：'
+read -r SAS_IPV4
+sh deploy/check-site.sh "$SAS_IPV4" --www
+```
+
+### 4.1 更新已上线 SAS 的续期脚本和日志
+
+只更新主机脚本和日志时，先按第 1.1 节将已发布的代码拉到 SAS。cron 调用的是独立安装的脚本，拉取代码后还要在 root 终端执行以下命令。已有个人站时也只保留一条 `renew` 任务，不能将 `--add-www` 写入 cron。
 
 ```sh
 cd -- "$(cat /var/lib/lab-tls/project)" &&
@@ -413,9 +483,25 @@ journalctl -t lab-tls --grep '^RENEW_SUCCESS( |$)' -o short-iso --no-hostname --
 | 事件 | 含义 |
 |---|---|
 | `CHECK_OK` | 两个入口都在使用有效证书，本次无需重载 |
-| `RENEW_SUCCESS` | 两处原证书均已更换，443 和 27182 的八组握手全部通过，安装已提交。若之前签发后回滚，从缓存重试成功也只记一次 |
+| `RENEW_SUCCESS` | 两处原证书均已更换，443 和 27182 的全部握手通过，安装已提交。基础证书八组，加入个人站后十组。从缓存重试成功也只记一次 |
 | `INSTALL_SUCCESS` / `REPAIR_SUCCESS` | 首次离线安装，或未确认两个入口都换了新证书的在线修复 |
 | `FAILED stage=…` | 操作失败。按阶段排查，例如 `issuance` 查签发，`reload` 查 Nginx 配置，`handshake` 查两端口的证书 |
+| `CERT_EXPIRING` | 对应入口已安装的证书将在 24 小时内到期。立即检查最近的续期结果 |
+| `CERT_EXPIRED` | 对应证书已过期。检查续期失败原因并尽快恢复有效证书 |
+| `CERT_UNREADABLE` | 对应证书缺失、损坏或无法核验。检查挂载文件和读取权限 |
+
+如果只有一份证书损坏，`renew` 会根据另一份识别站点。两处都读不到已知站点名时，自动续期会报告 `FAILED stage=configuration`，保留当前运行中的网关。旧版及含 `www` 的缓存可能同时存在，脚本无法从缓存判断哪个是线上版本。此时不要重启网关。先核对 `secrets/public-tls` 和 `secrets/tls` 的挂载、权限和证书域名，从可信副本恢复匹配的证书与私钥，再执行 `/usr/local/sbin/lab-tls renew` 并检查两个端口。
+
+### 4.3 单独检查两处已安装证书的到期时间
+
+`renew` 在核对安装或回滚结果后自动检查两个入口。日志中的 `endpoint=public` 对应 443，`endpoint=admin` 对应 27182。续期失败时也能提示旧证书是否临期。已有的每六小时任务即可，不另加 cron。
+
+`check-expiry` 只检查本机安装的证书期限，不调用 Docker、签发或重载。两份证书均可读取且剩余超过 24 小时才返回 0。实际提供的证书、身份与握手仍由 `renew` 核对。
+
+```sh
+/usr/local/sbin/lab-tls check-expiry
+journalctl -t lab-tls --grep '^CERT_(EXPIRING|EXPIRED|UNREADABLE) ' --since yesterday --no-hostname --no-pager _UID=0
+```
 
 `ISSUE_STARTED`、`RENEW_STARTED`、`CERTIFICATE_ISSUED` 和 `NGINX_RELOADED` 只表示进度。排错时可查看最近一天的完整状态及本机证书期限。
 
@@ -424,7 +510,7 @@ journalctl -t lab-tls --since yesterday --no-hostname --no-pager _UID=0
 openssl x509 -in secrets/public-tls/cert.pem -noout -enddate -ext subjectAltName
 ```
 
-状态消息仅包含固定事件、失败阶段或到期时间。临时 lego 容器[关闭 Docker 日志](https://docs.docker.com/engine/logging/configure/#supported-logging-drivers)，脚本也丢弃其原始输出。请勿将调试跟踪、邮箱、私钥或证书内容写入日志。查询选项见 [journalctl 手册](https://manpages.debian.org/bookworm/systemd/journalctl.1.en.html)。
+状态消息仅包含固定事件、入口类别、失败阶段或到期时间。临时 lego 容器[关闭 Docker 日志](https://docs.docker.com/engine/logging/configure/#supported-logging-drivers)，脚本也丢弃其原始输出。请勿将调试跟踪、邮箱、私钥或证书内容写入日志。查询选项见 [journalctl 手册](https://manpages.debian.org/bookworm/systemd/journalctl.1.en.html)。
 
 <a id="new-host"></a>
 
@@ -448,6 +534,8 @@ install -m 0700 deploy/backup.sh /usr/local/sbin/lab-backup
 docker pull goacme/lego:v5.6.0
 /usr/local/sbin/lab-tls issue
 ```
+
+首次签发或灾备重建时，如果 `www.ye.wang` 已经解析到此 SAS，且要同时启用个人站，将上面最后一条替换为 `/usr/local/sbin/lab-tls issue --add-www`。其余情况使用普通 `issue`，待 DNS 生效后按[个人站切换](#personal-site)扩展证书。
 
 5. **只有全新且沒有要還原的資料時**才執行下面的初始化。首次來源以私人方式放到 `public_frontend/dist/data/lab.json` 與 `public_frontend/dist/assets/`，UID 10001 要能進入掛載的 `dist` 和子目錄、讀取檔案。預覽確認筆數與檔案數後才套用。預設只複製已引用的公開檔案；額外核准的檔案可在兩次 seed 指令都加 `--include-asset assets/檔名.pdf`。
 
@@ -487,13 +575,21 @@ sh deploy/lab.sh http up -d --wait public-api admin-api gateway
 sh deploy/lab.sh http admin-info
 ```
 
+在 HTTP **测试主机**上可用 `curl -fsS --noproxy '*' -H 'Host: www.ye.wang' http://127.0.0.1/ | cmp - personal_frontend/dist/index.html` 核对个人站。直接使用 IP 则应显示实验室官网。生产主机按第 4 节预检，不要切回 HTTP 测试模式。
+
 用 `http://測試IP/` 和 `http://測試IP:27181/` 訪問。HTTP 測試直接顯示內容，毋須憑證。結束時 `sh deploy/lab.sh http down` 保留資料卷。從同一測試實例轉正式時先關測試入口，按第 4、5 節取得正式憑證、調整防火牆，再以正式命令啟動。勿將測試帳密或虛構資料用於正式站。
 
 <a id="media"></a>
 
 ## 7. 后台内容与文件管理
 
-**个人主页**　登录后从工作台或侧栏打开“个人主页”，选择已有成员。可以编辑简介、加粗、插入链接、选择资源库照片或上传新照片。也可以在“已有资料”中选择单人 JSON 文件（最多 252 KiB），先在浏览器预览 `bioMarkdown` 和可选的 `portrait`。选择文件不会写入服务器。请勿使用整站备份。确认后点击“保存修改”，再到官网成员页核对。若提示版本冲突，请先复制未保存的文字，再重新读取成员资料并核对差异。
+**登录和密码**　按住输入框右侧的眼睛查看密码，松开恢复遮挡。键盘用户可将焦点移到眼睛按钮，按住空格或回车查看。
+
+**成员与校友**　找到成员后点击“编辑”，可同时修改基本信息、身份、简介和照片。“个人介绍”支持加粗、列表、链接和即时预览。“编辑原文”可直接修改 Markdown。“个人照片”可选用资源库图片或上传新照片。
+
+“导入单人资料”可读取不超过 252 KiB 的单人 JSON 文件。浏览器仅载入 `bioMarkdown` 和可选的 `portrait`，请勿选择整站备份。核对预览后点击“保存”，再到官网成员页确认。若出现版本冲突，请先复制未保存的文字，再重新读取成员资料并核对差异。
+
+**独立个人网站**　`personal_frontend/dist/` 随 gateway 镜像发布，由 Git 保存。成员编辑和数据卷备份均不包含该站。更新个人站文件后需重新构建并切换 gateway。首次接入见[个人站切换](#personal-site)。
 
 **升级后检查**　重新构建 gateway 时会检查 Nginx 的 `auth_request` 模块。用管理入口预览一张已有站内图片，退出登录后在同一管理端口重新打开该图片地址，应返回 401。官网端口仍可访问已公开图片。管理端不预览外部图片，不要为此放宽来源限制或关闭鉴权。
 
@@ -511,6 +607,32 @@ sh deploy/lab.sh http admin-info
 
 <a id="日常內容與檔案維護"></a>
 
+### 文件中断与审计归档
+
+当上传或替换中断时，管理服务需要通过审计事件判断文件是否已经提交。检测到待处理日志后，离线写入、归档和快照会拒绝继续。保留原卷、数据库和日志，不手动删除 `pending.json`。在原路径启动 `admin-api`，已经运行时可在维护时段重启该服务。确认服务健康后执行 `sh deploy/lab.sh maintenance check-files /data/public`，成功后再重试原操作。
+
+工作台和操作记录页在整表达到 24 MiB 或 100,000 条记录时会提醒归档。内部监测的 `AUDIT_CAPACITY` 表示达到 24 MiB，`AUDIT_STATUS_UNAVAILABLE` 表示未能核对容量。筛选记录不会消除提示。完整读取的上限是 32 MiB，超过后仍可分页和流式导出。
+
+**仅在确认保留期后手动归档。** 以下示例保留最近 90 天。只需导出时，可单独执行 `sh deploy/lab.sh cli export-audit /data/private/audit-export.csv`，不删除记录。归档命令会先将全部审计写入新的私有 CSV 并同步落盘，成功后才删除早于保留期的在线记录。不要把归档放入公开目录。归档会短暂停止管理服务，恢复后管理员需要重新登录。
+
+```sh
+(
+  set -eu
+  cd -- "$(cat /var/lib/lab-tls/project)"
+  archive="/data/private/audit-$(date -u +%Y%m%dT%H%M%SZ).csv"
+  sh deploy/lab.sh stop admin-api
+  trap 'sh deploy/lab.sh start admin-api' EXIT
+  sh deploy/lab.sh cli prune-audit "$archive" --keep-days 90
+)
+sh deploy/lab.sh ps admin-api
+```
+
+确认管理服务恢复健康后再检查容量提示。归档文件保存在当前 Docker 数据卷的私有目录，数据卷重新创建时不会自动带入。
+
+### 日常编辑与排错
+
+- **导入与文件检查**　姓、名、链接名称、论文标题和作者署名不能只填空白。导入时同样检查个人链接引用的站内文件，包括简历 PDF。逐条校验失败时，命令会提示 CSV 表名、数据序号和原因，不显示姓名、网址或文件路径。表头不计入序号，多行简介仍算一条数据。
+- **排查缺档**　`check-files` 先报告缺档，文件齐全后再按记录核对用途、后缀和本地文件头。`invalidTypes` 按资源列出不匹配数量。在后台重新选择正确的图片或 PDF 后再检查。外部网址不发起下载。
 - **日常编辑**在管理后台进行。通过作者旁的搜索框选择成员，论文署名可以独立修改。批次 CSV 在停止 `admin-api` 後以唯讀目錄掛入 tools，先執行 `python -m lab_backend.cli import-csv /imports` 預覽，再加 `--apply`。只新增、既有 ID 跳過。完成後 `sh deploy/lab.sh maintenance check-files /data/public` 並啟動管理服務。
 - **照片和 PDF** 由[管理后台](#media)上传，管理员无需填写服务器路径。固定頁面文字存於 `/data/public/site.json`；修改前先作備份，修改後執行缺檔檢查。若替換整個 `public/` 目錄，需要重新建立 gateway 以掛載新目錄。
 - **忘記管理密碼**。停止管理服務後，執行 `sh deploy/lab.sh cli recover-admin` 為既有具名帳戶設新密碼，再執行 `sh deploy/lab.sh up -d admin-api`。日常新增帳戶可從已登入的管理頁操作。

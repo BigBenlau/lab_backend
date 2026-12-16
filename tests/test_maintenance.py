@@ -15,6 +15,7 @@ import zipfile
 from fixtures import sample_data, state_from_sample
 import test_regressions as helpers
 from lab_backend.application import public_app
+from lab_backend.auth import audit
 from lab_backend.cli import backup, backup_state, file_hash, import_csv, read_backup, restore
 from lab_backend.models import MODELS, new_metadata
 from lab_backend.store import Store, StoreError, encode_csv, exclusive_lock, json_size, validate_capacity
@@ -96,6 +97,22 @@ class GatewaySettingsTests(unittest.TestCase):
         self.assertEqual(public.read_text(), '203.0.113.21 203.0.113.21;\n')
         self.assertFalse((self.root / 'calls').exists())
         self.assertNotEqual(self.run_entry('refresh-redirects', CERT_EXIT='1').returncode, 0)
+
+    def test_personal_site_shares_listener_but_only_redirects_with_its_san(self):
+        """先部署带个人站的网关，再扩展证书。允许跳转的域名随证书回滚。"""
+        self.assertEqual(self.run_entry('check-config').returncode, 0)
+        public = self.root / 'public-names.map'
+        self.assertNotIn('www.ye.wang', public.read_text())
+        transport = self.root / 'personal-transport.conf'
+        self.assertEqual(transport.read_text(), (self.root / 'public-transport.conf').read_text().replace(' default_server;', ';'))
+        self.assertIn('server_name www.ye.wang;', (self.root / 'nginx.conf').read_text())
+        self.assertEqual(self.run_entry('refresh-redirects', GATEWAY_PUBLIC_SAN='DNS:www.ye.wang, DNS:www.ye.wang.example').returncode, 0)
+        self.assertEqual(public.read_text(), 'www.ye.wang www.ye.wang;\n')
+        self.assertNotIn('www.ye.wang', (self.root / 'admin-names.map').read_text())
+        self.assertEqual(self.run_entry('refresh-redirects').returncode, 0)
+        self.assertNotIn('www.ye.wang', public.read_text())
+        self.assertEqual(self.run_entry(LAB_HTTP_TEST='true', CERT_EXIT='1').returncode, 0)
+        self.assertEqual(transport.read_text(), 'listen 8080;\n')
 
     def test_http_needs_no_certificate_and_switching_back_restores_tls(self):
         """HTTP移除兩組憑證，管理端內外27181一致；切回後恢復TLS。"""
@@ -187,6 +204,13 @@ class DeploymentFilesTests(unittest.TestCase):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('# synthetic source\n')
+        # 只创建合成占位文件，不从实际站点复制内容。缺少个人站文件时也应在构建前停止。
+        self.assertIn('personal_frontend/dist/index.html', self.run_command('check-web').stderr)
+        for entry in (Path(__file__).resolve().parents[1] / '.dockerignore').read_text().splitlines():
+            if entry.startswith('!personal_frontend/dist/') and not entry.endswith('/'):
+                path = self.root / entry[1:]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('synthetic\n')
         result = self.run_command('check-web')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.calls.exists())
@@ -211,10 +235,12 @@ class DeploymentFilesTests(unittest.TestCase):
         curl.write_text('''#!/bin/sh
 for arg do url=$arg; done
 case "$url" in
+  http://www.ye.wang:27182/*) echo "${PERSONAL_ADMIN:-302} https://${url#http://}" ;;
   http://*:27182/*) echo "302 https://${url#http://}" ;;
   http://*:443/*) dest=${url#http://}; echo "302 https://${dest%:443/*}/${dest#*:443/}" ;;
   http://*) echo "${REDIRECT:-301} https://${url#http://}" ;;
   https://*:27182/api/v1/auth/session) printf '401 ' ;;
+  https://www.ye.wang/api/*|https://www.ye.wang/data/*|https://www.ye.wang/lab.js) printf '%s ' "${PERSONAL_MISS:-404}" ;;
   https://*) printf '200 ' ;;
 esac
 ''')
@@ -223,6 +249,16 @@ esac
         result = subprocess.run(args, env=self.env, text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count('通過'), 4)
+        full = subprocess.run([*args, '--www'], env=self.env, text=True, capture_output=True, timeout=10)
+        self.assertEqual(full.returncode, 0, full.stderr)
+        self.assertIn('www.ye.wang 通過', full.stdout)
+        broken = subprocess.run([*args, '--www'], env={**self.env, 'PERSONAL_ADMIN': '400'},
+                                text=True, capture_output=True, timeout=10)
+        self.assertNotEqual(broken.returncode, 0)
+        self.assertIn('http://www.ye.wang:27182/（收到 400 https://www.ye.wang:27182/，'
+                      '预期 302 https://www.ye.wang:27182/）', broken.stderr)
+        mixed = subprocess.run([*args, '--www'], env={**self.env, 'PERSONAL_MISS': '200'}, capture_output=True, timeout=10)
+        self.assertNotEqual(mixed.returncode, 0)
         result = subprocess.run(args, env={**self.env, 'REDIRECT': '200'}, capture_output=True, timeout=10)
         self.assertNotEqual(result.returncode, 0)
 
@@ -404,6 +440,14 @@ class MaintenanceTests(unittest.TestCase):
         (self.web / 'assets/papers/missing.pdf').symlink_to(self.web / 'assets/logo.svg')
         self.assertFalse(check_files(self.store, self.web)['ok'])
 
+    def test_offline_check_reports_mislabeled_files_without_rewriting_history(self):
+        before = self.store.read(include_audit=True)
+        (self.web / 'assets/logo.svg').write_bytes(b'%PDF-1.7')
+        result = check_files(self.store, self.web, verify_types=True)
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['invalidTypes'], {'assets': 1})
+        self.assertEqual(self.store.read(include_audit=True), before)
+
     def test_container_probe_uses_internal_targets_without_public_host(self):
         """不開socket：不依賴公開Host，禁止外部proxy並區分503／連線失敗。"""
         with patch('scripts.maintenance.urllib.request.build_opener') as build, \
@@ -583,6 +627,54 @@ class MaintenanceTests(unittest.TestCase):
             (self.store.admin_path.parent / 'monitor-state.json').write_text('{broken')
             invalid = monitor(self.store, lambda *_: 200, min_free=1)
             self.assertIn('MONITOR_STATE_INVALID', {a['code'] for a in invalid['alerts']})
+
+    def test_snapshot_waits_for_media_or_reports_failed_attempt(self):
+        """用真正的文件锁和可控的时钟模拟短暂争用与超时，不实际等待十秒。"""
+        self.web.rename(self.store.root / 'public')
+        versions = self.root / 'versions'
+        versions.mkdir()
+        lock = self.store.admin_path.parent / 'backup.lock'
+        first = snapshot(self.store, versions)
+        prior = backup_state(self.store)
+        with exclusive_lock(lock), patch('lab_backend.cli.SNAPSHOT_LOCK_SECONDS', 0):
+            with self.assertRaises(BlockingIOError):
+                snapshot(self.store, versions)
+            failed = backup_state(self.store)
+            self.assertFalse(failed['snapshot']['ok'])
+            self.assertNotEqual(failed['snapshot']['version'], first['version'])
+            self.assertEqual(failed['snapshot']['lastSuccessAt'], prior['snapshot']['lastSuccessAt'])
+            for part in ('database', 'static'):
+                self.assertEqual(failed[part], prior[part])
+            report = monitor(self.store, lambda *_: 200, min_free=1)
+            self.assertIn({'code': 'BACKUP_FAILED_OR_MISSING', 'kind': 'snapshot'}, report['alerts'])
+        self.assertEqual([p.name for p in versions.iterdir()], [first['version']])
+
+        # 第一次重试时结束模拟上传，必须只生成一个新版本。
+        from contextlib import ExitStack
+        with ExitStack() as occupied:
+            occupied.enter_context(exclusive_lock(lock))
+            with patch('lab_backend.store.time.sleep', side_effect=lambda _: occupied.close()) as sleep:
+                second = snapshot(self.store, versions)
+            sleep.assert_called_once()
+        self.assertEqual(len(list(versions.iterdir())), 2)
+        self.assertEqual(backup_state(self.store)['snapshot']['version'], second['version'])
+        self.assertTrue(monitor(self.store, lambda *_: 200, min_free=1)['ok'])
+
+    def test_audit_bytes_warn_before_limit_even_for_an_empty_filter(self):
+        """计入中文、引号和换行的实际字节数，无须读取整张历史表到内存。"""
+        self.store.change(lambda state: [audit(state, 'admin1', 'event', '数据"\n' * 12)
+                                         for _ in range(16)], resources=())
+        size = sum(json_size(row) for row in self.store.read(include_audit=True)['audit'])
+        with patch('lab_backend.store.MAX_FILE', size * 2):
+            self.assertEqual(self.store.read_audit(limit=1)['warnings'], [])
+        with patch('lab_backend.store.MAX_FILE', size * 4 // 3):
+            page = self.store.read_audit(actor='absent')
+            self.assertEqual(page['total'], 0)
+            self.assertIn('75%', page['warnings'][0])
+            report = monitor(self.store, lambda *_: 200, min_free=1)
+            self.assertIn({'code': 'AUDIT_CAPACITY', 'bytes': size}, report['alerts'])
+            self.store.change(lambda state: audit(state, 'admin1', 'another'), resources=())
+            self.assertEqual(self.store.read_audit(limit=1)['total'], 17)
 
     def test_shared_locks_reject_competing_jobs_and_release_after_error(self):
         """維運工作不可並行；錯誤後鎖須釋放，仍拒絕符號連結。"""

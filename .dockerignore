@@ -55,3 +55,25 @@ public_frontend/deliverables/**
 !public_frontend/deliverables/logo/
 public_frontend/deliverables/logo/**
 !public_frontend/deliverables/logo/casino-symbol.svg
+
+# 个人站是独立的静态站点，仅打包页面所需文件及字体许可。
+!personal_frontend/
+personal_frontend/**
+!personal_frontend/dist/
+personal_frontend/dist/**
+!personal_frontend/dist/assets/
+personal_frontend/dist/assets/**
+!personal_frontend/dist/assets/fonts/
+personal_frontend/dist/assets/fonts/**
+!personal_frontend/dist/index.html
+!personal_frontend/dist/styles.css
+!personal_frontend/dist/robots.txt
+!personal_frontend/dist/sitemap.xml
+!personal_frontend/dist/assets/kanye-ye-wang.jpg
+!personal_frontend/dist/assets/fonts/fonts.css
+!personal_frontend/dist/assets/fonts/bitter-latin.woff2
+!personal_frontend/dist/assets/fonts/bitter-latin-ext.woff2
+!personal_frontend/dist/assets/fonts/montserrat-latin.woff2
+!personal_frontend/dist/assets/fonts/montserrat-latin-ext.woff2
+!personal_frontend/dist/assets/fonts/Bitter-OFL.txt
+!personal_frontend/dist/assets/fonts/Montserrat-OFL.txt

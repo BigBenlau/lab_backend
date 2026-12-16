@@ -11,14 +11,15 @@ import tempfile
 from pydantic import ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lab_backend.models import FILES, MODELS, empty_state, new_metadata, validate_state
+from lab_backend.models import FILES, MODELS, blank_content_field, empty_state, new_metadata, validate_state
 from lab_backend.store import encode_csv, json_loads, read_file, sync_dir, validate_capacity, write_new
-from scripts.maintenance import (Site, SiteSettings, Opportunity, checked_file, check_site,
+from scripts.maintenance import (Site, SiteSettings, Opportunity, MediaTypeError, checked_file, check_site, check_content_media,
                                  content_links, copy_public, local_asset, site_links, static_files, MAX_STATIC_FILES, MAX_STATIC_TOTAL)
 
 
 # 只允許程式內固定訊息映射成提示；不能直接輸出例外字串，當中可能含姓名、ID或JSON。
 SAFE_FAILURES = {
+    '必填内容不能只有空白': ('content_blank', '检查成员姓、名、链接名称、论文标题和作者署名。'),
     '來源須為普通目錄': ('source_directory_invalid', '確認前端dist已掛到/seed，容器UID10001可讀，且不是符號連結。'),
     '輸出已存在': ('output_exists', '初始化bundle已存在，拒絕覆寫；先核對先前是否已成功，勿刪volume或重跑init。'),
     '輸出不可放在初始化來源內': ('output_inside_source', '輸出需在私有資料目錄，不可放入唯讀的初始化來源。'),
@@ -50,6 +51,8 @@ SAFE_FAILURES = {
 
 def failure_details(exc):
     """回傳可安全分享的代碼與固定提示；不輸出原始錯誤、輸入值或私有路徑。"""
+    if isinstance(exc, MediaTypeError):
+        return 'asset_type_mismatch', '核对照片、合照和文档的用途、扩展名及文件类型。'
     if isinstance(exc, ValidationError):
         return 'content_validation_failed', '內容欄位未通過型別／長度／URL／校友日期驗證，請依資料契約核對來源。'
     if isinstance(exc, json.JSONDecodeError):
@@ -152,6 +155,8 @@ def convert(snapshot):
     state = empty_state()
     for resource, entries in rows.items():
         rows[resource] = [MODELS[resource].model_validate(row).model_dump() for row in entries]
+        if any(blank_content_field(resource, row) for row in rows[resource]):
+            raise ValueError('必填内容不能只有空白')
         state[resource] = [{**row, **new_metadata('initial')} for row in rows[resource]]
     validate_state(state)
     validate_capacity(state)
@@ -175,6 +180,7 @@ def prepare(source, output, apply=False, include_assets=()):
     rows, site = convert(json_loads(read_file(source_json)))
     files = static_files(root, include_site=False)
     check_site(root, site, rows)
+    check_content_media(root, rows)
     # 只發布頁面實際引用的檔案，額外公開檔須由部署者逐一點名。
     wanted = {relative for url in site_links(site) + content_links(rows) if (relative := local_asset(url))}
     wanted.update(include_assets)

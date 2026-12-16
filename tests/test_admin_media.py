@@ -15,9 +15,10 @@ from pydantic import ValidationError
 import test_regressions as base
 from lab_backend.application import public_app
 from lab_backend.auth import strong_password
+from lab_backend.cli import prune_audit
 from lab_backend.content import maintain_media
 from lab_backend.models import Person, new_metadata
-from lab_backend.store import Store, exclusive_lock
+from lab_backend.store import PendingMedia, Store, exclusive_lock
 from scripts.convert_media import optimize_pdf
 from scripts.maintenance import snapshot, rebuild
 
@@ -228,6 +229,46 @@ class MediaTests(unittest.TestCase):
             self.assertEqual((await request(app, ADMIN+'trash', **auth))[1]['total'], 0)
         self.with_app(run)
 
+    def test_paper_file_survives_while_referenced_by_personal_link(self):
+        """相同文件用不同站内路径写法时，只有删除最后一个引用才能移入回收站。"""
+        async def run(app):
+            auth = self.auth(app)
+            status, paper = await send(app, auth, 'publications', PAPER, 'paper.pdf', pdf_data())
+            self.assertEqual(status, 201, paper)
+            url = paper['data']['pdfPath']
+            path = self.store.root / 'public' / url.lstrip('/')
+            person = dict(PERSON, links=[{'label': 'Selected work', 'url': '.' + url + '#page=2'}])
+            status, member = await request(app, CONTENT + 'people', method='POST', body={'data': person}, **auth)
+            self.assertEqual(status, 201, member)
+            for resource, kept in [('publications/test', True), ('people/alex', False)]:
+                status, _ = await request(app, CONTENT + resource + '?version=1', method='DELETE', **auth)
+                self.assertEqual(status, 200)
+                self.assertEqual(path.is_file(), kept)
+                _, trash = await request(app, ADMIN + 'trash', **auth)
+                self.assertEqual([item['name'] for item in trash['items']], [] if kept else [path.name])
+        self.with_app(run)
+
+    def test_portrait_upload_checks_existing_profile_links_separately(self):
+        """上传有效照片不能掩盖用户资料中失效或类型错误的文件链接。"""
+        async def run(app):
+            auth = self.auth(app)
+            before = self.store.read(include_audit=True)
+            other = self.store.root / 'public/assets/linked.webp'
+            other.parent.mkdir(parents=True, exist_ok=True)
+            other.write_bytes(b'%PDF-1.7')
+            data = dict(PERSON, links=[{'label': 'Site', 'url': 'https://example.org'},
+                                       {'label': 'Example', 'url': '/assets/linked.webp'}])
+            status, result = await send(app, auth, 'people', data, 'portrait.png', image_data())
+            self.assertEqual((status, result['code']), (422, 'file_type'))
+            self.assertEqual(result['fields'], [['links', 1, 'url']])
+            other.unlink()
+            status, result = await request(app, CONTENT + 'people', method='POST', body={'data': data}, **auth)
+            self.assertEqual((status, result['code']), (422, 'file_missing'))
+            self.assertEqual(result['fields'], [['links', 1, 'url']])
+            self.assertEqual(self.store.read(include_audit=True), before)
+            self.assertFalse(any(other.parent.glob('portraits/*.webp')))
+        self.with_app(run)
+
     def test_unauthorized_uploads_and_session_revocation(self):
         async def run(app):
             auth = self.auth(app)
@@ -328,6 +369,26 @@ class MediaTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 snapshot(self.store, versions)
             self.assertEqual(list(versions.iterdir()), [])
+            return old, journal
+
+        old, journal = self.with_app(run)
+        before = self.store.read(include_audit=True)
+        archive = self.root / 'audit.csv'
+        # 进程已退出，单靠 admin.lock 无法阻止误删恢复需要的事件。
+        with self.assertRaises(PendingMedia):
+            prune_audit(self.store, archive, keep_days=0)
+        with self.assertRaises(PendingMedia):
+            self.store.export_audit(archive, cutoff=datetime.now(timezone.utc))
+        with self.assertRaises(PendingMedia):
+            self.store.replace(before)
+        self.assertFalse(archive.exists())
+        self.assertEqual(self.store.read(include_audit=True), before)
+        self.assertTrue(journal.exists())
+
+        async def restart(app):
+            auth = self.auth(app)
+            web, private = self.store.root / 'public', self.store.root / 'private'
+            self.assertFalse(journal.exists())
             maintain_media(self.store)
             maintain_media(self.store)
             row = self.store.read(('assets',))['assets'][0]
@@ -342,6 +403,54 @@ class MediaTests(unittest.TestCase):
             self.assertEqual((code, error['code']), (409, 'version_conflict'))
             self.assertEqual(self.store.read(include_audit=True), before)
             self.assertEqual(len(list(web.rglob('*.webp'))), 1)
+        self.with_app(restart)
+        prune_audit(self.store, archive, keep_days=0)
+        self.assertTrue(archive.is_file())
+
+    def test_legacy_missing_event_does_not_remove_a_live_file(self):
+        """旧卷已先归档时，不能因找不到审计行而删除仍由 SQLite 引用的文件。"""
+        async def run(app):
+            code, row = await send(app, self.auth(app), 'assets', GROUP, 'photo.png', image_data())
+            self.assertEqual(code, 201)
+            return row['data']['url'][1:]
+
+        relative = self.with_app(run)
+        private = self.store.admin_path.parent
+        path = self.store.root / 'public' / relative
+        temp = private / 'upload-temp/incoming'
+        temp.hardlink_to(path)
+        pending = private / 'upload-journal/pending.json'
+        pending.write_text(json.dumps({'event': 'archived', 'new': relative, 'retire': {}, 'consume': None}))
+        maintain_media(self.store)
+        self.assertTrue(path.is_file())
+        self.assertFalse(temp.exists())
+        self.assertFalse(pending.exists())
+
+    def test_each_reference_must_match_file_type_even_when_shared(self):
+        async def run(app):
+            auth = self.auth(app)
+            status, row = await send(app, auth, 'publications', PAPER, 'paper.pdf', pdf_data())
+            self.assertEqual(status, 201, row)
+            doc = row['data']['pdfPath']
+            root = self.store.root / 'public'
+            (root / 'assets/fake.jpg').write_bytes(pdf_data())
+            (root / 'assets/fake.pdf').write_bytes(image_data())
+            before = self.store.read(include_audit=True)
+            for resource, data in (
+                    ('assets', dict(GROUP, url=doc)),
+                    ('people', dict(PERSON, portrait={'url': doc.replace('.pdf', '%2Epdf') + '?v=1'})),
+                    ('assets', dict(GROUP, url='https://example.org/image.PDF#page=1')),
+                    ('people', dict(PERSON, portrait={'url': '/assets/fake.jpg'})),
+                    ('publications', dict(PAPER, id='other', pdfPath='/assets/fake.pdf'))):
+                status, error = await request(app, CONTENT+resource, method='POST', body={'data': data}, **auth)
+                self.assertEqual((status, error['code']), (422, 'file_type'))
+                self.assertEqual(self.store.read(include_audit=True), before)
+            asset = {'id': 'doc', 'url': doc, 'metadata': {'mimeType': 'application/pdf'}}
+            self.assertEqual((await request(app, CONTENT+'assets', method='POST', body={'data': asset}, **auth))[0], 201)
+            status, error = await request(app, CONTENT+'assets/doc', method='PUT',
+                body={'version': 1, 'data': dict(GROUP, id='doc', url=doc)}, **auth)
+            self.assertEqual((status, error['code']), (422, 'file_type'))
+            self.assertTrue((root / doc[1:]).is_file())
         self.with_app(run)
 
     def test_initialized_file_is_protected_and_document_restore_is_typed(self):

@@ -22,9 +22,10 @@ from pydantic import Field
 from .store import StoreError, exclusive_lock, json_loads, read_file, sync_dir, write_new
 from .cli import atomic_json
 from scripts.maintenance import (checked_file, local_asset, load_site, site_links, content_links,
+                                 media_url, check_media, MediaFileError, MEDIA_TYPES,
                                  static_files, MAX_STATIC_TOTAL, MAX_STATIC_FILES, STATIC_SUFFIXES, MANAGED_PATH)
 from .models import (Asset, ChangeStamp, Id, Items, Model, MODELS, MEMBER_ROLES, Ok, Person, Publication,
-                     PersonView, data_only, now, new_metadata, person_name, person_view, publication_index)
+                     PersonView, blank_content_field, data_only, now, new_metadata, person_name, person_view, publication_index)
 from .auth import audit, deny
 
 router = APIRouter(prefix='/api/v1/admin', tags=['content'])
@@ -122,15 +123,8 @@ def list_content(resource: Resource, request: Request):
 # 文件名永不用于选择服务器目录。下载名由管理员确认，其他名称由服务端生成。
 MIB = 1024 * 1024
 TRASH_TTL = timedelta(days=30)
-IMAGES = {'.jpg', '.jpeg', '.png', '.webp', '.svg'}
+IMAGES = STATIC_SUFFIXES - {'.pdf'}
 CONVERTER = Path(__file__).resolve().parents[1] / 'scripts' / 'convert_media.py'
-
-
-def media_url(resource, row):
-    """从业务记录获取文件引用。没有第二份成员照片或论文资产记录。"""
-    if not row:
-        return None
-    return (row.get('portrait') or {}).get('url') if resource == 'people' else row.get('pdfPath') or row.get('url')
 
 
 def file_size(web, resource, row):
@@ -257,7 +251,9 @@ def reconcile(store):
     """以同一 SQLite 事务写入的审计 ID 判定提交结果，崩溃后可重复完成或回滚。"""
     private, web = store.admin_path.parent, store.root / 'public'
     pending = directory(private, 'upload-journal') / 'pending.json'
-    if not pending.exists():
+    try:
+        pending.lstat()
+    except FileNotFoundError:
         # 首次写入暂存文件时磁盘已满，可能来不及写操作日志。
         (directory(private, 'upload-temp') / 'incoming').unlink(missing_ok=True)
         return
@@ -289,9 +285,13 @@ def reconcile(store):
             drop_trash(private, op['consume'])
         atomic_json(private / 'managed.json', sorted(managed))
     elif new and new.exists() and temp.exists() and new.samefile(temp):
-        # 只回滚由本次提交创建的硬链接，绝不删除重名的历史文件。
-        new.unlink()
-        sync_dir(new.parent)
+        # 旧版可能已把提交凭据归档。此时优先保留仍被引用的文件，不推断旧文件可回收。
+        live = local_references(store.read(tuple(MODELS)))
+        if (web / 'site.json').exists():
+            live.update(local_asset(url) for url in site_links(load_site(web)))
+        if op['new'] not in live:
+            new.unlink()
+            sync_dir(new.parent)
     # 回滚靠暂存文件判断硬链接的归属，必须等日志删除并落盘后才能清理暂存文件。
     pending.unlink()
     sync_dir(pending.parent)
@@ -409,13 +409,11 @@ def validate_input(resource, data, old):
         previous = person_view(old, {})['memberships'] if old else []
         if data['memberships'] != previous and any(m['role'] not in MEMBER_ROLES for m in data['memberships']):
             deny('请从列表中选择身份', 422, code='invalid_role', fields=[['memberships']])
-        if any(not item['label'].strip() for item in data['links']):
-            deny('请填写链接名称', 422, code='link_label', fields=[['links']])
-    for key in ('title',) if resource == 'publications' else ('familyName', 'givenName') if resource == 'people' else ():
-        if not data[key].strip():
-            deny('请填写必填项', 422, code='required', fields=[[key]])
-    if any(not a['name'].strip() for a in data.get('authors', [])):
-        deny('请填写作者署名', 422, code='author_required', fields=[['authors']])
+    field = blank_content_field(resource, data)
+    if field:
+        code, message = {'links': ('link_label', '请填写链接名称'),
+                         'authors': ('author_required', '请填写作者署名')}.get(field, ('required', '请填写必填项'))
+        deny(message, 422, code=code, fields=[[field]])
 
 
 def save_content(request, resource, body, record_id=None, delete_version=None):
@@ -449,6 +447,16 @@ def save_content(request, resource, body, record_id=None, delete_version=None):
         validate_input(resource, data, row)
         assign_file(store, resource, data, row, media)
         data = model.model_validate(data).model_dump()
+        # 同一路径可能已经被其他记录使用，不能仅靠全库引用集合的差集判断用途。
+        try:
+            check_media(store.root / 'public', resource, data, source=media.get('source', media.get('content')))
+        except MediaFileError as exc:
+            if exc.field:
+                deny(str(exc), 422, code=exc.code, fields=[exc.field])
+            field = {'people': 'portrait', 'assets': 'url', 'publications': 'pdfPath'}[resource]
+            deny('文件类型与用途不符，请为图片选择图片文件，为论文选择 PDF', 422, code='file_type', fields=[[field]])
+        except (ValueError, OSError):
+            deny('引用的文件不存在或不可读，请重新选择文件', 422, code='file_missing')
         if row:
             row.update(data, _version=row['_version'] + 1,
                        updated=ChangeStamp(at=now(), by=actor['id']).model_dump())
@@ -535,7 +543,7 @@ def list_trash(request: Request, offset: int = Query(default=0, ge=0), limit: in
 def media_file(kind: Literal['people', 'publications', 'assets', 'trash'], id: Id, request: Request):
     """按记录 ID 查文件，浏览器不能提交任意路径。PDF 及旧 SVG 不作为页面文档打开。"""
     store = request.app.state.store
-    state = store.read(('users',) if kind == 'trash' else ('users', kind))
+    state = store.read(('users',) if kind == 'trash' else ('users', kind), record_id=id)
     request.app.state.security.actor(request, state)
     if kind == 'trash':
         path = trash_path(store.admin_path.parent, id)
@@ -550,8 +558,7 @@ def media_file(kind: Literal['people', 'publications', 'assets', 'trash'], id: I
         except ValueError:
             deny('未找到文件', 404)
         name = path.name
-    mime = {'.pdf': 'application/pdf', '.webp': 'image/webp', '.png': 'image/png',
-            '.jpeg': 'image/jpeg', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml'}.get(Path(name).suffix.lower())
+    mime = MEDIA_TYPES.get(Path(name).suffix.lower())
     if mime is None:
         deny('不支持此文件类型', 415)
     return FileResponse(path, media_type=mime, filename=name,

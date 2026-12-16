@@ -11,7 +11,7 @@ const script = fs.readFileSync(path.join(root, 'admin_frontend/admin/app.js'), '
 // 只模擬本頁所需 DOM 操作；真實頁面的 ID/表單名稱從 HTML 取得。
 class Element {
   constructor(tag) { this.tag = tag; this.attrs = {}; this.children = []; this.events = {}; this.hidden = false; this.value = ''; this._text = ''; }
-  // 个人主页在文本节点和格式节点之间转换，模拟这两类节点即可检查 Markdown 的往返结果。
+  // 成员简介在文本节点和格式节点之间转换，模拟这两类节点即可检查 Markdown 的往返结果。
   get nodeType() { return this.tag==='#text'?3:1; }
   get tagName() { return this.tag.toUpperCase(); }
   get nodeValue() { return this._text; }
@@ -29,7 +29,9 @@ class Element {
   prepend(...children) { this.children.unshift(...children); }
   replaceChildren(...children) { this._text = ''; this.children = children; }
   addEventListener(type, fn) { (this.events[type] ||= []).push(fn); }
-  async emit(type) { for (const fn of this.events[type] || []) await fn({ currentTarget: this, preventDefault() {} }); }
+  async emit(type,props={}) {
+    for (const fn of this.events[type] || []) await fn({ currentTarget: this, target:this, preventDefault() {}, ...props });
+  }
   querySelectorAll(selector) {
     const attr = selector.match(/^\[([^=]+)=([^\]]+)\]$/);
     const match = (child) => attr ? child.attrs[attr[1]] === attr[2] : selector==="[name]" ? !!child.attrs.name : child.tag === selector;
@@ -61,8 +63,9 @@ function harness({ hash = '', session = false, override = () => undefined } = {}
   }
   for (const match of html.matchAll(/<form\b[^>]*id="([^"]+)"[^>]*>([\s\S]*?)<\/form>/g)) {
     for (const control of match[2].matchAll(/<(input|button)\b([^>]*)>/g)) {
-      const el = new Element(control[1]);
+      const el = nodes[control[2].match(/\bid="([^"]+)"/)?.[1]] || new Element(control[1]);
       for (const attr of control[2].matchAll(/([\w-]+)="([^"]*)"/g)) el.setAttribute(attr[1], attr[2]);
+      el.type=el.getAttribute('type');
       nodes[match[1]].append(el);
     }
   }
@@ -82,7 +85,8 @@ function harness({ hash = '', session = false, override = () => undefined } = {}
   };
   const context = vm.createContext({
     crypto: require('node:crypto').webcrypto,
-    document: { createElementNS: (_,tag)=>new Element(tag), querySelector: (selector) => nodes[selector.slice(1)], createElement: (tag) => new Element(tag), createDocumentFragment: () => new Element('fragment') },
+    document: { addEventListener:(name,fn)=>{events[name]=fn;},
+      createElementNS: (_,tag)=>new Element(tag), querySelector: (selector) => nodes[selector.slice(1)], createElement: (tag) => new Element(tag), createDocumentFragment: () => new Element('fragment') },
     location, history: { pushState: (_, __, hash) => { location.hash = hash; }, replaceState: (_, __, hash) => { location.hash = hash; } },
     window: { addEventListener: (name, fn) => { events[name] = fn; } },
     fetch: async (url, options) => { calls.push({ url, options }); return await (override(url, options) ?? fallback(url)); },
@@ -116,8 +120,9 @@ test('匿名只能看到登录页，登录成功后可切换全部管理功能',
   assert.equal(app.nodes['admin-shell'].hidden, false);
   assert.equal(app.nodes['login-page'].hidden, true);
   assert.match(app.nodes.workspace.textContent, /工作台/);
-  assert.equal(app.nodes.navigation.querySelectorAll('a').length, 9);
-  for (const page of ['people', 'profile', 'publications', 'assets', 'users', 'audit', 'trash', 'account']) {
+  assert.equal(app.nodes.navigation.querySelectorAll('a').length, 8);
+  assert.doesNotMatch(app.nodes.navigation.textContent+app.nodes.workspace.textContent,/个人主页/);
+  for (const page of ['people', 'publications', 'assets', 'users', 'audit', 'trash', 'account']) {
     await app.context.navigate(page);
     assert.equal(app.location.hash, `#/${page}`);
     if (page === 'users') assert.match(app.nodes.workspace.textContent, /Second Admin · second/);
@@ -127,6 +132,73 @@ test('匿名只能看到登录页，登录成功后可切换全部管理功能',
   assert.deepEqual(JSON.parse(sent.options.body), { login: 'tester', password: 'example-password' });
   assert.equal(sent.options.credentials, 'same-origin');
   assert.equal(sent.options.cache, 'no-store');
+});
+
+test('登录后的工作台与操作记录都能显示空目标、成员、论文、资产和账号',async()=>{
+  const refs={people:[{id:'m1',label:'Alex Test'}],publications:[{id:'p1',label:'A Paper'}],
+    assets:[{id:'a1',label:'Team Photo'}]};
+  const items=['','people/m1','publications/p1','assets/a1','second'].map((target,i)=>({
+    at:'2026-01-01T00:00:00Z',actor:'admin1',action:i===0?'auth.login':i===4?'user.created':'content.updated',target,
+  }));
+  const app=harness({override:url=>{
+    if(url.endsWith('/references')) return reply(refs);
+    if(url.endsWith('/content/people')) return reply({items:[{data:{id:'m1',name:'Alex Test'}}]});
+    if(url.endsWith('/content/publications')) return reply({items:[{data:{id:'p1',title:'A Paper'}}]});
+    if(url.endsWith('/content/assets')) return reply({items:[{data:{id:'a1',url:'/assets/group.jpg',metadata:{alt:'Team Photo'}}}]});
+    if(url.includes('/audit?')) return reply({items,total:items.length,warnings:['操作记录即将达到容量上限']});
+  }});
+  await settle();await login(app);
+  for(const page of ['dashboard','audit']) {
+    if(page==='audit') await app.context.navigate(page);
+    assert.equal(app.calls.filter(c=>c.url.endsWith('/references')).length,page==='dashboard'?0:1);
+    assert.match(app.nodes.workspace.textContent,/操作记录即将达到容量上限/);
+    assert.ok(!app.nodes.message.open,app.nodes.message.textContent);
+    const rows=app.nodes.workspace.querySelectorAll('tr').slice(1);
+    assert.deepEqual(rows.map(row=>row.children.at(-1).textContent),['—','Alex Test','A Paper','Team Photo','Second Admin']);
+    assert.match(rows[0].textContent,/登录后台/);
+  }
+});
+
+test('密码眼睛仅按住可见，松手、取消、失焦、切换页面或提交时恢复遮挡',async()=>{
+  const app=harness();await settle();
+  const eye=app.nodes.reveal, password=app.nodes['login-password'];
+  assert.ok(eye.querySelector('svg'));
+  assert.equal(eye.textContent,'');
+  assert.equal(eye.getAttribute('aria-label'),'按住显示密码');
+  assert.equal(password.type,'password');
+  await eye.emit('click');await eye.emit('pointerdown',{button:2});
+  assert.equal(password.type,'password');
+  let captured;
+  eye.setPointerCapture=id=>captured=id;
+  for (const end of ['pointerup','pointercancel','lostpointercapture','blur','visibilitychange','pagehide']) {
+    await eye.emit('pointerdown',{button:0,pointerId:7});
+    assert.equal(captured,7);
+    assert.equal(password.type,'text');
+    assert.equal(eye.getAttribute('aria-pressed'),'true');
+    if (eye.events[end]) await eye.emit(end); else app.events[end]();
+    assert.equal(password.type,'password');
+    assert.equal(eye.getAttribute('aria-pressed'),'false');
+  }
+  for (const key of [' ','Enter']) {
+    await eye.emit('keydown',{key});
+    assert.equal(password.type,'text');
+    await eye.emit('keyup',{key});
+    assert.equal(password.type,'password');
+  }
+  await eye.emit('pointerdown',{button:0});await login(app);
+  assert.equal(password.type,'password');
+  await app.context.navigate('account');
+  const form=app.nodes.workspace.querySelector('form');
+  const eyes=form.querySelectorAll('button').filter(b=>b.getAttribute('aria-controls'));
+  assert.equal(eyes.length,3);
+  for (const control of eyes) {
+    const field=form.querySelector('[id='+control.getAttribute('aria-controls')+']');
+    assert.equal(field.getAttribute('type'),'password');
+    await control.emit('pointerdown',{button:0});
+    assert.equal(field.type,'text');
+    app.events.blur();
+    assert.equal(field.type,'password');
+  }
 });
 
 test('账号或密码错误不显示管理页，也不载入管理资料', async () => {
@@ -389,8 +461,10 @@ test('保存等待期间锁定整份内容表单，失败解锁且保留输入',
   await form.emit('input');
   const submitted = form.emit('submit'); await settle();
   assert.equal(group.disabled, true); assert.equal(app.state().dirty, true);
+  assert.ok(form.querySelector('[contenteditable=false]'));
   pending.resolve(reply({detail: 'Too large'}, 422)); await submitted;
   assert.equal(group.disabled, false);
+  assert.ok(form.querySelector('[contenteditable=true]'));
   assert.equal(form.querySelectorAll('input')[0].value, 'Unsaved name');
   assert.equal(app.state().dirty, true);
   assert.match(form.textContent, /Too large/);
@@ -538,22 +612,38 @@ test('论文分页、作者搜索和 PDF 状态筛选可组合使用',async()=>{
   assert.match(view.textContent,/Title 0/);
 });
 
-test('个人主页可直接登录回到编辑入口，匿名不读取成员资料', async () => {
+test('旧的个人主页书签在登录后转到成员列表，匿名不读取成员资料', async () => {
   const app = harness({ hash: '#/profile' }); await settle();
   assert.equal(app.calls.some(call => call.url.includes('/admin/')), false);
   await login(app);
-  assert.equal(app.location.hash, '#/profile');
-  assert.match(app.nodes.workspace.textContent, /个人主页/);
-  assert.match(app.nodes.workspace.textContent, /请先在「成员与校友」建立成员资料/);
+  assert.equal(app.location.hash, '#/people');
+  assert.match(app.nodes.workspace.textContent, /成员与校友/);
+  assert.ok(findButton(app.nodes.workspace,'新增成员'));
+  assert.equal(app.nodes.workspace.querySelector('[name=member]'),undefined);
 });
 
-test('个人主页保存只替换简介和照片，保留完整成员字段与版本', async () => {
-  const app = harness(); await settle();
-  const record = {data: {id: 'synthetic-person', name: 'Synthetic Name', familyName: 'Name', givenName: 'Synthetic', title: 'Professor', bioMarkdown: 'Original', portrait: null, memberships: [{role: 'faculty', isCurrent: true}], links: [{label: 'Keep', url: 'https://example.org/'}], publicEmail: 'person@example.org', interests: ['Privacy'], alumniSince: null, publicationIds: ['paper-1']}, version: 7};
+test('成员身份、简介、照片和基本信息一次保存，旧身份规范化且保持原版本', async () => {
+  const app = harness({session:true,hash:'#/people',override:(_,options)=>{
+    if (options.method==='PUT') return reply({data:JSON.parse(options.body).data,version:8});
+  }}); await settle();
+  const record = {data: {id: 'synthetic-person', name: 'Synthetic Name', familyName: 'Name', givenName: 'Synthetic', englishName:null, title: 'Professor', bioMarkdown: 'Original', portrait: null, memberships: [{role: 'faculty', isCurrent: true}], links: [{label: 'Keep', url: 'https://example.org/'}], publicEmail: 'person@example.org', interests: ['Privacy'], alumniSince: null, publicationIds: ['paper-1']}, version: 7};
   const portrait = {url: '/assets/new.jpg', metadata: {mimeType: 'image/jpeg', alt: 'New portrait', caption: null, credit: ''}};
-  const updated = app.context.profileUpdate(record, 'New **biography**', portrait);
-  const plain = JSON.parse(JSON.stringify(updated));
-  const expected = {...record.data, bioMarkdown: 'New **biography**', portrait};
+  await app.context.openEditor('people',record);
+  const form=app.nodes.workspace.querySelector('form');
+  assert.equal(app.nodes.workspace.querySelectorAll('form').length,1);
+  const rich=form.querySelector('[contenteditable=true]');
+  app.context.renderProfileMarkdown('New **biography**',rich);
+  await rich.emit('input');
+  assert.equal(form.querySelector('[name=bioMarkdown]').value,'New **biography**');
+  assert.equal(form.querySelector('[class=profile-preview]').querySelector('strong').textContent,'biography');
+  fill(form,{englishName:'Alex',photoURL:portrait.url,alt:portrait.metadata.alt});
+  await form.querySelector('[name=photoURL]').emit('input');
+  assert.equal(writes(app).length,0);
+  await form.emit('submit');
+  assert.equal(writes(app).length,1);
+  assert.match(app.nodes.notice.textContent,/已保存/);
+  const plain=JSON.parse(writes(app)[0].options.body);
+  const expected = {...record.data,englishName:'Alex',memberships:[{role:'professor',isCurrent:true}],bioMarkdown: 'New **biography**', portrait};
   delete expected.name; delete expected.publicationIds;
   assert.deepEqual(plain, {data: expected, version: 7});
   assert.equal(record.data.bioMarkdown, 'Original');
@@ -579,37 +669,40 @@ test('可视化编辑和成员预览保留粗体、列表和普通链接，阻�
     assert.equal(profilePhotoURL(url),'');
 });
 
-// 模拟选中已有成员后的真实表单，不直接调用更新函数，检查照片来源、版本、权限与页面生命周期。
+// 从成员列表打开编辑页，检查照片来源、版本、权限与页面生命周期。
 async function profileHarness(onSave) {
   const members=['alex','pat'].map(id=>({version:4,data:{id,name:id,givenName:id,familyName:'Test',
     publicationIds:['paper'],bioMarkdown:'**'+id+'**\n\n\nUnchanged.',portrait:null,interests:['Systems']}}));
   const assets=[{version:1,data:{id:'group',url:'/assets/group.jpg',metadata:{
     alt:'Group',purpose:'group_photo',mimeType:'image/jpeg',caption:'Original',credit:'Lab'}}}];
-  const app=harness({hash:'#/profile',session:true,override:(url,options)=>{
+  const app=harness({hash:'#/people',session:true,override:(url,options)=>{
     if (url.endsWith('/content/people')) return reply({items:members});
     if (url.endsWith('/content/assets')) return reply({items:assets});
-    if (options.method==='PUT') return onSave(options);
+    if (options.method==='PUT') return onSave(options,members);
   }});
   await settle();
-  const picker=app.nodes.workspace.querySelector('[name=member]');
-  picker.value='alex';await picker.emit('change');
-  return {app,picker,form:app.nodes.workspace.querySelector('form')};
+  async function edit(index) {
+    await app.nodes.workspace.querySelectorAll('button').filter(b=>b.textContent==='编辑')[index].emit('click');
+    return app.nodes.workspace.querySelector('form');
+  }
+  return {app,edit,form:await edit(0)};
 }
 
-test('个人主页选用资源库图片只保存照片字段，冲突不清空输入，成功后沿用服务器版本',async()=>{
+test('成员选用资源库图片只保存照片字段，冲突不清空输入，成功后沿用服务器版本',async()=>{
   let conflict=true;
-  const {app,picker,form}=await profileHarness(options=>{
+  const {app,edit,form}=await profileHarness((options,members)=>{
     if (conflict) return reply({detail:'其他管理员已修改此内容',code:'version_conflict'},409);
     const {data,version}=JSON.parse(options.body);
-    return reply({data,version:version+1});
+    members[0]={data,version:version+1};
+    return reply(members[0]);
   });
   const library=form.querySelector('[name=library]');
   library.value='group';await library.emit('change');
   assert.equal(form.querySelector('img').getAttribute('src'),'/assets/group.jpg');
   assert.equal(writes(app).length,0);
   app.context.confirm=()=>false;
-  picker.value='pat';await picker.emit('change');
-  assert.equal(picker.value,'alex');
+  await findButton(form,'取消').emit('click');
+  assert.equal(app.nodes.workspace.querySelector('form'),form);
   await form.emit('submit');
   const {url,options}=writes(app)[0];
   assert.equal(url,'/api/v1/admin/content/people/alex');
@@ -622,14 +715,14 @@ test('个人主页选用资源库图片只保存照片字段，冲突不清空�
   assert.equal(app.state().dirty,true);
   assert.equal(app.nodes.workspace.querySelector('form'),form);
   assert.match(app.nodes.message.textContent,/已修改/);
-  assert.equal(picker.disabled,false);
+  assert.equal(form.querySelector('fieldset').disabled,false);
   conflict=false;await form.emit('submit');
   assert.equal(app.state().dirty,false);
-  await app.nodes.workspace.querySelector('form').emit('submit');
+  await (await edit(0)).emit('submit');
   assert.equal(JSON.parse(writes(app).at(-1).options.body).version,5);
 });
 
-test('个人主页换图在提交前不上传，账号失效时清除表单和暂存预览',async()=>{
+test('成员换图在提交前不上传，账号失效时清除表单和暂存预览',async()=>{
   const {app,form}=await profileHarness(()=>reply({detail:'登录已失效'},401));
   const file={name:'avatar.png',size:2500};
   await choose(form,file);
@@ -644,14 +737,59 @@ test('个人主页换图在提交前不上传，账号失效时清除表单和�
   assert.equal(app.nodes['admin-shell'].hidden,true);
 });
 
+test('恢复成员照片沿用成员表单，改用新上传的图片会取消恢复',async()=>{
+  const {app}=await profileHarness(()=>reply({detail:'模拟冲突'},409));
+  const member={version:3,data:{id:'alex',givenName:'Alex',familyName:'Test',bioMarkdown:'Original'}};
+  const restored={id:'old-photo',name:'restored.webp',size:1200};
+  await app.context.openEditor('people',member,restored);
+  const form=app.nodes.workspace.querySelector('form');
+  assert.equal(form.querySelector('img').getAttribute('src'),'/api/v1/admin/media/trash/old-photo');
+  assert.match(form.textContent,/等待恢复/);
+  fill(form,{alt:'Portrait'});
+  await form.emit('submit');
+  const first=writes(app)[0].options.body;
+  assert.equal(first.get('restoreId'),restored.id);
+  assert.equal(first.has('file'),false);
+  assert.equal(JSON.parse(first.get('payload')).data.portrait.metadata.alt,'Portrait');
+  const file={name:'new.jpg',size:5000};
+  await choose(form,file);await form.emit('submit');
+  const second=writes(app)[1].options.body;
+  assert.equal(second.get('file'),file);
+  assert.equal(second.has('restoreId'),false);
+  await findButton(form,'取消选择').emit('click');
+  assert.equal(app.state().urls.size,0);
+  assert.equal(form.querySelector('img').hidden,true);
+  await form.emit('submit');
+  assert.equal(JSON.parse(writes(app)[2].options.body).data.portrait,null);
+});
+
+test('切换简介编辑方式保留输入，迟到的文件不能覆盖手动修改',async()=>{
+  const {app,form}=await profileHarness(()=>reply({detail:'模拟冲突'},409));
+  const pending=deferred(),loader=form.querySelector('[name=profileFile]');
+  loader.files=[{size:60,text:()=>pending.promise}];
+  const read=loader.emit('change');
+  await findButton(form,'编辑原文').emit('click');
+  const raw=form.querySelector('[name=bioMarkdown]');
+  assert.equal(raw.hidden,false);
+  raw.value='**Hello**\n\n- One\n- Two';
+  await raw.emit('input');
+  pending.resolve('{"bioMarkdown":"Late import"}');await read;
+  assert.equal(form.querySelector('[class=profile-preview]').querySelectorAll('li').length,2);
+  await findButton(form,'可视化编辑').emit('click');
+  assert.equal(raw.hidden,true);
+  assert.equal(form.querySelector('[contenteditable=true]').querySelector('strong').textContent,'Hello');
+  await form.emit('submit');
+  assert.equal(JSON.parse(writes(app)[0].options.body).data.bioMarkdown,raw.value);
+});
+
 test('单人资料只在本地读取，延迟返回不能改动新成员，导入文件也不能替换记录 ID、版本或账号',async()=>{
-  const {app,picker,form}=await profileHarness(()=>reply({detail:'保留输入'},409));
+  const {app,edit,form}=await profileHarness(()=>reply({detail:'保留输入'},409));
   const pending=deferred(), first=form.querySelector('[name=profileFile]');
   first.files=[{size:80,text:()=>pending.promise}];
   const read=first.emit('change');
-  picker.value='pat';await picker.emit('change');
+  await findButton(form,'取消').emit('click');
+  const second=await edit(1);
   pending.resolve('{"bioMarkdown":"Old profile"}');await read;
-  const second=app.nodes.workspace.querySelector('form');
   assert.doesNotMatch(second.textContent,/Old profile/);
   const upload=second.querySelector('[name=profileFile]');
   upload.files=[{size:64,text:async()=>'{"people":[],"users":[]}'}];

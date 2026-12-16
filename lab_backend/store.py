@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import sqlite3
+import time
 
 from .models import ALL_MODELS, FILES, META, MODELS, ROW_LIMITS, empty_state, person_sort_key, public_row, data_only, validate_state
 
@@ -28,6 +29,10 @@ TABLES = {key: name.removesuffix('.csv') for key, name in FILES.items()}
 
 class StoreError(Exception):
     """對外只回泛化儲存錯誤，不輸出資料庫路徑或 SQL。"""
+
+
+class PendingMedia(ValueError):
+    """离线工具可安全显示这类错误，不包含路径或请求数据。"""
 
 
 # ── CSV 僅用於匯入/匯出及加密備份的交換內容。 ──
@@ -147,12 +152,21 @@ def sync_dir(path):
 
 
 @contextmanager
-def exclusive_lock(path, *, create=False, wait=False):
-    """默认立即报告锁冲突。后台清理任务可等备份完成，不会阻塞 HTTP 事件循环。"""
+def exclusive_lock(path, *, create=False, wait=False, timeout=0):
+    """请求默认立即返回冲突，维护任务可阻塞等待，快照用单调时钟限制重试时间。"""
     flags = os.O_NOFOLLOW | (os.O_CREAT | os.O_RDWR if create else os.O_RDONLY)
     fd = os.open(path, flags, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                time.sleep(min(0.25, remaining))
         yield
     finally:
         os.close(fd)
@@ -188,13 +202,23 @@ class Store:
         self.content_path = self.root / 'content' / 'content.db'
         self.admin_path = self.root / 'private' / 'admin.db'
 
+    def require_media_settled(self):
+        """审计事件是文件事务的提交凭据。只有确定日志不存在，才允许离线更改。"""
+        try:
+            (self.admin_path.parent / 'upload-journal' / 'pending.json').lstat()
+        except FileNotFoundError:
+            return
+        raise PendingMedia('文件操作尚未恢复，请先在原数据卷启动管理服务完成恢复')
+
     @contextmanager
-    def maintenance(self):
-        """管理服務與離線工具互斥；鎖在私有目錄，公開服務不需要它。"""
+    def maintenance(self, *, recovering=False):
+        """只有管理进程能带着待恢复日志启动。离线工具必须在取得互斥锁后再检查。"""
         if self.public:
             raise StoreError('公開入口不可執行維運')
         try:
             with exclusive_lock(self.admin_path.parent / 'admin.lock'):
+                if not recovering:
+                    self.require_media_settled()
                 yield
         except OSError as exc:
             raise StoreError('管理服務尚未停止，或維運檔案不可用') from exc
@@ -279,7 +303,7 @@ class Store:
             rows.append(row)
         return rows
 
-    def read(self, resources=None, *, include_audit=False):
+    def read(self, resources=None, *, include_audit=False, record_id=None):
         """每次查詢資料庫的新交易，不以記憶體或靜態 JSON 代替資料來源。"""
         wanted = tuple(resources) if resources is not None else tuple(MODELS if self.public else (k for k in ALL_MODELS if k != 'audit'))
         allowed = set(MODELS) if self.public else set(ALL_MODELS) - {'audit'}
@@ -287,7 +311,13 @@ class Store:
             raise StoreError('此入口不可讀取要求資料')
         with self.connection(content=bool(set(wanted) & MODELS.keys())) as conn:
             # 呼叫端明確列出本頁所需資源；需要作者反查時同次指定 people 與 publications。
-            state = {key: self.read_rows(conn, key, suffix='ORDER BY rowid') for key in wanted}
+            state = {}
+            for key in wanted:
+                # 预览一张照片或下载一篇论文只需命中对应主键，账号列表仍在同一快照校验。
+                if record_id is not None and key in MODELS:
+                    state[key] = self.read_rows(conn, key, suffix='WHERE id=?', parameters=(record_id,))
+                else:
+                    state[key] = self.read_rows(conn, key, suffix='ORDER BY rowid')
             if 'people' in state:
                 state['people'].sort(key=person_sort_key)
             if not self.public:
@@ -326,7 +356,8 @@ class Store:
         wanted = tuple(resources) if resources is not None else tuple(k for k in ALL_MODELS if k != 'audit')
         if not set(wanted) <= set(ALL_MODELS) - {'audit'}:
             raise StoreError('無效交易資源')
-        with self.connection(write=True) as conn:
+        # 仅账号与审计的操作无须争用内容库写锁，涉及内容时仍由同一个双库事务提交。
+        with self.connection(write=True, content=bool(set(wanted) & MODELS.keys())) as conn:
             state = {key: self.read_rows(conn, key, suffix='ORDER BY rowid') for key in wanted}
             # 事务只收集本次新增的审计事件。文件日志引用这里的事件 ID，无须加载全部历史。
             state['audit'] = []
@@ -347,9 +378,29 @@ class Store:
         validate_state(state)
         validate_capacity(state)
         with self.connection(write=True) as conn:
+            self.require_media_settled()
             for resource in ALL_MODELS:
                 conn.execute(f'DELETE FROM {self.table(resource)}')
                 self.insert_rows(conn, resource, state[resource])
+
+    @staticmethod
+    def audit_capacity(conn, count=None):
+        """按整表的 JSON 解码字节数预警。分页、日期与人员筛选不会隐藏告警。"""
+        if count is None:
+            count = conn.execute('SELECT count(*) FROM main.audit').fetchone()[0]
+        threshold = MAX_FILE * 3 // 4
+        # 小库按页数估算保守上界。最坏时一个控制字符转义为六字节，另加每行固定结构。
+        overhead = json_size(dict.fromkeys(columns('audit'), ''))
+        pages = conn.execute('PRAGMA main.page_count').fetchone()[0]
+        page_size = conn.execute('PRAGMA main.page_size').fetchone()[0]
+        if not count or pages * page_size * 6 + count * overhead < threshold:
+            return count, None
+        # 六列都是字符串，合并后只需转义一次。减去最外层的一对引号，不加载全部历史。
+        size = conn.execute("""
+            SELECT SUM(length(CAST(json_quote(id || at || actor || action || target || result) AS BLOB)) - 2)
+            FROM main.audit
+        """).fetchone()[0] + count * overhead
+        return count, size if size >= threshold else None
 
     def read_audit(self, offset=0, limit=100, actor=None, action=None, start=None, end=None):
         """資料庫只取所需審計頁；累積量是警示，不是停止登入的硬上限。"""
@@ -364,11 +415,13 @@ class Store:
             values = [v for _, v in filters if v is not None]
             where = 'WHERE ' + ' AND '.join(terms) if terms else ''
             total = conn.execute('SELECT count(*) FROM main.audit ' + where, values).fetchone()[0]
+            count, size = self.audit_capacity(conn, None if where else total)
             rows = self.read_rows(conn, 'audit', suffix=where + ' ORDER BY rowid DESC LIMIT ? OFFSET ?',
                                   parameters=(*values, limit, offset))
         free = min(shutil.disk_usage(path.parent).free for path in (self.content_path, self.admin_path))
         return {'items': rows, 'total': total, 'offset': offset,
-                'warnings': (['操作记录已累积 100,000 条，请导出归档'] if total >= 100000 else [])
+                'warnings': (['操作记录已占用至少 75% 的容量，请尽快导出归档'] if size is not None else [])
+                            + (['操作记录已累积 100,000 条，请导出归档'] if count >= 100000 else [])
                             + (['剩余空间低于 256 MiB'] if free < 256 * 1024 * 1024 else [])}
 
     def export_audit(self, output, *, cutoff=None):
@@ -377,6 +430,9 @@ class Store:
         if self.public:
             raise StoreError('公開入口不可匯出審計')
         with self.connection(write=cutoff is not None, content=cutoff is not None) as conn:
+            if cutoff is not None:
+                # 直接调用归档也不能绕过保护，且拒绝时不留下空的导出文件。
+                self.require_media_settled()
             fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, 'w', encoding='utf-8', newline='') as handle:
                 writer = csv.DictWriter(handle, fieldnames=columns('audit'), quoting=csv.QUOTE_NOTNULL)

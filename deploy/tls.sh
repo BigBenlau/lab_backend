@@ -5,6 +5,7 @@ set -euo pipefail
 umask 077
 stage=configuration
 tmp=''
+inspect_expiry=false
 
 # 手动执行和 cron 共用同一日志入口。只传固定事件、阶段和校验过的到期时间。
 # 日志服务故障不能触发证书回滚，也不能把原有的失败退出码改为成功。
@@ -22,6 +23,42 @@ log_result() {
   fi
 }
 
+# 部分 OpenSSL 版本在报告将过期时仍返回 0。只识别两种固定输出，其他情况视为无法核对。
+expiry_state() {
+  local output
+  output=$(LC_ALL=C openssl x509 -in "$1" -noout -checkend "$2" 2>/dev/null) || :
+  case "$output" in
+    'Certificate will not expire') echo valid ;;
+    'Certificate will expire') echo due ;;
+    *) echo unknown ;;
+  esac
+}
+
+# 检查两处实际安装的叶证书，不使用 lego 缓存。输出只含固定事件和入口名。
+check_expiry() {
+  local dir file endpoint event priority status rc=0
+  for dir in "${dirs[@]}"; do
+    file=$dir/cert.pem
+    endpoint=public
+    if [[ $dir == secrets/tls ]]; then endpoint=admin; fi
+    priority=daemon.err
+    event=CERT_UNREADABLE
+    if [[ -f $file && ! -L $file ]]; then
+      status=$(expiry_state "$file" 86400)
+      if [[ $status == valid ]]; then continue; fi
+      if [[ $status == due ]]; then
+        case "$(expiry_state "$file" 0)" in
+          due) event=CERT_EXPIRED ;;
+          valid) event=CERT_EXPIRING; priority=daemon.warning ;;
+        esac
+      fi
+    fi
+    log_event "$event endpoint=$endpoint" "$priority"
+    rc=1
+  done
+  return "$rc"
+}
+
 finish() {
   local rc=$?
   trap - EXIT HUP INT TERM
@@ -32,6 +69,8 @@ finish() {
     rm -rf -- "$tmp"
     if [[ -d $pending ]]; then recover; fi
   fi
+  # 续期失败时也要检查回滚后的版本。告警独立于续期结果，不能把失败改成成功。
+  if "$inspect_expiry"; then check_expiry || true; fi
   exit "$rc"
 }
 trap finish EXIT
@@ -40,7 +79,9 @@ image=goacme/lego:v5.6.0
 validator=lab-tls-validation
 trust=/etc/ssl/certs/ca-certificates.crt
 die() { echo "$*" >&2; exit 1; }
-[[ $# == 1 && ( $1 == issue || $1 == renew ) ]] || die '用法：lab-tls issue（首次簽發）或 lab-tls renew（線上換證與排程）'
+[[ ( $# == 1 && $1 == check-expiry ) ||
+   ( ( $# == 1 || ( $# == 2 && $2 == --add-www ) ) && ( $1 == issue || $1 == renew ) ) ]] ||
+  die '用法：lab-tls issue、renew 或 check-expiry。仅在个人站 DNS 就绪后首次签发或续期时附加 --add-www'
 [[ $EUID == 0 ]] || die '請以部署管理權限執行'
 cd "$state"
 exec 9>lock
@@ -81,6 +122,16 @@ for dir in "${dirs[@]}"; do
     [[ ! -L $path ]] || die 'TLS 安裝目錄及 PEM 必須是實體路徑'
   done
 done
+if [[ $1 == check-expiry ]]; then
+  # 独立检查不会签发、恢复挂载、调用 Docker 或触发重载。
+  trap - EXIT
+  if check_expiry; then
+    echo '两个入口的已安装证书距到期均超过 24 小时'
+    exit 0
+  fi
+  die '证书即将到期、已过期或无法读取，请查看 lab-tls 日志'
+fi
+if [[ $1 == renew ]]; then inspect_expiry=true; fi
 recover() (
   set -e
   if [[ $(docker inspect -f '{{index .Config.Labels "lab.tls"}}' "$validator" 2>/dev/null) == validation ]]; then
@@ -127,9 +178,38 @@ IFS=. read -ra octets <<< "$ip"
 for part in "${octets[@]}"; do
   [[ $part == 0 || $part != 0* ]] && (( 10#$part <= 255 )) || die 'IPv4 各段須為 0 至 255，且不含前置零'
 done
+# 服务器可以先换镜像，再改 DNS。只在明确要求，或正在使用的证书已包含 www 时
+# 才签发五项身份。以上一次成功安装的 PEM 为准，失败或回滚不会改变 cron 的目标。
+cert_name="lab-web-$ip"
+include_www=false
+known_names=false
+for dir in "${dirs[@]}"; do
+  # 只要一个入口还保留可识别的站点名，就能修复另一份挂载。x509 能解码不代表有 SAN。
+  [[ -f $dir/cert.pem ]] || continue
+  names=$(openssl x509 -in "$dir/cert.pem" -noout -ext subjectAltName 2>/dev/null) || continue
+  names=${names//,/$'\n'}
+  if grep -Eiq '^[[:space:]]*DNS:www\.ye\.wang[[:space:]]*$' <<< "$names"; then
+    include_www=true
+    break
+  elif grep -Eiq '^[[:space:]]*DNS:((casino|crab)\.)?ye\.wang[[:space:]]*$' <<< "$names"; then
+    known_names=true
+  fi
+done
+if [[ ${2:-} == --add-www ]]; then
+  include_www=true
+elif ! "$include_www" && ! "$known_names" &&
+     [[ $1 == renew || -e secrets/public-tls/cert.pem || -e secrets/tls/cert.pem ]]; then
+  # 两套缓存可以同时存在。缺失所有挂载时不能猜测上次启用了哪些域名，
+  # 否则 cron 可能把正在服务的五项证书替换为旧证书，导致个人站证书不匹配。
+  die '无法确认已安装的站点域名，请先核对并恢复证书挂载'
+fi
+if "$include_www"; then
+  domains+=(www.ye.wang)
+  # 分开缓存。扩展证书失败时不能覆盖旧站尚未到期的缓存或迫使它重新签发。
+  cert_name="lab-web-www-$ip"
+fi
 request=()
 for name in "${domains[@]}" "$ip"; do request+=(--domains "$name"); done
-cert_name="lab-web-$ip"
 email=$(<"$state/email")
 cert="$state/lego/certificates/$cert_name.crt"
 key="$state/lego/certificates/$cert_name.key"
@@ -162,7 +242,7 @@ serving() {
   local expected port name
   expected=$(fingerprint -in "$cert") || return 1
   for port in 443 27182; do
-    # 域名握手帶 SNI，裸 IP 使用預設憑證。四種連線須收到相同指紋。
+    # 域名握手带 SNI，裸 IP 使用默认证书。两个端口的所有身份都应收到同一指纹。
     for name in "${domains[@]}"; do
       served_identity "$port" "$expected" -servername "$name" -verify_hostname "$name" || return 1
     done
@@ -205,6 +285,10 @@ if [[ -n $running ]]; then
   lab exec -T gateway sh -c 'test "$LAB_HTTP_TEST" = false' || die '先完成 HTTP 測試入口切換'
   lab exec -T gateway grep -Fxq 'include /etc/lab/acme-stream.conf;' /tmp/nginx.conf ||
     die '請先依部署手冊更新支援線上續期的 gateway'
+  if [[ ${2:-} == --add-www ]]; then
+    lab exec -T gateway grep -Fq 'server_name www.ye.wang;' /tmp/nginx.conf ||
+      die '请先更新 gateway 并核对个人站配置'
+  fi
 else
   [[ $1 == issue ]] || die 'gateway 未運行，請先恢復服務再續期'
   for dir in "${dirs[@]}"; do
@@ -300,7 +384,7 @@ if [[ -n $running ]]; then
   done
   log_event NGINX_RELOADED
 fi
-# 在线换证必须通过八组握手且提交成功。仅签发、发出重载信号或回滚都不算成功。
+# 在线换证必须通过所有握手且提交成功。仅签发、发出重载信号或回滚都不算成功。
 stage=commit
 rm -rf -- "$state/previous"
 mv "$pending" "$state/previous"
@@ -311,4 +395,4 @@ elif replaces_both_certs; then
 else
   log_result REPAIR_SUCCESS
 fi
-echo '已安裝三個域名及 SAS 公網 IPv4 的共用憑證'
+echo "已安装 ${#domains[@]} 个域名及 SAS 公网 IPv4 的共用证书"

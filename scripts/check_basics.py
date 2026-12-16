@@ -149,9 +149,14 @@ assert not services['gateway'].get('depends_on')
 assert compose['networks']['frontend_net']['internal'] is True
 assert services['public-api']['networks']['frontend_net']['aliases'] == ['lab-public-api']
 nginx = (ROOT / 'deploy/nginx.conf.template').read_text()
-# 分別核對兩個server，公開入口不能因共用程序而取得管理路由或靜態檔。
-common, proxy, admin_proxy = nginx.split('    server {')
-assert 'admin-api' not in common + proxy and '/srv/admin' not in proxy
+# 站点只共用监听端口与证书，个人站不能访问实验室数据、后端或管理静态文件。
+common, proxy, personal, admin_proxy = nginx.split('    server {')
+assert 'admin-api' not in common + proxy + personal and '/srv/admin' not in proxy + personal
+assert 'server_name www.ye.wang;' in personal and 'include /tmp/personal-transport.conf;' in personal
+assert 'root /srv/personal;' in personal and 'location / { return 404; }' in personal
+assert 'disable_symlinks on;' in personal and 'if ($request_method !~ ^(GET|HEAD)$)' in personal
+assert not any(token in personal for token in ('proxy_pass', 'alias ', '/srv/public', '/srv/code'))
+assert '/srv/personal' not in proxy + admin_proxy
 # 管理端访问公开目录的唯一例外是个人主页的受保护图片预览，不能扩大到 PDF、配置或官网路由。
 assert 'lab-public-api' not in admin_proxy and admin_proxy.count('/srv/public') == 1
 preview = admin_proxy.split(r'location ~* ^/assets/.+\.(svg|png|jpe?g|webp)$ {', 1)[1].split('\n        }', 1)[0]
@@ -201,15 +206,33 @@ web = services['gateway']
 assert web['build'] == {'context': '..', 'dockerfile': 'deploy/Dockerfile.gateway'}
 assert all(service['build']['context'] == '..' for service in services.values())
 subprocess.run(['sh', str(ROOT / 'deploy/lab.sh'), 'check-web'], check=True)
+personal_files = {'personal_frontend/dist/' + name for name in (
+    'index.html', 'styles.css', 'robots.txt', 'sitemap.xml', 'assets/kanye-ye-wang.jpg',
+    'assets/fonts/fonts.css', 'assets/fonts/Bitter-OFL.txt', 'assets/fonts/Montserrat-OFL.txt',
+    'assets/fonts/bitter-latin.woff2', 'assets/fonts/bitter-latin-ext.woff2',
+    'assets/fonts/montserrat-latin.woff2', 'assets/fonts/montserrat-latin-ext.woff2')}
+lab_command = (ROOT / 'deploy/lab.sh').read_text()
+assert all(name in lab_command for name in personal_files)
+# 模板的静态路径也是白名单。避免文件已入镜像，但换了文件名后网页请求仍返回 404。
+personal_routes = [re.compile(pattern) for pattern in re.findall(r'location ~ (\S+)', personal)]
+for path in personal_files:
+    url = path.removeprefix('personal_frontend/dist')
+    assert any(route.fullmatch(url) for route in personal_routes), f'个人站路径未匹配：{url}'
+for url in ('/api/home', '/api/v1/auth/session', '/data/site.json', '/app.js', '/lab.js', '/assets/papers/file.pdf'):
+    assert not any(route.fullmatch(url) for route in personal_routes)
+for file in ('index.html', 'robots.txt', 'sitemap.xml'):
+    assert 'https://www.ye.wang/' in (ROOT / 'personal_frontend/dist' / file).read_text()
 if (ROOT / '.git').exists():
     # 僅在 Git 工作目錄檢查索引，阻止「本機有檔案、clone 卻只有 gitlink」再次漏檢。
-    entries = subprocess.check_output(['git', 'ls-files', '--stage', '--', 'public_frontend'], cwd=ROOT, text=True)
+    entries = subprocess.check_output(['git', 'ls-files', '--stage', '--', 'public_frontend', 'personal_frontend'], cwd=ROOT, text=True)
     tracked = {}
     for entry in entries.splitlines():
         metadata, path = entry.split('\t', 1)
         mode, _, stage = metadata.split()
         assert stage == '0' and mode != '160000', 'public_frontend仍為gitlink或有未解衝突，不能從Git取得完整官網'
         tracked[path] = mode
+    for path in personal_files:
+        assert tracked.get(path) in ('100644', '100755'), f'个人站文件未纳入 Git 索引：{path}'
     for name in ('dist/lab.html', 'dist/lab.js', 'dist/api.js', 'dist/lab.css', 'dist/gold.css', 'contracts/public-api.d.ts'):
         assert tracked.get('public_frontend/' + name) in ('100644', '100755'), f'官網必要檔案尚未納入Git索引：{name}'
     assert not any(path.startswith(('public_frontend/dist/data/', 'public_frontend/dist/assets/')) or Path(path).name == 'lab.json'
@@ -273,12 +296,14 @@ for config in (common,):
 # 單一白名單只允許明確程式檔；開放目錄後立即重新排除其內容，防止連帶放行資料。
 build_ignore = [line for line in (ROOT / '.dockerignore').read_text().splitlines() if line and not line.startswith('#')]
 build_dirs = {'lab_backend', 'scripts', 'admin_frontend', 'admin_frontend/admin', 'deploy',
+              'personal_frontend', 'personal_frontend/dist', 'personal_frontend/dist/assets', 'personal_frontend/dist/assets/fonts',
               'public_frontend', 'public_frontend/dist', 'public_frontend/deliverables', 'public_frontend/deliverables/logo'}
 build_files = {'public_frontend/deliverables/logo/casino-symbol.svg', 'requirements.lock', 'scripts/convert_media.py', 'scripts/maintenance.py', 'scripts/prepare_initial_data.py', 'deploy/acme-stream.conf', 'deploy/https-redirect.conf',
                'deploy/Dockerfile', 'deploy/Dockerfile.gateway', 'deploy/nginx.conf.template', 'deploy/gateway-entrypoint.sh'}
 build_files.update(str(path.relative_to(ROOT)) for path in (ROOT / 'lab_backend').glob('*.py'))
 build_files.update('admin_frontend/admin/' + name for name in ('index.html', 'app.js', 'style.css'))
 build_files.update('public_frontend/dist/' + name for name in ('lab.html', 'lab.js', 'api.js', 'lab.css', 'gold.css'))
+build_files.update(personal_files)
 expected_rules = {'**'} | {'!' + path for path in build_files}
 for directory in build_dirs:
     expected_rules.update({'!' + directory + '/', directory + '/**'})
@@ -290,14 +315,15 @@ for path in build_files:
     for parent in Path(path).parents:
         if str(parent) != '.':
             assert build_ignore.index('!' + path) > build_ignore.index(str(parent) + '/**')
-for directory in ('public_frontend', 'deploy', 'admin_frontend', 'lab_backend', 'scripts'):
+for directory in ('public_frontend', 'personal_frontend', 'deploy', 'admin_frontend', 'lab_backend', 'scripts'):
     assert not (ROOT / directory / '.gitignore').exists(), 'Git排除規則統一放在根目錄'
     assert not list((ROOT / directory).glob('*.dockerignore')), '不能以子目錄或Dockerfile專用規則覆蓋根白名單'
 gateway_docker = (ROOT / 'deploy/Dockerfile.gateway').read_text()
 assert '--with-http_auth_request_module' in gateway_docker
-# 合併映像只複製兩個前端程式及入口設定，仍不能帶入Python、初始化來源或憑證。
+# 合并镜像只复制三个前端及入口配置，不能带入 Python、初始化来源或证书。
 gateway_sources = {source for line in gateway_docker.splitlines() if line.startswith('COPY ') for source in line.split()[1:-1]}
-assert gateway_sources == {'public_frontend/deliverables/logo/casino-symbol.svg', 'admin_frontend/admin', 'deploy/nginx.conf.template', 'deploy/acme-stream.conf', 'deploy/https-redirect.conf', 'deploy/gateway-entrypoint.sh'} | {
+assert 'COPY personal_frontend/dist/ /srv/personal/' in gateway_docker
+assert gateway_sources == {'personal_frontend/dist/', 'public_frontend/deliverables/logo/casino-symbol.svg', 'admin_frontend/admin', 'deploy/nginx.conf.template', 'deploy/acme-stream.conf', 'deploy/https-redirect.conf', 'deploy/gateway-entrypoint.sh'} | {
     'public_frontend/dist/' + name for name in ('lab.html', 'lab.js', 'api.js', 'lab.css', 'gold.css')}
 for old_file in ('Dockerfile', 'nginx.conf', 'nginx-http.conf', 'nginx-https.conf'):
     assert not (ROOT / 'public_frontend' / old_file).exists(), '舊版部署入口不再維護'

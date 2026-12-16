@@ -22,7 +22,7 @@ Python 3.14／FastAPI／Pydantic／sqlite3，原生HTML／CSS／JavaScript管理
 | scripts/maintenance.py | 公開檔案安裝、固定設定白名單、缺檔、靜態備份／恢復及監測 |
 | scripts/prepare_initial_data.py | 明確將前端首次來源轉成CSV＋公開檔案bundle，不開資料庫 |
 | scripts/sync_contracts.py | 真實路由→OpenAPI→公開前端型別 |
-| admin_frontend/admin/ | index.html、app.js、style.css。包括个人主页可视化编辑和回收站在内的九个功能页共用请求、表单和报错组件 |
+| admin_frontend/admin/ | index.html、app.js、style.css。工作台、成员与校友、论文、资产、管理员账号、操作记录、回收站、账号与密码共八个功能页 |
 
 閱讀一次請求：`public.py → Store.read → 公開白名單 → JSON`；寫入則是`content.py → Store.change(operation) → 交易內授權／版本／關聯／容量檢查 → 內容與審計一起提交`。回呼operation執行時已持寫鎖。
 
@@ -54,15 +54,17 @@ SQLite是業務內容唯一執行來源，每次API請求開新快照，只讀�
 - 論文內部按rowid升序讀取，API／管理列表／反查倒序，首頁取前三篇。UPSERT保留位置，CSV依列序新增，備份／恢復保持內部順序；不得自行VACUUM、重排或重建表。
 - 30人／300篇是估算而非筆數上限。每表解碼及CSV各32MiB、內容單筆JSON252KiB；提交與離線預覽共用限制。審計分頁、串流封存，累積量不阻擋登入。
 
-管理以admin.db為main，ATTACH content.db，同連線BEGIN IMMEDIATE＋DELETE journal＋FULL synchronous，內容與成功審計同次提交；SQL值參數綁定，表名取模型白名單。密碼雜湊在寫交易外執行，授權與版本在交易內重查。
+管理写入以 admin.db 为主库。涉及内容时通过 ATTACH 加入 content.db，使用同一连接、BEGIN IMMEDIATE、DELETE journal 和 FULL synchronous，内容与成功审计一起提交。只修改账号和审计时使用同样的事务设置，仅打开私有库。SQL 值通过参数绑定，表名取模型白名单。密码哈希在写事务外计算，授权与版本在事务内复核。
 
-公開mode=ro/query_only，固定快照後若見內容庫journal即503。恢復由管理程序在原環境／原掛載路徑處理，不刪日誌。僅支援單台Linux本機POSIX檔案系統、單一admin worker。admin.lock讓服務與離線維護互斥；備份／監測沿用同一非阻塞鎖實作。
+公开入口使用 mode=ro 和 query_only，固定快照后发现内容库 journal 即返回 503。由管理程序在原环境、原挂载路径恢复，禁止手动删除日志。仅支持单台 Linux、本地 POSIX 文件系统和单一 admin worker。admin.lock 让管理服务与离线维护互斥。
 
 ## 管理后台、媒体和事务
 
-“个人主页”和“成员与校友”编辑同一条成员记录。管理员账号与成员没有绑定关系，须先选择成员。个人主页保留可视化编辑、链接和加粗、即时预览、已有照片选择及单人资料导入。编辑器只处理可展示的 Markdown 子集，原始 HTML 当作文本。仅换照片时保留原始简介。导入的单人资料只在浏览器解析，不能指定成员 ID、版本或账号。
+“成员与校友”统一编辑身份、照片和简介。原 `#/profile` 书签转到成员列表。管理员账号与成员没有绑定关系。编辑器支持可视化和原文两种方式，预览只渲染官网支持的 Markdown 子集，原始 HTML 当作文本。仅换照片时保留原始简介。单人资料导入只在浏览器解析简介及可选照片，不能指定成员 ID、版本或账号。
 
-两个入口都按成员版本提交完整可写数据。保存成功后采用服务端返回的版本和图片地址，其他页面仍持有的旧版本会触发 409。选用已有图片时只复制网址与图片描述，不复制资产用途或物理文件。上传新照片与普通成员表单共用文件处理流程。
+成员表单按原版本一次提交全部可写字段。保存成功后重新读取列表，其他窗口的旧版本会触发 409。选用已有图片时只复制网址与图片描述，不复制资产用途或物理文件。新上传、恢复和选用已有照片互斥。独立的 `personal_frontend/dist/` 使用静态内容，由网关按域名提供，与成员 API 分开。
+
+工作台并行读取成员、论文、资产、最近操作和管理员五组数据，直接用前三组建立本页名称索引。操作记录页独立读取关联选项。账号操作使用账号标识，登录等无目标的记录显示“—”。缩略图延迟加载，按主键只读目标记录，同一快照校验账号。登录、创建管理员和修改密码时，按住眼睛才显示当前密码框的内容。松开、失焦、切换标签或提交时恢复遮挡。
 
 管理界面只加载登录页和必要静态文件，恢复会话及取得表单规则后才生成工作区。登录后读取会话剩余时间，按原到期时间退出，活动页面每分钟向服务端核对。退出、收到会话失效或账号停用响应时清空内容并释放暂存预览。所有系统提示使用简体中文，保留用户录入的原文。技术详情仅含操作、错误代码、时间、HTTP 状态和请求编号。
 
@@ -70,9 +72,12 @@ SQLite是業務內容唯一執行來源，每次API請求開新快照，只讀�
 
 - 图片使用 Pillow 解码、按方向校正并重新编码成静态 WebP，头像最长边 1200，其余 3200，输入限制 2500 万像素。SVG 先限制 XML 结构和资源引用，再由 librsvg 从标准输入渲染，原始 SVG 不入库。已有品牌 SVG 不变。
 - PDF 用 pikepdf 检查结构、动作、脚本与附件。拒绝加密或损坏文件。检测到签名结构时保留原字节，不验证签名真伪。其他文件启用对象流和 Flate 重压缩，只采用通过二次检查且更小的结果。无损优化不保证缩小。短时子进程限制 CPU、运行时间及 Linux 地址空间，仍需及时更新解析库。
-- 后台文件放在 `public/assets/{portraits,groups,images,documents}` 及 `public/assets/papers/年份`。原始文件名不决定路径。管理媒体 API 只根据记录或回收站 ID 读取本地普通文件，不抓取外部 URL。个人主页对已有图片地址的预览由下文的 Nginx 规则处理。
+- 后台文件放在 `public/assets/{portraits,groups,images,documents}` 及 `public/assets/papers/年份`。原始文件名不决定路径。管理媒体 API 只根据记录或回收站 ID 读取本地普通文件，不抓取外部 URL。成员表单对已有图片地址的预览由下文的 Nginx 规则处理。
 - 写入与备份共用 `private/backup.lock`。锁内按最新数据库重查权限、版本、引用和容量。转换结果先写 `private/upload-temp`，将本次审计 ID、增删路径及恢复项目写入 `private/upload-journal/pending.json`，再通过同卷硬链接创建不可覆盖的新文件。提交 SQLite 后更新 `private/managed.json` 并回收旧文件。文件系统和 SQLite 之间没有跨系统原子提交，故障期间可能暂时存在多余文件。
-- 管理服务启动和下一次写入前对照已提交审计 ID 恢复日志。未提交时只移除本操作创建的链接，已提交时继续完成收尾。未恢复前禁止备份。只有登记在管理清单且已无内容或固定设置引用的文件才进入 `private/trash`，保留 30 天。服务启动和每 24 小时清理到期项。回收站没有官网路径，只恢复文件。初始化文件和品牌资源不自动删除。
+- 每次写入单独核对照片、图片资产、文档或论文的用途、后缀和本地文件头，复用已有路径也要检查。成员的站内链接可以指向图片或 PDF，逐条读取其实际文件，不能用本次暂存的头像代替。回收时也保留这些链接引用的文件。外部地址只检查 URL，不请求外站。首次导入先验 CSV，安装静态目录时复核文件。保存与 CSV 新增使用同一套非空白规则，不批量重写历史记录。
+- 管理服务启动和下一次内容变更前对照审计 ID 恢复文件事务。只有管理服务可在有待处理日志时取得恢复权限。离线维护取得锁后先检查日志，归档及整库替换还会在写事务内复查。未恢复前暂停快照。旧版已丢失审计事件时，不删除仍被业务内容或固定设置引用的文件。
+- 只有登记在管理清单且已无内容或固定设置引用的文件才进入 `private/trash`，保留 30 天。服务启动和每 24 小时清理到期项。回收站没有官网路径，只恢复文件。初始化文件和品牌资源不自动删除。
+- 月快照最长等待文件锁 10 秒。失败尝试通过独立的状态锁写入 `private/backup-status.json`，保留上次成功时间和完整版本的配对信息。操作记录的 JSON 字节数达到 24 MiB 时，工作台、操作记录和内部监测提示手动归档。筛选不影响整表预警，不自动清除记录。
 - 静态备份上限 10 GiB，含受管文件清单及文件校验值，排除私有回收站和上传暂存目录。完整恢复读取清单，缺少清单的旧备份或只使用内容 JSON 重建时默认保护全部原有文件。
 
 ## 部署與安全
@@ -82,7 +87,8 @@ flowchart LR
   B[公開瀏覽器] -->|正式 80 轉 443／測試 80| G[gateway 共用Nginx]
   A[管理瀏覽器] -->|HTTPS 27182／測試HTTP 27181| W[Cloud來源IP限制]
   W --> G
-  G -->|四個GET／frontend_net| P[public-api]
+  G -->|www.ye.wang| H[个人站静态文件 /srv/personal]
+  G -->|实验室官网四个 GET／frontend_net| P[public-api]
   G -->|登入及管理／admin_net| M[admin-api]
   G -->|唯讀public子目錄| S[assets及site.json]
   M -->|上传及回收媒体| S
@@ -97,13 +103,13 @@ flowchart LR
   end
 ```
 
-三個常駐容器、兩個映像：gateway提供兩個前端及代理，public-api與admin-api共用Python映像但分開運行。兩API無主機端口，只監聽容器8000；public-api只連frontend_net、唯讀掛content子目錄，admin-api只連admin_net、掛完整volume到/data且可寫兩庫。gateway連兩內網，但只唯讀掛public子目錄，不能讀SQLite或private；tools按需維護或watch成為第四個常駐容器，不開listener、不掛Docker socket。
+三個常駐容器、兩個映像：gateway提供实验室官网、个人站、后台和反向代理，public-api與admin-api共用Python映像但分開運行。兩API無主機端口，只監聽容器8000；public-api只連frontend_net、唯讀掛content子目錄，admin-api只連admin_net、掛完整volume到/data且可寫兩庫。gateway連兩內網，但只唯讀掛public子目錄，不能讀SQLite或private；tools按需維護或watch成為第四個常駐容器，不開listener、不掛Docker socket。
 
 公開及管理入口使用不同listener與靜態根目錄：公開只代理固定四個GET到public-api，清除Cookie／Authorization、隱藏Set-Cookie，其他API及未知檔案路徑404；管理只代理auth/admin到admin-api，保留Cookie與CSRF。不能以公開端口、更換Host或改URL繞到管理路由。兩套請求限流、body限制及CSP各自保留，標頭不因Nginx的server繼承而互相污染。共用入口是明確的部署取捨：共用 Nginx 程序及站點私鑰，兩個入口有共同的故障與金鑰暴露風險，入口重啟同時影響官網與管理頁；兩個API的程序、網路及資料權限隔離仍保留，不能宣稱與兩個獨立Nginx完全等同。
 
-个人主页需要显示尚未关联到成员的站内图片。管理入口保留只读的 `/assets/` 图片路径，仅支持 SVG、PNG、JPEG、WebP。Nginx 通过内部 [auth_request 子请求](https://nginx.org/en/docs/http/ngx_http_auth_request_module.html)核对现有 Session，通过后才读取图片，禁止跟随符号链接。该路径不能读取 PDF、站点配置或回收站。管理页不加载外站图片，官网入口仍独立提供公开文件。
+成员编辑页需要显示尚未关联到成员的站内图片。管理入口保留只读的 `/assets/` 图片路径，仅支持 SVG、PNG、JPEG、WebP。Nginx 通过内部 [auth_request 子请求](https://nginx.org/en/docs/http/ngx_http_auth_request_module.html)核对现有 Session，通过后才读取图片，禁止跟随符号链接。该路径不能读取 PDF、站点配置或回收站。管理页不加载外站图片，官网入口仍独立提供公开文件。
 
-lab.sh 固定 Compose 專案名 lab-backend，使用 --env-file /dev/null，沿用既有 volume 與 lab-content 網路。正式 gateway 的 80→8080 只回應轉址，443→8443 提供官網，27182→27182 提供管理頁。顯式使用 `lab.sh http` 時，80→8080 直接提供測試官網，27181→27181 提供測試管理頁。管理端口內外相同，官網容器使用非特權端口。兩種模式均無需設定 .env、ADMIN_HOST 或 LAB_ADMIN_ORIGIN。
+lab.sh 固定 Compose 專案名 lab-backend，使用 --env-file /dev/null，沿用既有 volume 與 lab-content 網路。正式 gateway 的 80→8080 只回應轉址，443→8443 按域名提供两个公开站点，27182→27182 提供管理頁。顯式使用 `lab.sh http` 時，80→8080 按域名直接提供两个测试站点，27181→27181 提供測試管理頁。管理端口內外相同，官網容器使用非特權端口。兩種模式均無需設定 .env、ADMIN_HOST 或 LAB_ADMIN_ORIGIN。
 
 管理入口取消固定Host白名單，可用實際IPv4或域名訪問，不再因ADMIN_HOST不符直接關閉連線。帳密與來源限制仍有效：每個非GET請求的Origin須等於部署模式的協定加實際Host（包含端口），拒絕缺少Origin、跨域、錯協定或錯端口；不信任X-Forwarded-Host／Proto或任意客戶端轉發IP。除登入外，寫入另需Session內的CSRF token。這是同源驗證，不是預先核准域名；任何解析至VPS的域名可打開登入頁，來源存取由Cloud控制，HTTPS瀏覽器仍須驗證憑證域名。
 
@@ -111,17 +117,23 @@ HTTP模式由Compose設定LAB_HTTP_TEST=true，使用lab_session_http_test、不
 
 public匿名唯讀、admin登入可寫，無MD5、預設帳密、匿名註冊或恢復後門。停用／改密碼撤銷Session，兩個密碼運算併發額度及公開欄位白名單保留。身分檢查先於body解析，JSON拒絕未知欄位、重複鍵及非有限數字；管理 JSON 上限 256 KiB，只有内容 POST/PUT 支持上传。UI隱藏不能代替後端授權，完整防爆破及正式安全驗收仍待完成。
 
-所有容器非root、唯讀rootfs、cap_drop=ALL、no-new-privileges並限制資源。gateway只在/tmp存設定與暫存，映像內自有程式／設定root擁有、目錄0755與檔案0644，切換USER10001後檢查可讀性；不改主機來源、TLS或volume權限。不以root執行或chmod777排錯。gateway建置只複製管理三檔、官網五檔及部署設定，不帶來源JSON、assets或私人資料；固定site.json及實體圖檔／PDF來自volume。
+所有容器非root、唯讀rootfs、cap_drop=ALL、no-new-privileges並限制資源。gateway只在/tmp存設定與暫存，映像內自有程式／設定root擁有、目錄0755與檔案0644，切換USER10001後檢查可讀性；不改主機來源、TLS或volume權限。不以root執行或chmod777排錯。gateway 只打包管理三档和品牌标志、官网五档、个人站白名单文件及部署配置，排除实验室初始化 JSON、初始化资产及私有数据；固定site.json及實體圖檔／PDF來自volume。
 
 全專案只維護根.gitignore與.dockerignore。兩個映像共用根context、預設排除全部再逐檔放行程式，新增建置依賴須同步白名單。原始來源只在seed時唯讀掛載，不經builder；舊.env仍忽略且不自動刪除。沒有獨立DB容器，不在啟動時自動初始化或重建；不刪volume或journal排錯。單台Linux本機檔案系統，VPS 使用 Docker／Compose、Ubuntu cron 與維護控制台，不安裝主機Python或systemd排程；SSH關閉前須確認救援入口。
 
 來源IP僅由Cloud防火牆／安全組管理，程式無IP清單。部署前限制管理端口、確認規則套用實際VPS／網卡；非標準端口不能取代登入或防火牆。僅IPv4直接連VPS，不經CDN或額外代理、不配置AAAA；驗證允許與不允許的來源，不能只看UFW。
 
-正式 HTTPS 用同一張短效憑證涵蓋三個 DNS 識別（`casino.ye.wang`、`crab.ye.wang`、`ye.wang`）及一個 IP 識別（SAS 公網 IPv4）。官網在 443、管理頁在 27182，各自呈現相同憑證。完整鏈及私鑰安裝到 secrets/public-tls 與 secrets/tls，兩處均唯讀掛載至 gateway。Cookie 可跨同主機端口，公開代理清除 Cookie，管理寫入仍檢查含端口的 Origin 及 CSRF。憑證私鑰、Cookie、執行庫／journal、匯出及備份須留在私人儲存。
+公开入口按 Nginx 的 `server_name` 选择站点。实验室官网是默认站点，个人站只匹配 `www.ye.wang`，共用公开监听地址和 TLS 配置。个人站只以 GET／HEAD 读取 `/srv/personal/` 的页面、样式、照片、字体、许可和搜索引擎文件。禁用脚本和 API，未匹配路径返回 404。实验室数据卷及月度备份不包含个人站，恢复时从对应 Git 版本重建 gateway。
+
+可以先部署新网关，待个人站 DNS 生效后执行一次 `lab-tls renew --add-www`。安装成功前继续维护原证书。扩展证书使用单独缓存，正常续期根据已安装证书识别域名，保持一条 cron。一个挂载损坏时使用另一份证书判断。两份均无法识别站点名时自动续期停止并记录失败，避免旧缓存使个人站意外失去证书覆盖。首次扩展失败回滚后，重新执行添加命令。启用后每个域名的解析都会影响整张证书续期。
+
+正式 HTTPS 的基础证书覆盖 `casino.ye.wang`、`crab.ye.wang`、`ye.wang` 及 SAS 公网 IPv4。个人站启用后同一张短效证书额外覆盖 `www.ye.wang`。官網在 443、管理頁在 27182，各自呈現相同憑證。完整鏈及私鑰安裝到 secrets/public-tls 與 secrets/tls，兩處均唯讀掛載至 gateway。Cookie 可跨同主機端口，公開代理清除 Cookie，管理寫入仍檢查含端口的 Origin 及 CSRF。憑證私鑰、Cookie、執行庫／journal、匯出及備份須留在私人儲存。
 
 正式模式在啟動、換證及還原憑證時，從各入口的公開憑證取得允許轉址的網站域名及 IPv4。已知主機上的明文 GET／HEAD 在 80 回應 301 到同一主機的 443，在 443 或 27182 誤用明文則回應 302 到原 HTTPS 入口。兩者均保留路徑與查詢字串。未知主機和明文寫入回應 400。測試模式直接提供明文內容，無需憑證或轉址設定。
 
-`deploy/tls.sh` 使用 Docker lego 的 `shortlived` profile 申請四項識別，IPv4 取自 `/var/lib/lab-tls/ip`。`issue` 處理首次簽發，`renew` 處理線上換證及續期，兩個動作共用同一套設定。SAS 上的 root cron 每 6 小時執行一次 `renew`，剩餘約 72 小時時續簽。上線後，443 只將專用的 `acme-tls/1` 握手分流到 edge 網路的臨時 lego，正常流量由 gateway 官網 TLS listener 處理。管理入口直接處理 TLS。首次上線前才由 lego 綁定 443。工具持鎖核對四項 SAN、信任鏈及配對私鑰，再更新兩處 PEM、平滑重載並檢查八組握手的指紋。安裝失敗時用上一套 PEM 復原。[部署及切換步驟](docs/OPERATIONS.md#site-cutover)
+`deploy/tls.sh` 使用 Docker lego 的 `shortlived` profile 申请同一张证书，IPv4 取自 `/var/lib/lab-tls/ip`。`issue` 處理首次簽發，`renew` 處理線上換證及續期，兩個動作共用同一套設定。SAS 上的 root cron 每 6 小時執行一次 `renew`，剩餘約 72 小時時續簽。上線後，443 只將專用的 `acme-tls/1` 握手分流到 edge 網路的臨時 lego，正常流量由 gateway 官網 TLS listener 處理。管理入口直接處理 TLS。首次上線前才由 lego 綁定 443。工具持锁核对完整 SAN、信任链及配对私钥，再更新两处 PEM、平滑重载并检查每个名称和 IP 在两个端口的握手指纹。安裝失敗時用上一套 PEM 復原。[部署及切換步驟](docs/OPERATIONS.md#site-cutover)
+
+续期脚本核对完安装或回滚结果后，再分别检查两处已安装证书的到期状态。`check-expiry` 可独立执行本地期限检查，不签发、不重载。临期、过期或无法读取时仅记录事件和入口类别。它不代表浏览器握手结果。
 
 每月快照先記錄靜態檔清單，再在一個 SQLite 交易讀取內容、帳戶和審計。整組備份保存到資料卷外的私人版本目錄，包括可攜出的整站 site.json、含五表的 database.zip 與 public.zip。只有公開固定設定會由 gateway 提供。恢復先在新卷重建並檢查，部署者明確切換後才重建三個容器；原卷保留供退回。
 
@@ -131,6 +143,6 @@ public匿名唯讀、admin登入可寫，無MD5、預設帳密、匿名註冊或
 
 ## 交付邊界
 
-public_frontend作為本專案普通資料夾，與後端一起提交；兩個前端由同一gateway提供。2026-11-19修正殘留gitlink，必要程式與目前契約以普通檔案納入主倉庫，部署設定集中deploy；索引暫存不代表已提交或推送。dist/data及dist/assets不加入Git，初始化來源另行受控提供。lab.sh在建置官網前檢查必要檔案，check_basics亦檢查Git索引，避免只有本機有檔案而部署副本缺失。已刪除的內附backend副本不恢復，正式後端只在根目錄lab_backend。設計預覽及舊來源契約只供本機參考，部署白名單不包含它們。公开路由及五表字段保持不变，管理端增加回收站及媒体两个 GET。契約若變更，仍須同步文件、OpenAPI、管理頁與生成型別。舊庫／備份不隱式遷移、覆寫或刪除。
+public_frontend作為本專案普通資料夾，與後端一起提交；三个前端由同一 gateway 提供。2026-11-19修正殘留gitlink，必要程式與目前契約以普通檔案納入主倉庫，部署設定集中deploy；索引暫存不代表已提交或推送。public_frontend/dist/data 及 public_frontend/dist/assets 不加入 Git，初始化來源另行受控提供。lab.sh在建置官網前檢查必要檔案，check_basics亦檢查Git索引，避免只有本機有檔案而部署副本缺失。已刪除的內附backend副本不恢復，正式後端只在根目錄lab_backend。設計預覽及舊來源契約只供本機參考，部署白名單不包含它們。公开路由及五表字段保持不变，管理端增加回收站及媒体两个 GET。契約若變更，仍須同步文件、OpenAPI、管理頁與生成型別。舊庫／備份不隱式遷移、覆寫或刪除。
 
 本階段只允許語法／匯入、暫存目錄及程序內ASGI局部回歸；不啟動Docker、HTTP listener或部署。正式瀏覽器、安全、負載與故障恢復驗收延後，狀態只記實際執行結果。

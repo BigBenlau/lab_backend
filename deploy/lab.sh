@@ -23,10 +23,16 @@ check_web() {
     for web_file in deploy/Dockerfile.gateway public_frontend/deliverables/logo/casino-symbol.svg deploy/nginx.conf.template deploy/acme-stream.conf deploy/https-redirect.conf deploy/gateway-entrypoint.sh \
         admin_frontend/admin/index.html admin_frontend/admin/app.js admin_frontend/admin/style.css \
         public_frontend/dist/lab.html public_frontend/dist/lab.js public_frontend/dist/api.js \
-        public_frontend/dist/lab.css public_frontend/dist/gold.css; do
-        if [ ! -r "$PROJECT_ROOT/$web_file" ] || [ ! -s "$PROJECT_ROOT/$web_file" ]; then
+        public_frontend/dist/lab.css public_frontend/dist/gold.css \
+        personal_frontend/dist/index.html personal_frontend/dist/styles.css \
+        personal_frontend/dist/robots.txt personal_frontend/dist/sitemap.xml \
+        personal_frontend/dist/assets/kanye-ye-wang.jpg personal_frontend/dist/assets/fonts/fonts.css \
+        personal_frontend/dist/assets/fonts/bitter-latin.woff2 personal_frontend/dist/assets/fonts/bitter-latin-ext.woff2 \
+        personal_frontend/dist/assets/fonts/montserrat-latin.woff2 personal_frontend/dist/assets/fonts/montserrat-latin-ext.woff2 \
+        personal_frontend/dist/assets/fonts/Bitter-OFL.txt personal_frontend/dist/assets/fonts/Montserrat-OFL.txt; do
+        if [ -L "$PROJECT_ROOT/$web_file" ] || [ ! -f "$PROJECT_ROOT/$web_file" ] || [ ! -r "$PROJECT_ROOT/$web_file" ] || [ ! -s "$PROJECT_ROOT/$web_file" ]; then
             echo "入口建置檔案缺失、空白或不可讀：$web_file" >&2
-            echo '請同步完整 public_frontend 程式；若從 Git 取得，確認它已由舊 gitlink 轉為一般檔案。詳見 docs/OPERATIONS.md。' >&2
+            echo '请同步官网、个人站、管理页和网关配置，确认文件为可读的普通文件。详见 docs/OPERATIONS.md。' >&2
             return 1
         fi
     done

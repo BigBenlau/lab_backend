@@ -70,9 +70,9 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 
 成员响应里的 `name` 和 `publicationIds` 只读，不得写回。身份为七个固定值，旧 faculty 读取为 professor，保存后更新。旧自定义身份仅可原样保留。只有身份非空且全部为过去身份才可填写 `alumniSince`，格式 YYYY-MM。调整身份涉及清空日期时，管理页要求确认。作者署名独立保存，只有 `authors[].personId` 建立关联。删除被引用的成员或指定不存在的成员会返回 422。
 
-### 个人主页
+### 成员简介与照片
 
-管理页 `#/profile` 通过 `GET /api/v1/admin/content/people` 选择成员，读取 `assets` 列表作为图片库。保存使用 `PUT /api/v1/admin/content/people/{id}`，提交所选成员的完整可写数据与原版本，仅替换 `bioMarkdown` 和 `portrait`。选用已有图片时去掉仅属于资产的 `metadata.purpose`。上传新照片使用下方的单文件表单。
+管理页 `#/people` 通过 `GET /api/v1/admin/content/people` 读取成员，编辑时读取 `references` 和 `assets` 列表。简介 `bioMarkdown` 和照片 `portrait` 与其他成员资料一起保存，新增用 POST，修改用 `PUT /api/v1/admin/content/people/{id}` 并带原版本。选用已有图片时去掉仅属于资产的 `metadata.purpose`。上传新照片或恢复旧照片使用下方的单文件表单。
 
 单人 JSON 文件只在浏览器中读取，不直接传到服务端。已有站内图片可在管理入口的 `/assets/` 路径预览，先验证会话。该静态路径和内部鉴权请求不增加 API 操作模板。
 
@@ -101,11 +101,16 @@ const response = await fetch('/api/v1/admin/content/publications', {
 ```
 
 - 成员只接受图片，论文只接受 PDF，资产可接受图片或非论文 PDF。首页合照必须是图片。批量图片由管理页逐项提交，最多 10 张，各自独立成功或重试。
+- 新增及编辑会逐条检查引用。JSON 复用本地文件、改名和回收站恢复都核对用途、文件后缀及文件头。类型不符返回 422 `file_type`，本地引用缺失或不可读返回 422 `file_missing`。外链不下载，照片和合照拒绝明确以 `.pdf` 结尾的外部地址。
+- 成员的个人链接可以引用站内图片或 PDF。保存时逐项核对已有文件，与本次上传的头像分开检查。错误响应中的 `fields` 保留原链接序号，从 0 开始。例如 `[["links",1,"url"]]` 指向第二条个人链接的网址。
+- 姓、名、链接名称、论文标题和每位作者的署名均不可只含空白。管理 API、CSV 新增和首次内容转换共用此规则。
 - JPG、JPEG、PNG、WebP 和受限静态 SVG 转为 WebP。单图最多 2500 万像素，头像最长边 1200，其他图片最长边 3200。管理媒体 API 只按 ID 读本地文件，不请求外链。
 - 论文上传省略 pdfName 时按 `年份_会议简称_标题前四个英文或数字词.pdf` 生成，缺简称用论文类型，无有效标题词用 Paper。重名顺延 `_1`、`_2`。手动名称主体限 1–190 个英文字母、数字、下划线、连字符或点，禁止首尾点及连续点。手动重名返回 409 和 suggestion，确认后重新提交。普通编辑请带回原有 pdfPath，设为 null 移除。成员照片同理使用 portrait。
 - `TrashItem` 包含 `{id,kind,name,size,expiresAt}`。其中 kind 是 portraits、groups、images、papers 或 documents。预览接口的路径参数 kind 则是 people、publications、assets 或 trash，ID 对应各自来源。PDF 与旧 SVG 以附件提供。回收站按到期时间倒序，只显示未过期的文件。恢复时提交至目标内容接口，成功后消耗该项目。回收站不恢复数据库记录。
 
 ### 操作记录和报错
+
+`warnings` 中的容量提示按全部记录计算。操作记录解码达到 24 MiB 或累计达到 100,000 条时，工作台和操作记录页均会提示。筛选条件只影响 `total` 和 `items`。
 
 `offset` 是非负整数。操作记录的 `limit` 默认 100，范围 1–200。actor 为操作者 ID，action 为操作代码，按值精确匹配。start 和 end 为带时区的 ISO 时间，包含起点、不含终点。按插入倒序返回 `{items:[{id,at,actor,action,target,result}],total,offset,warnings}`。total 为本次匹配数量，超出范围时 items 为空。没有网页修改或删除审计接口。
 

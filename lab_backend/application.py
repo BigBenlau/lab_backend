@@ -195,7 +195,7 @@ def create_app(admin=False):
         """服務期間持有管理鎖；先確認 SQLite 可讀，再接受帳密登入。"""
         if admin:
             from .auth import Security
-            with store.maintenance():
+            with store.maintenance(recovering=True):
                 # 文件恢复依赖已提交的审计记录，先让 SQLite 完成中断事务的恢复。
                 store.recover_journals()
                 app.state.security = Security(config)
