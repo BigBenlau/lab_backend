@@ -211,8 +211,24 @@ table.publications,table.files {table-layout:fixed}
 dialog {color:var(--ink);max-width:min(460px,92vw);width:100%;border:0;border-radius:16px;padding:28px;box-shadow:0 22px 80px #001f1a40;overflow-wrap:anywhere}
 dialog::backdrop {background:#092d2470}
 dialog>*+* {margin-top:18px}
-dialog details {font-size:.89rem;color:var(--blue)}
-dialog pre {white-space:pre-wrap;background:var(--bg);padding:12px;color:var(--ink)}
+/* 只有正文滚动，展开技术详情后仍能看到关闭按钮和剩余时间。 */
+#toast {
+  --timer-green:#007d56;--timer-gold:#b27c00;--timer-red:#c0393a;
+  position:fixed;top:16px;right:16px;z-index:10;width:min(390px,calc(100% - 32px));
+  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr) 4px;
+  max-height:calc(100dvh - 32px);overflow:hidden;overflow-wrap:anywhere;
+  background:#fffefa;border:1px solid var(--line);border-left:4px solid var(--red);
+  border-radius:12px;box-shadow:0 8px 32px #092d2426;
+}
+.toast-body {overflow:auto;overscroll-behavior:contain;padding:16px 6px 16px 18px}
+.toast-text strong {color:var(--red);font-size:1.04rem}
+.toast-text p {margin-top:4px;font-size:.94rem}
+.toast-close {align-self:start;margin:8px 8px 0 0;width:36px;min-height:36px;padding:0;
+  font-size:1.5rem;line-height:1;color:var(--muted);background:transparent;border:0}
+.toast-track {grid-column:1/-1;background:#e8ede9}
+.toast-track span {display:block;height:100%;transform-origin:left center;background:var(--timer-green)}
+#toast details {font-size:.89rem;color:var(--blue);margin-top:10px}
+#toast pre {white-space:pre-wrap;background:var(--bg);padding:12px;color:var(--ink);border-radius:8px}
 summary {cursor:pointer}
 
 @media(max-width:1120px) {

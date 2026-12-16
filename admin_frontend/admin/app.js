@@ -1,6 +1,6 @@
 // CASINO Lab 后台。所有表单都只提交可写字段，版本号和关联标识由程序维护。
 const $ = selector => document.querySelector(selector);
-const work = $('#workspace'), notice = $('#notice'), loginForm = $('#login-form');
+const work = $('#workspace'), notice = $('#notice'), loginForm = $('#login-form'), loginError = $('#login-error');
 const pages = {dashboard:'工作台', people:'成员与校友', publications:'论文管理', assets:'资产管理',
   users:'管理员账号', audit:'操作记录', trash:'回收站', account:'账号与密码'};
 const roles = {professor:'教授', phd_student:'博士研究生', masters_student:'硕士研究生',
@@ -71,22 +71,117 @@ const filename = path => (path || '').split('/').pop();
 // 先设置延迟加载和异步解码，再给浏览器地址，避免创建整页图片时立即发出所有请求。
 const picture = (key,id,alt='',cls='thumb') => el('img','',{loading:'lazy',decoding:'async',class:cls,alt,src:urlFor(key,id)});
 const download = (key,id) => el('a','下载',{href:urlFor(key,id),download:'',class:'link'});
-const message = $('#message');
+const message = $('#message'), toast = $('#toast');
+const toastDuration = 20_000;
+let toastClock;
 
-// 弹窗只显示已筛选的信息，供 IT 对照网关请求编号，不复制用户输入。
-function popup(title, detail, error=null, accept='', onAccept=null) {
-  message.replaceChildren(el('h2',title,{id:'message-title'}),el('p',detail));
-  if (error?.diagnostic) {
+// 多个暂停条件可能重叠，全部解除后才继续使用剩余时间。
+function syncToastClock() {
+  const clock=toastClock;
+  if (!clock) return;
+  const pause=clock.hover || clock.keyboard || clock.reading || document.hidden;
+  if (pause) {
+    if (clock.timer!==null) {
+      clearTimeout(clock.timer);
+      clock.timer=null;
+      clock.remaining=Math.max(0,clock.deadline-performance.now());
+    }
+    if (clock.animation) {
+      clock.animation.pause();
+      // 对齐计时器和动画帧，避免多次暂停后横条偏离实际剩余时间。
+      clock.animation.currentTime=toastDuration-clock.remaining;
+    }
+  } else if (clock.timer===null) {
+    clock.deadline=performance.now()+clock.remaining;
+    clock.timer=setTimeout(()=>{if(toastClock===clock) dismissToast();},clock.remaining);
+    clock.animation?.play();
+  }
+}
+toast.addEventListener('pointerenter',event=>{
+  if (!toastClock || event.pointerType==='touch') return;
+  toastClock.hover=true;
+  syncToastClock();
+});
+toast.addEventListener('pointerleave',event=>{
+  if (!toastClock || event.pointerType==='touch') return;
+  toastClock.hover=false;
+  syncToastClock();
+});
+toast.addEventListener('focusin',event=>{
+  if (!toastClock) return;
+  // 鼠标点击“复制详情”后焦点仍在按钮上，移出提示框时也应继续倒计时。
+  toastClock.keyboard=event.target.matches(':focus-visible');
+  syncToastClock();
+});
+toast.addEventListener('focusout',event=>{
+  if (!toastClock || toast.contains(event.relatedTarget)) return;
+  toastClock.keyboard=false;
+  syncToastClock();
+});
+
+// 提示不抢焦点。新错误替换旧提示并重新计时，离开页面时一并清空诊断信息。
+function dismissToast() {
+  if (toastClock) {
+    clearTimeout(toastClock.timer);
+    toastClock.animation?.cancel();
+    toastClock=null;
+  }
+  toast.hidden=true;
+  toast.replaceChildren();
+}
+function showToast(title, detail, diagnostic) {
+  dismissToast();
+  const close=button('×',dismissToast,'toast-close');
+  close.setAttribute('aria-label','关闭提示');
+  const text=group('toast-text',el('strong',title),el('p',detail));
+  text.setAttribute('role','alert');
+  const body=group('toast-body',text), bar=el('span');
+  const track=group('toast-track',bar);
+  track.setAttribute('aria-hidden','true');
+  toast.replaceChildren(body,close,track);
+  if (diagnostic) {
+    // 只复制 api() 整理的诊断字段，排除请求正文和输入值。
     const info=el('details'), copied=el('span','',{'aria-live':'polite'});
     const copy=button('复制详情',async()=>{
-      try { await navigator.clipboard.writeText(error.diagnostic); copied.textContent='已复制'; }
+      try { await navigator.clipboard.writeText(diagnostic); copied.textContent='已复制'; }
       catch { copied.textContent='请选中上方内容手动复制'; }
     });
-    info.append(el('summary','技术详情'),el('pre',error.diagnostic),group('buttons',copy,copied)); message.append(info);
+    // 手机展开详情后可一直阅读。带鼠标的触屏设备也按实际触控操作判断。
+    const summary=el('summary','技术详情');
+    let touch=false;
+    summary.addEventListener('pointerdown',event=>{touch=event.pointerType==='touch';});
+    info.addEventListener('toggle',()=>{
+      // toggle 异步派发，旧提示可能已经关闭或被新提示替换。
+      if (!toast.contains(info)) return;
+      toastClock.reading=info.open && (touch || window.matchMedia?.('(hover: none)').matches);
+      syncToastClock();
+    });
+    info.append(summary,el('pre',diagnostic),group('buttons',copy,copied));
+    body.append(info);
   }
-  const buttons = group('buttons end',button(accept?'返回修改':'知道了',()=>message.close()));
-  if (accept) buttons.append(button(accept,()=>{message.close(); return onAccept();},'primary'));
-  message.append(buttons);
+  toast.hidden=false;
+  // 长度线性缩短，颜色在剩余 10 秒时过渡到金黄，最后 3 秒保持红色。
+  // 两者共用一条动画，暂停时同时冻结。偏好减少动态效果时每秒缩短一格。
+  const animation=bar.animate?.([
+    {transform:'scaleX(1)',backgroundColor:'var(--timer-green)'},
+    {offset:0.5,backgroundColor:'var(--timer-gold)'},
+    {offset:0.85,backgroundColor:'var(--timer-red)'},
+    {transform:'scaleX(0)',backgroundColor:'var(--timer-red)'}
+  ],{
+    duration:toastDuration,fill:'forwards',
+    easing:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?`steps(${toastDuration/1000})`:'linear'
+  });
+  const hover=window.matchMedia?.('(any-hover: hover)').matches && toast.matches(':hover');
+  toastClock={remaining:toastDuration,timer:null,animation,hover,keyboard:false,reading:false};
+  syncToastClock();
+}
+
+// 仅需要明确选择的操作使用对话框，避免提示超时后代替管理员做决定。
+function confirmAction(title, detail, accept, onAccept) {
+  dismissToast();
+  message.replaceChildren(el('h2',title,{id:'message-title'}),el('p',detail),
+    group('buttons end',button('返回修改',()=>message.close()),
+      button(accept,()=>{message.close(); return onAccept();},'primary')));
   if (!message.open) message.showModal();
 }
 function report(error, title='无法完成操作', form=null) {
@@ -103,7 +198,7 @@ function report(error, title='无法完成操作', form=null) {
     target.after(note); target.focus();
     target.addEventListener('input',()=>{note.remove(); target.removeAttribute('aria-invalid');},{once:true});
   }
-  popup(title,error.message,error);
+  showToast(title,error.message,error.diagnostic);
 }
 function issue(detail, field) {
   return Object.assign(new Error(detail),{fields:field ? [[field]] : []});
@@ -141,9 +236,10 @@ async function api(path, method='GET', body) {
     }
   }
   const detail=typeof data?.detail==='string' && !response.ok ? data.detail :
+    path==='auth/login' && status===401 ? '账号或密码错误' :
     fallbackErrors[status] || (status?'服务器响应异常，请刷新确认保存结果':'网络连接失败，请检查网络后重试');
   const err=issue(detail);
-  err.fields=data?.fields; err.code=data?.code; err.suggestion=data?.suggestion;
+  err.status=status; err.fields=data?.fields; err.code=data?.code; err.suggestion=data?.suggestion;
   const action=path.startsWith('admin/content/')?pages[path.split('/')[2]]:pages[state.page];
   err.diagnostic=['操作  '+(action||'登录')+' · '+method,'时间  '+localDate(Date.now()),
     '错误代码  '+(err.code||(status?'invalid_response':'network_error')),'HTTP  '+(status||'无响应'),
@@ -160,6 +256,7 @@ function releaseFiles() {
 }
 function beginView() {
   state.pdfRead?.abort();
+  dismissToast();
   concealSecret(); releaseFiles(); state.dirty=false; notice.textContent='';
   if (message.open) message.close();
   message.replaceChildren();
@@ -172,7 +269,7 @@ function showLogin(text='') {
   work.replaceChildren(); $('#navigation').replaceChildren(); $('#identity').textContent='';
   $('#admin-shell').hidden=true; $('#login-page').hidden=false;
   loginForm.querySelector('[name=password]').value='';
-  $('#login-error').textContent=text; document.title='管理员登录 · CASINO Lab';
+  loginError.textContent=text; document.title='管理员登录 · CASINO Lab';
 }
 function scheduleExpiry(identity) {
   clearTimeout(state.timer);
@@ -238,21 +335,30 @@ function holdToReveal(input,control,label) {
 }
 // 切换应用、浏览器标签或提交表单时，松开事件可能无法送达原按钮。
 for (const type of ['blur','pagehide','pointerup','pointercancel']) window.addEventListener(type,concealSecret);
-document.addEventListener('visibilitychange',concealSecret);
+document.addEventListener('visibilitychange',()=>{concealSecret();syncToastClock();});
 holdToReveal(loginForm.querySelector('[name=password]'),$('#reveal'),'密码');
 const loginButton=loginForm.querySelector('[type=submit]');
 localizeValidation(loginForm);
+loginForm.addEventListener('input',()=>{loginError.textContent='';});
 loginForm.addEventListener('submit',async event=>{
   event.preventDefault();
   if (loginButton.disabled) return;
-  concealSecret(); loginButton.disabled=true;
+  concealSecret(); dismissToast(); loginError.textContent=''; loginButton.disabled=true;
   const form=new FormData(loginForm);
   try {
     const result=await api('auth/login','POST',{login:form.get('login').trim(),password:form.get('password')});
     loginForm.querySelector('[name=password]').value='';
     await enter(result);
   } catch (e) {
-    if (!e.stale) {showLogin(e.message); report(e,'登录失败');}
+    if (e.stale) return;
+    // 账号或密码错误只在表单内提示。保留账号，清空密码，方便重新输入。
+    if (e.code==='invalid_credentials'||e.status===401||e.status===422) {
+      showLogin(e.message);
+      loginForm.querySelector('[name=password]').focus();
+    } else {
+      showLogin();
+      report(e,'登录失败');
+    }
   } finally {loginButton.disabled=false;}
 });
 $('#identity').addEventListener('click',()=>navigate('account'));
@@ -287,7 +393,7 @@ async function navigate(page,replace=false) {
     if (current(view)) {work.replaceChildren(body); work.focus();}
   } catch(e) {
     if (current(view)) {
-      work.replaceChildren(heading(pages[page]),muted(e.message),button('重新读取',()=>navigate(page,true)));
+      work.replaceChildren(heading(pages[page]),button('重新读取',()=>navigate(page,true)));
       report(e,'读取失败');
     }
   }
@@ -318,7 +424,11 @@ async function start() {
   $('#test-mode').hidden=!test; $('#mode-label').textContent=test?'HTTP 测试环境':'';
   loginButton.disabled=true;
   try {await enter(await api('auth/session'));}
-  catch (e) {if(!e.stale) showLogin(e.code==='session_invalid'?'':e.message);}
+  catch (e) {
+    if(e.stale) return;
+    showLogin();
+    if(e.status!==401 && e.code!=='session_invalid') report(e,'无法验证登录状态');
+  }
   finally {loginButton.disabled=false;}
 }
 
@@ -437,7 +547,7 @@ function shortTitle(title) {return el('strong',title,{title,class:'ellipsis'});}
 async function removeRow(key,row) {
   const view=state.view, data=row.data;
   if (key==='people' && data.publicationIds?.length) {
-    popup('无法删除成员','该成员仍关联 '+data.publicationIds.length+' 篇论文，请先解除作者关联。'); return;
+    showToast('无法删除成员','该成员仍关联 '+data.publicationIds.length+' 篇论文，请先解除作者关联。'); return;
   }
   if(state.saving || !confirm('确定删除“'+nameOf(key,data)+'”？记录将立即从官网移除。')) return;
   state.saving=true;
@@ -519,7 +629,7 @@ function editor(title,back,saveLabel,submit) {
   form.addEventListener('submit',async event=>{
     event.preventDefault();
     if(!current(view)||state.saving||save.disabled) return;
-    concealSecret();
+    concealSecret(); dismissToast();
     for (const item of form.querySelectorAll('small')) if (item.getAttribute('class')==='error field-error') item.remove();
     for (const item of form.querySelectorAll('[name]')) item.removeAttribute('aria-invalid');
     error.textContent='';
@@ -533,16 +643,26 @@ function editor(title,back,saveLabel,submit) {
       if(current(view)&&result) await finish(result,back);
     } catch(e) {
       if(!current(view)) return;
-      error.textContent=e.message; fields.disabled=false;
-      if(e.code==='pdf_duplicate') {
-        popup('可能重复上传',e.message,e,'确认继续保存',()=>{
+      fields.disabled=false;
+      // 新建账号和修改密码也只用表单红字，密码校验失败不展示诊断信息。
+      const key=e.fields?.[0]?.at(-1);
+      if(['password','currentPassword','newPassword','confirmPassword'].includes(key)||
+          e.code==='wrong_password'||e.code==='password_matches_login') {
+        error.textContent=e.message;
+        const input=Array.from(form.querySelectorAll('input')).find(n=>n.getAttribute('name')===key);
+        if(input) {
+          input.setAttribute('aria-invalid','true'); input.focus();
+          input.addEventListener('input',()=>{error.textContent='';input.removeAttribute('aria-invalid');},{once:true});
+        }
+      } else if(e.code==='pdf_duplicate') {
+        confirmAction('可能重复上传',e.message,'确认继续保存',()=>{
           if(!current(view)) return;
           // 只确认弹窗触发的这一次提交。取消、校验失败或稍后换文件时仍须核对。
           confirmDuplicate=true;
           try {form.requestSubmit();} finally {confirmDuplicate=false;}
         });
       } else if(e.code==='pdf_name_taken'&&e.suggestion) {
-        popup('文件名称已存在',e.message+'。建议改为 '+e.suggestion,e,'使用建议名称',()=>{
+        confirmAction('文件名称已存在',e.message+'。建议改为 '+e.suggestion,'使用建议名称',()=>{
           const input=form.querySelector('[name=pdfName]');
           input.value=e.suggestion.replace(/\.pdf$/i,'');
           input.dispatchEvent(new Event('input',{bubbles:true})); form.requestSubmit();
@@ -609,11 +729,11 @@ function dropzone(pdf,onPick,multiple=false) {
   function pick(files) {
     if(state.saving||!files.length) return;
     const selection=Array.from(files);
-    if(selection.length>(multiple?10:1)) return popup('选择数量超限',multiple?'每次最多选择 10 张图片':'请只选择一个文件');
+    if(selection.length>(multiple?10:1)) return showToast('选择数量超限',multiple?'每次最多选择 10 张图片':'请只选择一个文件');
     for(const file of selection) {
       const ext=file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
-      if(!accept.split(',').includes(ext)) return popup('格式不支持',file.name+'。'+hint);
-      if(!file.size||file.size>maxFile) return popup('文件大小不符合要求',file.name+' 为空或超过 10 MiB，请重新选择。');
+      if(!accept.split(',').includes(ext)) return showToast('格式不支持',file.name+'。'+hint);
+      if(!file.size||file.size>maxFile) return showToast('文件大小不符合要求',file.name+' 为空或超过 10 MiB，请重新选择。');
     }
     onPick(selection);
   }
@@ -1061,7 +1181,7 @@ function memberProfile(row,assets,restore) {
       changed();
       notice.textContent='已载入编辑区，点击保存后才会更新官网。';
     } catch (e) {
-      if (applicable()) popup('无法导入个人资料',e.fields?e.message:'请选择有效的单人资料 JSON 文件。');
+      if (applicable()) showToast('无法导入个人资料',e.fields?e.message:'请选择有效的单人资料 JSON 文件。');
     }
   });
   const imports=el('details');
@@ -1526,6 +1646,7 @@ function batchImages(purpose) {
     state.dirty=items.some(i=>!i.done);
   }
   async function send(list) {
+    dismissToast();
     let failure;
     for(const item of list) {
       if(!current(view)) return;
@@ -1539,7 +1660,7 @@ function batchImages(purpose) {
     if(failure&&current(view)) report(failure,'部分图片未保存，已成功的图片无需重传');
   }
   const zone=dropzone(false,files=>{
-    if(items.length+files.length>10) return popup('选择数量超限','本次最多选择 10 张图片，请移除多余项目。');
+    if(items.length+files.length>10) return showToast('选择数量超限','本次最多选择 10 张图片，请移除多余项目。');
     for(const file of files) items.push({id:uniqueId(),file,preview:previewFile(file),metadata:metadataFields()});
     draw();
   },true);
@@ -1605,7 +1726,7 @@ async function trashPage(view) {
     const rows=[...(pdf?papers:people).map(r=>[primary,r]),...available.map(r=>['assets',r])];
     const target=select('target',{'new':pdf?'新增其他 PDF':'新增图片资产'},'new','恢复到');
     rows.forEach(([key,row],i)=>target.append(el('option',pages[key]+' · '+nameOf(key,row.data),{value:'r'+i})));
-    popup('恢复文件','选择要关联的内容，核对后点击保存。已有的文件将被替换。',null,'继续',()=>{
+    confirmAction('恢复文件','选择要关联的内容，核对后点击保存。已有的文件将被替换。','继续',()=>{
       const [key,row]=target.value==='new'?['assets',null]:rows[Number(target.value.slice(1))];
       return openEditor(key,row,item);
     });

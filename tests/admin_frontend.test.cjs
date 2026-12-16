@@ -91,7 +91,7 @@ function harness({ hash = '', session = false, override = () => undefined } = {}
     window: { addEventListener: (name, fn) => { events[name] = fn; } },
     fetch: async (url, options) => { calls.push({ url, options }); return await (override(url, options) ?? fallback(url)); },
     FormData: class extends Map { constructor(form) { super(form?.querySelectorAll('input').map((input) => [input.getAttribute('name'), input.value])); } },
-    confirm: () => true, structuredClone, console, URLSearchParams, AbortController, Event,
+    confirm: () => true, structuredClone, console, URLSearchParams, AbortController, Event, performance,
     setTimeout:()=>1,clearTimeout:()=>{}, URL:class extends URL {
       static createObjectURL() {return 'blob:local';}
       static revokeObjectURL() {}
@@ -220,13 +220,217 @@ test('密码眼睛仅按住可见，松手、取消、失焦、切换页面或�
 });
 
 test('账号或密码错误不显示管理页，也不载入管理资料', async () => {
-  const app = harness({ override: (url) => url.endsWith('/login') ? reply({ detail: '账号或密码无效' }, 401) : undefined });
+  const app = harness({ override: (url) => url.endsWith('/login') ?
+    reply({ code:'invalid_credentials', detail:'账号或密码错误' },401) : undefined });
   await settle(); await login(app);
   assert.equal(app.nodes['admin-shell'].hidden, true);
-  assert.match(app.nodes['login-error'].textContent, /无效/);
+  assert.equal(app.nodes['login-error'].textContent, '账号或密码错误');
+  assert.equal(app.nodes.toast.hidden,true);
+  assert.equal(app.nodes.toast.textContent,'');
+  assert.ok(!app.nodes.message.open);
   assert.equal(app.state().user, null);
   assert.equal(app.calls.some((call) => call.url.includes('/admin/')), false);
+  assert.equal(app.nodes['login-form'].querySelector('[name=login]').value,'tester');
   assert.equal(app.nodes['login-form'].querySelector('[name=password]').value, '');
+  await app.nodes['login-form'].emit('input');
+  assert.equal(app.nodes['login-error'].textContent,'');
+});
+
+test('登录服务异常的提示可关闭、替换和自动消失，不包含登录输入',async()=>{
+  let status=503;
+  const app=harness({override:url=>{
+    if(!url.endsWith('/login')) return;
+    if(status===401) return reply({detail:'账号或密码无效'},401);
+    const response=reply({code:'unavailable',detail:'服务暂时不可用'},status);
+    response.headers.get=name=>name==='Content-Type'?'application/json':name==='X-Request-ID'?'req-123':null;
+    return response;
+  }});
+  await settle();
+  const {toast,message}=app.nodes, timers=new Map();
+  let serial=0, copied;
+  app.context.setTimeout=(fn,ms)=>{assert.equal(ms,20000); timers.set(++serial,fn); return serial;};
+  app.context.clearTimeout=id=>timers.delete(id);
+  app.context.navigator={clipboard:{writeText:async text=>{copied=text;}}};
+  await login(app);
+  assert.ok(!message.open);
+  assert.equal(app.nodes['login-error'].textContent,'');
+  assert.equal(toast.hidden,false);
+  assert.match(toast.querySelector('[role=alert]').textContent,/登录失败.*服务暂时不可用/);
+  assert.equal(toast.querySelector('details').getAttribute('open'),undefined);
+  await findButton(toast,'复制详情').emit('click');
+  assert.match(copied,/unavailable.*\nHTTP  503\n请求编号  req-123/);
+  assert.doesNotMatch(copied,/tester|example-password|test-csrf/);
+  const oldTimer=timers.get(1);
+  await login(app);
+  assert.deepEqual([...timers.keys()],[2]);
+  oldTimer();
+  assert.equal(toast.hidden,false);
+  await toast.querySelector('[aria-label=关闭提示]').emit('click');
+  assert.equal(timers.size,0);
+  assert.equal(toast.hidden,true);
+  assert.equal(toast.textContent,'');
+  await login(app);
+  timers.get(3)();
+  assert.equal(toast.hidden,true);
+  assert.equal(toast.textContent,'');
+  await login(app);
+  status=401;
+  await login(app);
+  assert.equal(app.nodes['login-error'].textContent,'账号或密码无效');
+  assert.equal(toast.hidden,true);
+  assert.ok(!message.open);
+});
+
+test('技术提示的横条和倒计时同步暂停，悬停、键盘和标签页可见性分别生效',async()=>{
+  const app=harness(); await settle();
+  const {toast}=app.nodes, timers=new Map();
+  let now=0, serial=0;
+  app.context.performance={now:()=>now};
+  app.context.setTimeout=(fn,ms)=>{timers.set(++serial,{fn,ms}); return serial;};
+  app.context.clearTimeout=id=>timers.delete(id);
+  // 用可控时钟检查动画和实际关闭时间，不让测试依赖浏览器帧率。
+  const create=app.context.document.createElement;
+  app.context.document.createElement=tag=>{
+    const node=create(tag);
+    node.animate=(frames,options)=>node.animation={frames,options,
+      play(){this.state='running';},pause(){this.state='paused';},cancel(){this.state='cancelled';}};
+    return node;
+  };
+  app.context.showToast('读取失败','请稍后重试','HTTP  503');
+  const track=toast.querySelector('[class=toast-track]'), bar=track.querySelector('span').animation;
+  assert.equal(track.getAttribute('aria-hidden'),'true');
+  assert.equal(bar.options.duration,20000);
+  assert.equal(bar.frames[0].transform,'scaleX(1)');
+  assert.equal(bar.frames.at(-1).transform,'scaleX(0)');
+  assert.deepEqual(Array.from(bar.frames,frame=>frame.backgroundColor),
+    ['var(--timer-green)','var(--timer-gold)','var(--timer-red)','var(--timer-red)']);
+  assert.equal(bar.frames[1].offset,0.5);
+  assert.equal(bar.frames[2].offset,0.85);
+  assert.equal(timers.get(1).ms,20000);
+  const originalText=toast.textContent;
+  now+=5000;
+  await toast.emit('pointerenter',{pointerType:'mouse'});
+  assert.equal(timers.size,0);
+  assert.equal(bar.state,'paused');
+  assert.equal(bar.currentTime,5000);
+  assert.equal(toast.querySelector('[role=alert]').textContent,'读取失败请稍后重试');
+  assert.equal(toast.textContent,originalText);
+  now+=45000;
+  const copy=findButton(toast,'复制详情');
+  copy.matches=()=>false;
+  await toast.emit('focusin',{target:copy});
+  await toast.emit('pointerleave',{pointerType:'mouse'});
+  assert.equal(timers.get(2).ms,15000);
+  assert.equal(bar.state,'running');
+  assert.equal(toast.textContent,originalText);
+
+  now+=2000;
+  const close=toast.querySelector('[aria-label=关闭提示]');
+  close.matches=selector=>selector===':focus-visible';
+  await toast.emit('focusin',{target:close});
+  assert.equal(bar.state,'paused');
+  assert.equal(bar.currentTime,7000);
+  app.context.document.hidden=true; app.events.visibilitychange();
+  await toast.emit('focusout',{relatedTarget:null});
+  assert.equal(timers.size,0);
+  now+=60000;
+  app.context.document.hidden=false; app.events.visibilitychange();
+  assert.equal(timers.get(3).ms,13000);
+  assert.equal(bar.state,'running');
+  await toast.emit('pointerenter',{pointerType:'mouse'});
+  await close.emit('click');
+  await toast.emit('pointerleave',{pointerType:'mouse'});
+  assert.equal(bar.state,'cancelled');
+  assert.equal(toast.hidden,true);
+  assert.equal(timers.size,0);
+
+  // 提示替换时鼠标可能已经在框内。触屏事件不应取消鼠标的暂停状态。
+  app.context.window.matchMedia=()=>({matches:true});
+  toast.matches=selector=>selector===':hover';
+  app.context.showToast('保存失败','请重试');
+  const next=toast.querySelector('[class=toast-track]').querySelector('span').animation;
+  assert.equal(next.options.easing,'steps(20)');
+  assert.equal(next.state,'paused');
+  await toast.emit('pointerleave',{pointerType:'touch'});
+  assert.equal(timers.size,0);
+  await toast.emit('pointerleave',{pointerType:'mouse'});
+  assert.equal(timers.get(4).ms,20000);
+  timers.get(4).fn();
+  assert.equal(toast.hidden,true);
+  assert.equal(next.state,'cancelled');
+});
+
+test('手机展开技术详情暂停，收起后只计算剩余时间，旧详情不能影响新提示',async()=>{
+  const app=harness(); await settle();
+  const {toast}=app.nodes, timers=new Map();
+  let now=0, serial=0;
+  app.context.performance={now:()=>now};
+  app.context.setTimeout=(fn,ms)=>{timers.set(++serial,ms); return serial;};
+  app.context.clearTimeout=id=>timers.delete(id);
+  app.context.window.matchMedia=query=>({matches:query==='(hover: none)'});
+  app.context.showToast('保存失败','请稍后重试','HTTP  503');
+  const info=toast.querySelector('details');
+  const originalText=toast.textContent;
+  now+=8000;
+  info.open=true; await info.emit('toggle');
+  assert.equal(timers.size,0);
+  assert.equal(toast.textContent,originalText);
+  now+=60000;
+  app.context.document.hidden=true; app.events.visibilitychange();
+  info.open=false; await info.emit('toggle');
+  assert.equal(timers.size,0);
+  app.context.document.hidden=false; app.events.visibilitychange();
+  assert.deepEqual([...timers.values()],[12000]);
+  assert.equal(toast.textContent,originalText);
+
+  now+=2000;
+  info.open=true; await info.emit('toggle');
+  info.open=false; await info.emit('toggle');
+  assert.deepEqual([...timers.values()],[10000]);
+  app.context.showToast('读取失败','请重试');
+  info.open=true; await info.emit('toggle');
+  assert.deepEqual([...timers.values()],[20000]);
+});
+
+test('同一设备上触摸展开暂停，鼠标展开仍按悬停状态计时',async()=>{
+  const app=harness(); await settle();
+  const {toast}=app.nodes;
+  let running=false;
+  app.context.setTimeout=()=>{running=true; return 1;};
+  app.context.clearTimeout=()=>{running=false;};
+  app.context.window.matchMedia=query=>({matches:query==='(any-hover: hover)'});
+  toast.matches=()=>false;
+  app.context.showToast('读取失败','请重试','HTTP  503');
+  assert.equal(running,true);
+  const info=toast.querySelector('details'), summary=info.querySelector('summary');
+  await summary.emit('pointerdown',{pointerType:'touch'});
+  info.open=true; await info.emit('toggle');
+  assert.equal(running,false);
+  info.open=false; await info.emit('toggle');
+  assert.equal(running,true);
+  await toast.emit('pointerenter',{pointerType:'mouse'});
+  await summary.emit('pointerdown',{pointerType:'mouse'});
+  info.open=true; await info.emit('toggle');
+  assert.equal(running,false);
+  await toast.emit('pointerleave',{pointerType:'mouse'});
+  assert.equal(running,true);
+});
+
+test('修改密码时旧密码错误只显示红字，不弹窗或显示技术详情',async()=>{
+  const app=harness({session:true,hash:'#/account',override:url=>url.endsWith('/password')?
+    reply({code:'wrong_password',fields:[['currentPassword']],detail:'当前密码不正确'},400):undefined});
+  await settle();
+  const form=app.nodes.workspace.querySelector('form');
+  fill(form,{currentPassword:'incorrect',newPassword:'Example!234',confirmPassword:'Example!234'});
+  await form.emit('submit');
+  assert.match(form.textContent,/当前密码不正确/);
+  assert.doesNotMatch(form.textContent,/技术详情|wrong_password/);
+  assert.equal(app.nodes.toast.hidden,true);
+  assert.ok(!app.nodes.message.open);
+  const input=form.querySelector('[name=currentPassword]');
+  assert.equal(input.getAttribute('aria-invalid'),'true');
+  await input.emit('input');
+  assert.doesNotMatch(form.textContent,/当前密码不正确/);
 });
 
 test('既有 Session 重新整理后直接回到指定功能页', async () => {
@@ -294,9 +498,11 @@ test('新增账户直接送出帐密，确认密码不一致不送出，重复�
   await settle(); const form = await openNewUser(app);
   fill(form, { confirmPassword: 'mismatch' }); await form.emit('submit');
   assert.match(form.textContent, /两次密码不一致/);
+  assert.equal(app.nodes.toast.hidden,true);
+  assert.ok(!app.nodes.message.open);
   assert.equal(app.calls.some((call) => call.options.method === 'POST'), false);
   fill(form, { confirmPassword: 'long-new-password3' }); await form.emit('submit');
-  assert.match(form.textContent, /登录名称已存在/);
+  assert.match(app.nodes.toast.textContent, /登录名称已存在/);
   assert.equal(form.querySelector('[name=login]').value, 'third');
   duplicate = false; await form.emit('submit');
   const sent = app.calls.find((call) => call.options.method === 'POST');
@@ -340,7 +546,7 @@ test('内容页完成新增、带版本更新与删除，冲突保留输入', as
   form = app.nodes.workspace.querySelector('form');
   form.querySelectorAll('input')[0].value = 'Changed';
   await form.emit('submit');
-  assert.match(form.textContent, /修改冲突/);
+  assert.match(app.nodes.toast.textContent, /修改冲突/);
   assert.equal(form.querySelectorAll('input')[0].value, 'Changed');
   conflict = false; await form.emit('submit');
 
@@ -485,7 +691,9 @@ test('保存等待期间锁定整份内容表单，失败解锁且保留输入',
   assert.ok(form.querySelector('[contenteditable=true]'));
   assert.equal(form.querySelectorAll('input')[0].value, 'Unsaved name');
   assert.equal(app.state().dirty, true);
-  assert.match(form.textContent, /Too large/);
+  assert.match(app.nodes.toast.textContent, /Too large/);
+  assert.doesNotMatch(form.textContent, /Too large/);
+  assert.ok(!app.nodes.message.open);
 });
 
 test('账户表单先收集输入再锁定，请求失败后解锁', async () => {
@@ -526,12 +734,12 @@ test('上传队列只在保存后逐项写入，拒绝第 11 张，失败项单�
   await choose(form,...files);
   assert.match(form.textContent,/已选择 10 \/ 10/);
   await choose(form,files[0]);
-  assert.match(app.nodes.message.textContent,/最多选择 10/);
+  assert.match(app.nodes.toast.textContent,/最多选择 10/);
   assert.equal(writes(app).length,0);
   await form.emit('submit');
   assert.equal(attempts.length,10);
   assert.match(form.textContent,/已保存 9 张/);
-  assert.match(app.nodes.message.textContent,/合成失败/);
+  assert.match(app.nodes.toast.textContent,/合成失败/);
   assert.ok(app.state().dirty);
   await findButton(form,'重试').emit('click');
   assert.deepEqual(attempts[10],attempts[1]);
@@ -671,8 +879,9 @@ test('服务端重复警告可返回修改，仅明确确认后重交一次，�
   await form.emit('submit');
   await findButton(app.nodes.message,'确认继续保存').emit('click');await settle();
   assert.equal(writes(app).length,3);assert.equal(writes(app)[2].options.body.get('file'),file);
-  assert.match(app.nodes.message.textContent,/请稍后重试/);
-  await findButton(app.nodes.message,'知道了').emit('click');
+  assert.match(app.nodes.toast.textContent,/请稍后重试/);
+  assert.ok(!app.nodes.message.open);
+  await app.nodes.toast.querySelector('[aria-label=关闭提示]').emit('click');
   await choose(form,paperFile('other.pdf'));await settle();await form.emit('submit');
   assert.deepEqual(writes(app).map(call=>call.options.body.get('confirmDuplicate')),[undefined,undefined,'true',undefined]);
 });
@@ -794,7 +1003,7 @@ test('文件名可手改、可切回自动模式，重名需确认后才重新�
   const field=name=>form.querySelector('[name='+name+']');
   fill(form,{name:'Someone',title:'Secure Communication in Mobile Systems',year:'2026',shortName:'CCS'});
   await choose(form,{name:'x.pdf',size:10*1024*1024+1});
-  assert.match(app.nodes.message.textContent,/超过 10 MiB/);
+  assert.match(app.nodes.toast.textContent,/超过 10 MiB/);
   await choose(form,{name:'x.pdf',size:10*1024*1024});
   assert.equal(field('pdfName').value,'2026_CCS_Secure_Communication_in_Mobile');
   field('pdfName').value='Manual';
@@ -829,10 +1038,12 @@ test('论文普通编辑保留路径，选择从回收站恢复时只发送恢�
   await form.querySelector('[name=title]').emit('input');await form.emit('input');
   await form.emit('submit');
   assert.equal(JSON.parse(writes(app)[0].options.body).data.pdfPath,row.data.pdfPath);
-  assert.match(app.nodes.message.textContent,/响应异常/);
+  assert.match(app.nodes.toast.textContent,/响应异常/);
+  assert.ok(!app.nodes.message.open);
   assert.equal(app.state().dirty,true);
   assert.equal(form.querySelector('[name=title]').value,'New');
   await app.context.openEditor('publications',row,{id:'012345',name:'from.pdf',size:100});
+  assert.equal(app.nodes.toast.hidden,true);
   await app.nodes.workspace.querySelector('form').emit('submit');
   assert.equal(writes(app)[1].options.body.get('restoreId'),'012345');
   assert.equal(writes(app)[1].options.body.has('file'),false);
@@ -845,7 +1056,7 @@ test('照片单选，离开保护和账号失效时清空待上传文件',async(
   const form=app.nodes.workspace.querySelector('form');
   const photo={name:'one.jpg',size:5000};
   await choose(form,photo,photo);
-  assert.match(app.nodes.message.textContent,/一个文件/);
+  assert.match(app.nodes.toast.textContent,/一个文件/);
   await choose(form,photo);
   assert.equal(app.state().urls.size,1);
   app.context.confirm=()=>false;
@@ -977,7 +1188,7 @@ test('成员选用资源库图片只保存照片字段，冲突不清空输入�
   assert.equal('publicationIds' in data||'name' in data,false);
   assert.equal(app.state().dirty,true);
   assert.equal(app.nodes.workspace.querySelector('form'),form);
-  assert.match(app.nodes.message.textContent,/已修改/);
+  assert.match(app.nodes.toast.textContent,/已修改/);
   assert.equal(form.querySelector('fieldset').disabled,false);
   conflict=false;await form.emit('submit');
   assert.equal(app.state().dirty,false);
@@ -1057,7 +1268,7 @@ test('单人资料只在本地读取，延迟返回不能改动新成员，导�
   const upload=second.querySelector('[name=profileFile]');
   upload.files=[{size:64,text:async()=>'{"people":[],"users":[]}'}];
   await upload.emit('change');
-  assert.match(app.nodes.message.textContent,/个人简介/);
+  assert.match(app.nodes.toast.textContent,/个人简介/);
   upload.files=[{size:128,text:async()=>'{"id":"other","version":80,"login":"other","bioMarkdown":"**Updated**"}'}];
   await upload.emit('change');
   assert.match(second.textContent,/Updated/);

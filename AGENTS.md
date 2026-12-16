@@ -2,7 +2,7 @@
 
 修改前讀[架構](ARCHITECTURE.md)與[實作狀態](docs/IMPLEMENTATION_STATUS.md)；正式驗收延後，不能把未執行項目寫成通過。
 
-- 每輪修改完成後，直接為本輪變更建立本機 Git commit。用中文標題和正文說明修改原因、主要變更及實際檢查結果。保留工作區原有的其他修改，不一併提交。除非使用者另有明確指示，否則不執行 git push。
+- 每輪修改完成後，先回報變更範圍及實際檢查結果，等待使用者明確確認提交。確認後才用中文標題和正文總結修改原因、主要變更及檢查結果，並只為已確認的變更建立本機 Git commit。保留工作區其他修改。除非使用者另有明確指示，否則不執行 git push。
 - Python3.14／FastAPI／Pydantic／sqlite3；維持八個功能模組、admin_frontend/admin三個原生靜態檔，函式及規則保留易懂中文註釋，不新增重複多層架構。
 - 公开契约 7.1.0 保持 4 个 GET，管理契约 8.0.0 有 16 个操作模板，按内容资源展开 24 个操作。模型或接口變更須同步docs/API.md、PUBLIC_API.md、DATABASE.md、兩份OpenAPI、管理頁及生成型別；不任意增刪接口或改包裝。
 - public匿名唯讀／admin帳密可寫。保留Argon2、基本Session、Origin/CSRF、每次帳戶狀態檢查及私有欄位白名單；不加回MD5、TOTP、MFA、近期驗證、UMPASS、預設帳密或匿名註冊。
