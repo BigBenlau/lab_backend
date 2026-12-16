@@ -115,7 +115,7 @@ main {max-width:1500px;margin:auto;padding:32px clamp(18px,3.5vw,56px) 64px}
 .nowrap,.person,.selection {flex-wrap:nowrap}
 .person {gap:12px}
 .name {display:grid;gap:2px}
-.card,.stat,.tile {background:white;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);min-width:0;overflow-wrap:anywhere}
+.card,.stats>.stat,.people-stats,.tile {background:white;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);min-width:0;overflow-wrap:anywhere}
 .card {padding:clamp(16px,2vw,28px);display:grid;grid-template-columns:minmax(0,1fr);gap:18px;align-content:start}
 .stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
 .stat {padding:23px;justify-content:start;gap:16px;white-space:normal;text-align:left}
@@ -123,8 +123,12 @@ main {max-width:1500px;margin:auto;padding:32px clamp(18px,3.5vw,56px) 64px}
 .stat-text strong {font-size:2rem;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.1}
 .symbol,.avatar {color:var(--green);display:grid;place-items:center;background:#e7f4ed;border-radius:13px;width:46px;height:46px;flex:none}
 .symbol svg {width:24px;height:24px}
-.stat:nth-child(2) .symbol {background:#fff6dc;color:#997015}
-.stat:nth-child(3) .symbol {background:#e9f2f9;color:var(--blue)}
+.people-stats {grid-column:span 2;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));position:relative;overflow:hidden}
+.people-stats::after {content:"";position:absolute;inset:20% auto 20% 50%;width:1px;background:var(--line);pointer-events:none}
+.people-stats .stat {border:0;border-radius:0;padding-inline:clamp(12px,1.5vw,23px);overflow-wrap:anywhere}
+.people-stats .stat:focus-visible {outline-offset:-4px}
+.people-stats .stat:last-child .symbol {background:#fff6dc;color:#997015}
+.people-stats + .stat .symbol {background:#e9f2f9;color:var(--blue)}
 .toolbar input[type=search] {flex:1 1 220px}
 .toolbar select,.toolbar input[type=date] {min-width:108px;width:auto;max-width:230px}
 .toolbar>* {font-size:.92rem}
@@ -216,7 +220,8 @@ summary {cursor:pointer}
   .profile-preview-panel {position:static}
   .profile-preview {max-height:none}
   :root {--rail:194px}
-  .stats {grid-template-columns:repeat(2,1fr)}
+  .stats {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .people-stats {grid-column:1/-1}
   .repeat-row>.grid {flex-basis:100%}
   .repeat-row .buttons {padding:0;margin-left:auto}
   .sidebar .brand {font-size:1.2rem}
@@ -268,4 +273,7 @@ summary {cursor:pointer}
   input,select,textarea {font-size:16px}
   .tabs {gap:4px}
   .tabs button {padding-inline:10px}
+}
+@media(max-width:400px) {
+  .stats>.stat {flex-direction:column;gap:6px;text-align:center}
 }

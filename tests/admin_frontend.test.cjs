@@ -134,6 +134,24 @@ test('匿名只能看到登录页，登录成功后可切换全部管理功能',
   assert.equal(sent.options.cache, 'no-store');
 });
 
+test('工作台成员与校友共用一张卡，点击两侧分别筛选成员和校友',async()=>{
+  const app=harness({override:url=>{
+    if(url.endsWith('/content/people')) return reply({items:Array.from({length:12},(_,i)=>({data:{
+      id:'member-'+i,name:'Member '+i,memberships:[{role:'phd_student',isCurrent:i<9}]}}))});
+  }});
+  await settle(); await login(app);
+  for(const [index,status] of [[0,'current'],[1,'alumni']]) {
+    const card=app.nodes.workspace.querySelector('[aria-label=成员与校友]');
+    assert.equal(card.getAttribute('role'),'group');
+    const buttons=card.querySelectorAll('button');
+    assert.deepEqual(buttons.map(b=>b.textContent),['在组成员9','校友3']);
+    await buttons[index].emit('click');
+    assert.equal(app.state().page,'people');
+    assert.equal(app.state().filters.people.status,status);
+    if(!index) await app.context.navigate('dashboard');
+  }
+});
+
 test('登录后的工作台与操作记录都能显示空目标、成员、论文、资产和账号',async()=>{
   const refs={people:[{id:'m1',label:'Alex Test'}],publications:[{id:'p1',label:'A Paper'}],
     assets:[{id:'a1',label:'Team Photo'}]};

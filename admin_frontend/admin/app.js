@@ -407,7 +407,10 @@ async function dashboard() {
   const [people,papers,items,logs,accounts]=await Promise.all([records('people'),records('publications'),
     records('assets'),api('admin/audit?limit=5'),api('admin/users')]);
   const labels=logLabels({people,publications:papers,assets:items});
-  const stats=group('stats');
+  // 成员与校友共用外框，保留两个独立按钮，方便直接进入对应的筛选列表。
+  const peopleStats=group('people-stats'), stats=group('stats',peopleStats);
+  peopleStats.setAttribute('role','group');
+  peopleStats.setAttribute('aria-label','成员与校友');
   const images=items.filter(r=>isImage(r.data)).length+people.filter(r=>r.data.portrait).length;
   for(const [name,value,key,filter] of [
     ['在组成员',people.filter(r=>r.data.memberships?.some(m=>m.isCurrent)).length,'people','current'],
@@ -417,7 +420,7 @@ async function dashboard() {
       state.filters[key]={status:filter||'',page:1}; state.assetTab='images'; return navigate(key);
     },'stat');
     node.append(group('symbol',icon(key)),group('stat-text',el('span',name),el('strong',value)));
-    stats.append(node);
+    (key==='people'?peopleStats:stats).append(node);
   }
   return group('stack',heading('工作台',
     button('新增成员',()=>openEditor('people'),'','plus'),
