@@ -13,7 +13,7 @@ const actions = {'auth.login':'登录后台','auth.password':'修改密码','con
 const kinds = {portraits:'成员照片', groups:'首页合照', images:'一般图片', papers:'论文 PDF', documents:'其他 PDF'};
 // epoch 隔离不同登录会话，view 区分同一会话中的页面和表单。异步返回时按所属范围检查。
 const state = {user:null, csrf:'', epoch:0, view:0, page:'', nextPage:'dashboard', dirty:false,
-  saving:false, urls:new Set(), filters:{}, assetTab:'images', controller:null};
+  saving:false, urls:new Set(), filters:{}, assetTab:'images', controller:null, pdfRead:null};
 const apiRoot = '/api/v1/';
 const iconPaths = {
   eye:'M2 12Q6 5 12 5T22 12Q18 19 12 19T2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
@@ -159,6 +159,7 @@ function releaseFiles() {
   state.urls.clear();
 }
 function beginView() {
+  state.pdfRead?.abort();
   concealSecret(); releaseFiles(); state.dirty=false; notice.textContent='';
   if (message.open) message.close();
   message.replaceChildren();
@@ -506,6 +507,7 @@ function editor(title,back,saveLabel,submit) {
   localizeValidation(form);
   const view=state.view;
   const save=el('button',saveLabel,{type:'submit',class:'primary'});
+  let confirmDuplicate=false;
   const cancel=()=>navigate(back,true);
   const footer=group('sticky',error,group('buttons',button('取消',cancel),save));
   const sections=group('stack'); fields.append(sections,footer); form.append(fields);
@@ -513,7 +515,7 @@ function editor(title,back,saveLabel,submit) {
   form.addEventListener('change',()=>state.dirty=true);
   form.addEventListener('submit',async event=>{
     event.preventDefault();
-    if(!current(view)||state.saving) return;
+    if(!current(view)||state.saving||save.disabled) return;
     concealSecret();
     for (const item of form.querySelectorAll('small')) if (item.getAttribute('class')==='error field-error') item.remove();
     for (const item of form.querySelectorAll('[name]')) item.removeAttribute('aria-invalid');
@@ -524,12 +526,19 @@ function editor(title,back,saveLabel,submit) {
       state.saving=true; fields.disabled=true;
       editable?.setAttribute('contenteditable','false');
       // 只有全部成功才返回提示并离开。取消确认或批量上传部分失败时保留表单供用户继续操作。
-      const result=await submit();
+      const result=await submit(confirmDuplicate);
       if(current(view)&&result) await finish(result,back);
     } catch(e) {
       if(!current(view)) return;
       error.textContent=e.message; fields.disabled=false;
-      if(e.code==='pdf_name_taken'&&e.suggestion) {
+      if(e.code==='pdf_duplicate') {
+        popup('可能重复上传',e.message,e,'确认继续保存',()=>{
+          if(!current(view)) return;
+          // 只确认弹窗触发的这一次提交。取消、校验失败或稍后换文件时仍须核对。
+          confirmDuplicate=true;
+          try {form.requestSubmit();} finally {confirmDuplicate=false;}
+        });
+      } else if(e.code==='pdf_name_taken'&&e.suggestion) {
         popup('文件名称已存在',e.message+'。建议改为 '+e.suggestion,e,'使用建议名称',()=>{
           const input=form.querySelector('[name=pdfName]');
           input.value=e.suggestion.replace(/\.pdf$/i,'');
@@ -543,7 +552,7 @@ function editor(title,back,saveLabel,submit) {
       }
     }
   });
-  return {sections,box:group('stack',heading(title,button('返回',cancel)),form)};
+  return {sections,save,box:group('stack',heading(title,button('返回',cancel)),form)};
 }
 function dirty(){state.dirty=true;}
 
@@ -555,7 +564,7 @@ function repeated(items, make, label, sortable=false, changed=()=>{}) {
       const controls=group('buttons nowrap');
       if(sortable) {
         for(const [step,title] of [[-1,'上移'],[1,'下移']]) {
-          const move=button(title,()=>{entries.splice(i,1); entries.splice(i+step,0,entry); dirty();render();},'mini');
+          const move=button(title,()=>{entries.splice(i,1); entries.splice(i+step,0,entry); dirty();render();changed();},'mini');
           move.disabled=!entries[i+step];controls.append(move);
         }
       }
@@ -564,10 +573,14 @@ function repeated(items, make, label, sortable=false, changed=()=>{}) {
     }));
   }
   const add=item=>{entries.push(make(item));render();dirty();changed();};
-  for (const item of items) entries.push(make(item));
-  render();
+  // 整组替换仅用于初始值和文件预填，不把程序写入当成用户对行的增删。
+  function replace(values) {
+    entries.splice(0,entries.length,...values.map(make));
+    render();
+  }
+  replace(items);
   return {box:group('stack compact',list,group('buttons',button(label,()=>add({}),'','plus'))),
-    read:()=>entries.map(e=>e.read()),add};
+    read:()=>entries.map(e=>e.read()),add,replace};
 }
 function tagEditor(initial) {
   let tags=[...initial];
@@ -650,6 +663,7 @@ function bodyFor(data,row,selection={},pdfName='') {
   const form=new FormData();
   form.set('payload',JSON.stringify(payload));
   if(selection.file) form.set('file',selection.file);
+  if(selection.file&&selection.confirmDuplicate) form.set('confirmDuplicate','true');
   if(selection.restore) form.set('restoreId',selection.restore.id);
   if(pdfName) form.set('pdfName',pdfName);
   return form;
@@ -1064,46 +1078,261 @@ function memberProfile(row,assets,restore) {
   return {box,read};
 }
 
+// 选中论文才从管理站加载 PDF.js。只取文件属性和第一页文字，不渲染、不点击链接、不上传文件。
+async function loadPdfReader() {
+  const reader=await import('/pdfjs/pdf.js');
+  reader.GlobalWorkerOptions.workerSrc='/pdfjs/pdf.worker.js';
+  return reader;
+}
+async function readPaperPdf(file,signal) {
+  const [reader,bytes]=await Promise.all([loadPdfReader(),file.arrayBuffer()]);
+  signal.throwIfAborted();
+  const task=reader.getDocument({data:new Uint8Array(bytes),cMapUrl:'/pdfjs/cmaps/',cMapPacked:true,
+    useWasm:false,disableFontFace:true,disableWorkerRendering:true,enableXfa:false,verbosity:0});
+  const close=()=>task.destroy().catch(()=>{});
+  signal.addEventListener('abort',close,{once:true});
+  try {
+    const doc=await task.promise;
+    const properties=await doc.getMetadata().catch(()=>({}));
+    const items=[];
+    try {
+      // 压缩文件的实际文本可能远大于文件大小。流式限制处理量，解析不了正文仍可使用文档属性。
+      const page=await doc.getPage(1), stream=page.streamTextContent().getReader();
+      let remaining=64000;
+      while(remaining>0&&items.length<4000) {
+        const {value,done}=await stream.read();
+        if(done) break;
+        for(const item of value.items) {
+          if(!item.str?.trim()) continue;
+          if((remaining-=item.str.length)<0||items.length>=4000) break;
+          items.push(item);
+        }
+      }
+    } catch { signal.throwIfAborted(); }
+    signal.throwIfAborted();
+    return paperHints(properties,pdfLines(items));
+  } finally {
+    signal.removeEventListener('abort',close);
+    if(!signal.aborted) close();
+  }
+}
+
+// 同一行可能被字体切换拆散，或包含横向并排的多名作者。按基线合并，列间大间距单独标记。
+function pdfLines(items) {
+  const lines=[];
+  for(const item of items.filter(i=>i.height>0&&i.transform[0]>0)
+    .sort((a,b)=>b.transform[5]-a.transform[5])) {
+    const y=item.transform[5], last=lines.at(-1);
+    if(!last||last.y-y>Math.max(2,item.height*.3)) lines.push({y,parts:[item]});
+    else last.parts.push(item);
+  }
+  return lines.slice(0,160).map(({y,parts})=>{
+    let text='',end=0,size=0;
+    for(const part of parts.sort((a,b)=>a.transform[4]-b.transform[4])) {
+      const x=part.transform[4], gap=(x-end)/part.height;
+      if(text) text+=gap>1.4?'\t':gap>.12?' ':'';
+      text+=part.str; end=x+part.width; size=Math.max(size,part.height);
+    }
+    return {y,size,text:text.trim().slice(0,1000)};
+  });
+}
+
+// 作者只预填署名，不根据姓名推断成员 ID。排除机构、邮箱、排版工具和匿名审稿占位符。
+function paperNames(value,explicit=false) {
+  const names=[];
+  const institution=/\b(?:university|institute|college|school|dept|department|laboratory|lab|research|faculty|academy|center|centre|corporation|inc|ltd)\b|大学|学院|研究所|实验室/i;
+  for(const entry of (Array.isArray(value)?value:[value]).slice(0,101)) {
+    if(typeof entry!=='string') continue;
+    const text=entry.slice(0,3000).replace(/^(?:authors?\b|by\b|作者)\s*[:：]?\s*/i,'')
+      .replace(/[\d¹²³⁰⁴-⁹*†‡§✉∗]+(?:,\d+)*/g,'').trim();
+    // 文档属性的单个 “姓, 名” 保留原写法。多名作者按原顺序拆开。
+    for(const column of text.split(/[;；\t\n]+/)) {
+      if(/,\s*(?:USA|UK|China|Japan|Germany|Canada|France|Australia|Singapore|India)\s*$/i.test(column)&&!institution.test(column)) continue;
+      const tokens=/^[\p{Script=Latin}'-]+,\s*[\p{Script=Latin}'-]+$/u.test(column.trim())?[column]:
+        column.split(/\s+(?:and|&)\s+|[,，、]+/i);
+      for(const token of tokens) {
+        // “姓名, 机构, 所在地” 中的地址应当与机构一并跳过。下一个分栏仍可能是作者。
+        if(institution.test(token)) break;
+        const name=token.trim().replace(/\s+/g,' ');
+        if(!name||name.length>100||!/\p{L}/u.test(name)||/[^\p{L}\p{M} .,'’·-]/u.test(name)) continue;
+        if(/\b(?:anonymous|authors?|unknown|admin|user|latex|microsoft|abstract|keywords|introduction|proceedings|ieee|acm|conference|workshop|journal|symposium|computer science|hong kong|usa|china|uk)\b|摘要|关键词|会议/i.test(name)) continue;
+        if(!explicit&&!name.includes(' ')&&!/^\p{Script=Han}{2,5}$/u.test(name)) continue;
+        if(name.split(' ').length<=7) names.push(name);
+      }
+    }
+  }
+  return names.length<=100?names:[];
+}
+
+// 从首页版式和 PDF Info / XMP 提取候选值。缺少明确出版信息时不把文件创建日期当发表年份。
+function paperHints({info={},metadata}={},lines=[]) {
+  const xmp=key=>metadata?.get(key);
+  const clean=value=>typeof value==='string'?value.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,' ')
+    .replace(/\s+/g,' ').trim().slice(0,500):'';
+  const pub=/\b(?:conference|symposium|congress|workshop|proceedings|journal|transactions|letters|magazine|summit)\b|会议|研讨会|期刊|学报/i;
+  const acronym=/\b([A-Z][A-Za-z&-]{1,14})\s*['’]\s*(\d{2})\b/;
+  const compact=/^([A-Z][A-Z&-]{1,14})\s+((?:19|20)\d{2})(?:$|,)/;
+  const yearPattern=/\b(?:18|19|20|21)\d{2}\b/;
+  const stop=lines.findIndex(l=>/^(?:abstract\b|keywords?\b|(?:1\.?|I\.)?\s*introduction\b|摘要|关键词)/i.test(l.text));
+  const header=lines.slice(0,stop<0?18:Math.min(stop,24));
+  const candidates=header.slice(0,10).filter(l=>l.text.length>2&&!pub.test(l.text)&&
+    !/^(?:arxiv|doi\b|https?:|©|copyright|authors?\b|published|received|year\b|venue\b|作者|年份|发表)|@|university/i.test(l.text)&&
+    !acronym.test(l.text)&&!compact.test(l.text));
+  const first=candidates.reduce((best,line)=>!best||line.size>best.size?line:best,null);
+  let end=header.indexOf(first), heading=first?.text||'';
+  // 跨行标题应当字号接近且上下相邻；相同字号的作者行不能并入标题。
+  for(let i=0;first&&i<3;i++) {
+    const next=header[end+1];
+    if(!next||!candidates.includes(next)||Math.abs(next.size-first.size)>first.size*.1||
+      header[end].y-next.y>first.size*1.8||paperNames(next.text).length>1) break;
+    heading+=(heading.endsWith('-')?'':' ')+next.text; end++;
+  }
+  const title=[xmp('dc:title'),info.Title,heading].map(clean).find(t=>t.length>=3&&
+    !/^(?:untitled|anonymous|unspecified|microsoft word|title$|paper title$|无标题)|\.(?:docx?|tex|pdf)$/i.test(t))
+    ?.replace(/^(?:title|标题|题目)\s*[:：]\s*/i,'');
+  const byline=header.slice(end+1,end+10);
+  const printed=byline.filter(l=>!pub.test(l.text)&&!/\b\d{4}\b/.test(l.text)).flatMap(line=>paperNames(line.text));
+  const authors=[xmp('dc:creator'),info.Author].map(t=>paperNames(t,true)).find(names=>names.length)||[];
+  const names=printed.length>authors.length&&printed.length<=100?printed:authors;
+
+  // 出版信息常在页眉、版权页脚或 ACM 引用栏。显式属性优先于版面猜测。
+  const custom=info.Custom||{};
+  const references=lines.filter((_,i)=>i<header.length||i>=lines.length-12).map(l=>clean(l.text));
+  // 引用格式常把会议、简称和地点拆成多行。只拼接明确的出版行，不拿摘要中提到的其他会议作依据。
+  const venues=[clean(info.Subject),...references.map((text,i)=>{
+    let line=text.replace(/^(?:(?:.*[.。] )?in |this paper is included in (?:the )?)?proceedings of\b\s*(?:the\b\s*)?/i,'');
+    let j=i+1;
+    if(!line.trim()&&text) line=references[j++]||'';
+    if(/\b(?:on|of|and|in)$/i.test(line)) line+=' '+(references[j++]||'');
+    if(/^\([A-Z]/.test(references[j]||'')) line+=' '+references[j];
+    return line.trim();
+  })];
+  const label=/^(?:published in|venue|conference|journal|workshop|会议(?:名称)?|期刊(?:名称)?)\s*[:：]\s*/i;
+  const publication=[custom.Conference,custom.Journal,custom.PublicationName,xmp('prism:publicationname')]
+    .map(clean).find(Boolean)||venues.find(t=>label.test(t))||
+    venues.find(t=>pub.test(t)&&t.length<=250&&!/@|\b(?:we|this|is|are|was|were|please)\b/i.test(t))||
+    venues.find(t=>acronym.test(t)||compact.test(t))||'';
+  const abbreviation=publication.match(acronym);
+  const shortName=clean(custom.ShortName)||abbreviation?.[1]||publication.match(compact)?.[1]||
+    publication.match(/\(([A-Z][A-Za-z&-]{1,14})(?:\s+\d{4})?\)/)?.[1]||'';
+  const venueName=publication.replace(label,'').replace(/^(?:in\s+)?proceedings of (?:the )?/i,'')
+    .replace(/^(?:19|20)\d{2}\s+/,'').replace(/,\s*(?:vol\.?|volume|no\.?)\s*\d.*$/i,'')
+    .replace(/\s*\([A-Z][A-Za-z&-]{1,14}(?:\s*['’]?\d{2,4})?\).*$/,'')
+    .replace(/\s*['’]\d{2}\b.*$/,'').replace(/\s+(?:19|20)\d{2}(?:$|,.*)/,'').replace(/\.$/,'').trim();
+  const type=custom.Journal||/\b(?:journal|transactions|letters|magazine)\b|期刊|学报/i.test(publication)?'journal':
+    /workshop|研讨会/i.test(publication)?'workshop':publication?'conference':'';
+  const year=[clean(String(custom.Year||'')),clean(xmp('prism:publicationdate')),publication,
+    ...references.filter(t=>/©|copyright|published|publication date|^year\b|年份|出版|发表/i.test(t)),
+    ...header.map(l=>l.text).filter(t=>/^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d/i.test(t))]
+    .map(t=>t.match(yearPattern)?.[0]).find(Boolean)||(abbreviation?(+abbreviation[2]>=80?'19':'20')+abbreviation[2]:'');
+  const doi=[clean(custom.DOI),clean(xmp('prism:doi')),clean(info.Subject),...references]
+    .join(' ').match(/\b10\.\d{4,9}\/[-._;()/:a-z0-9]+/i)?.[0].replace(/[.;]+$/,'');
+  const preprint=references.join(' ').match(/\barXiv:\s*(\d{4}\.\d{4,5}(?:v\d+)?)/i)?.[1];
+  const sourceUrl=doi?'https://doi.org/'+doi:preprint?'https://arxiv.org/abs/'+preprint:'';
+  return {title,authors:names,year,type,venueName:clean(venueName),shortName,sourceUrl};
+}
+
 // 对应后端 content.auto_name 的预览。并发保存可能发生重名，最终可用名称由服务端在锁内确定。
 function suggestedName(year,venue,type,title) {
   const short=venue.replace(/[^A-Za-z0-9_-]/g,'').slice(0,40)||type;
   return [year,short,...(title.match(/[A-Za-z0-9]+/g)||['Paper']).slice(0,4)].join('_').slice(0,180);
 }
-function paperEditor(section,row,refs,restore) {
+
+// 只把完整姓名、英文名配姓及已确认的历史署名用作候选。忽略大小写、空格和标点，不按姓氏猜人。
+const authorKey=text=>(text||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+const paperTitleKey=text=>(text||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
+function paperSourceKey(url) {
+  const value=(url||'').trim().toLowerCase().split(/[?#]/)[0];
+  return value.match(/^https?:\/\/(?:dx\.)?doi\.org\/(10\.\d{4,9}\/\S+)$/)?.[1]||
+    value.match(/^https?:\/\/(?:www\.)?arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?$/)?.[1]||'';
+}
+async function paperReferences() {
+  // references 只有显示名。复用现有两个列表读取分开的姓、名及来源网址，不下载任何旧论文文件。
+  const [members,papers]=await Promise.all([records('people'),records('publications')]);
+  const people=members.map(({data:p})=>{
+    const aliases=new Set([authorKey(memberName(p))]);
+    for(const given of [p.givenName,p.englishName,p.englishName&&p.englishName+' '+p.givenName]) {
+      if(!given||!p.familyName) continue;
+      aliases.add(authorKey(given+p.familyName));aliases.add(authorKey(p.familyName+given));
+    }
+    const detail=p.title||p.memberships?.map(m=>roleName(m.role)).join('、');
+    return {id:p.id,label:memberName(p),description:[memberName(p),p.englishName,detail].filter(Boolean).join(' · '),aliases};
+  });
+  const byId=new Map(people.map(p=>[p.id,p]));
+  const publications=papers.map(({data:p})=>{
+    for(const a of p.authors) if(a.personId) byId.get(a.personId)?.aliases.add(authorKey(a.name));
+    return {id:p.id,label:p.title,year:p.year,title:paperTitleKey(p.title),source:paperSourceKey(p.sourceUrl),pdf:!!p.pdfPath};
+  });
+  return {people,publications};
+}
+function paperEditor({sections:section,save},row,refs,restore) {
   const d=row?.data||{}, title=input('title',d.title), year=input('year',d.year||new Date().getFullYear(),'number',{min:1800,max:2200});
   const type=select('type',types,d.type||'conference'), venue=input('venueName',d.venue?.name);
   const short=input('shortName',d.venue?.shortName), source=input('sourceUrl',d.sourceUrl,'url',{placeholder:'https://'});
+  // 有过署名、次序或关联调整后，不再用另一份 PDF 的作者覆盖整组。
+  let editedAuthors=!!d.authors?.length;
+  const protectAuthors=()=>{editedAuthors=true;};
   // 搜索仅过滤备选项；同名不会自动建立关联。实际署名可以独立编辑。
   function author(a) {
     const name=input('name',a.name), search=input('memberSearch','','search',{placeholder:'搜索成员'});
-    const person=select('personId',{},'');
+    const person=select('personId',{},''), suggestions=group('buttons author-suggestions');
+    function suggest() {
+      const key=authorKey(name.value);
+      suggestions.replaceChildren();
+      if(!key||person.value) return;
+      const matches=refs.people.filter(p=>p.aliases.has(key));
+      if(!matches.length) return;
+      suggestions.append(el('small',matches.length===1?'可能是实验室成员，请确认':'有多位同名候选人，请核对身份后选择'));
+      for(const match of matches) suggestions.append(button('关联 '+match.description,()=>{
+        protectAuthors(); dirty(); search.value=''; update(match.id); suggest();
+      },'mini'));
+    }
     function update(id) {
-      const q=search.value.trim().toLowerCase();
-      person.replaceChildren(el('option','外部作者',{value:''}),...refs.people.filter(p=>p.id===id||p.label.toLowerCase().includes(q))
-        .map(p=>el('option',p.label,{value:p.id})));
+      const q=authorKey(search.value);
+      person.replaceChildren(el('option','外部作者',{value:''}),...refs.people.filter(p=>
+        p.id===id||!q||Array.from(p.aliases).some(alias=>alias.includes(q)))
+        .map(p=>el('option',p.description,{value:p.id})));
       person.value=id||'';
     }
-    update(a.personId);
-    search.addEventListener('input',()=>update(person.value));
+    update(a.personId);suggest();
+    name.addEventListener('input',()=>{protectAuthors();suggest();});
+    search.addEventListener('input',()=>{protectAuthors();update(person.value);});
     person.addEventListener('change',()=>{
+      protectAuthors();
       if(!name.value.trim()) name.value=refs.people.find(p=>p.id===person.value)?.label||'';
+      suggest();
     });
-    return {box:group('grid author',field('论文署名',name,true),field('搜索',search),field('关联成员',person)),
+    return {box:group('grid author',field('论文署名',name,true),field('搜索',search),field('关联成员',person),suggestions),
       read:()=>({name:name.value.trim(),personId:person.value||null})};
   }
-  const authors=repeated(d.authors||[{}],author,'添加作者',true);
+  const authors=repeated(d.authors||[{}],author,'添加作者',true,protectAuthors);
   const paste=el('textarea','',{rows:2,placeholder:'每行一个作者，保持署名顺序'});
   const pasteButton=button('批量添加',()=>{
     const names=paste.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
     if(!names.length) return;
+    protectAuthors();
     if(authors.read().length===1&&!authors.read()[0].name&&!authors.read()[0].personId) {
-      authors.box.querySelector('[name=name]').value=names.shift();dirty();
+      authors.replace(names.map(name=>({name})));paste.value='';dirty();return;
     }
     names.forEach(name=>authors.add({name}));paste.value='';
   });
   const stem=input('pdfName','','text',{maxlength:190,pattern:'[A-Za-z0-9_\\-][A-Za-z0-9_.\\-]*'});
   const oldName=filename(d.pdfPath).replace(/\.pdf$/i,'');
   let manual=false, regenerate=false, pending=false, chosen;
+  // 表单打开时的快照仅作即时提醒。保存时服务器用最新记录和文件内容再核对。
+  const duplicate=el('div','',{class:'paper-duplicate',role:'alert'});
+  function checkPaper() {
+    duplicate.replaceChildren();
+    if(!chosen?.file) return;
+    const key=paperTitleKey(title.value),identifier=paperSourceKey(source.value);
+    const matches=refs.publications.filter(p=>p.id!==d.id&&((key&&key===p.title)||(identifier&&identifier===p.source)));
+    if(!matches.length) return;
+    duplicate.append(el('strong','发现 '+matches.length+' 篇可能重复的论文，请先核对'));
+    for(const p of matches.slice(0,3)) {
+      const reason=identifier&&identifier===p.source?'来源编号相同':'标题相同';
+      duplicate.append(group('inline',el('span',reason+' · '+p.year+' · '+p.label),p.pdf&&download('publications',p.id)));
+    }
+  }
   function auto(){return suggestedName(year.value,short.value,type.value,title.value);}
   function updateName() {
     if (manual) return;
@@ -1113,7 +1342,68 @@ function paperEditor(section,row,refs,restore) {
   const nameBox=group('stack compact',group('inline',field('保存名称',stem,true),el('strong','.pdf'),reset),
     el('small','使用英文字母、数字、下划线、连字符或点。改名后原下载链接可能失效。'));
   stem.addEventListener('input',()=>{manual=true;});
-  for(const node of [title,year,type,short]) node.addEventListener('input',updateName);
+  // 仅自动填写空字段以及新增表单的初始年份、类型。换文件时只撤销尚未人工改过的预填。
+  const targets={title,year,type,venueName:venue,shortName:short,sourceUrl:source};
+  const labels={title:'标题',year:'年份',type:'类型',venueName:'会议 / 期刊名称',shortName:'简称',sourceUrl:'来源网址'};
+  const defaults=new Map(), filled=new Set();
+  for(const node of Object.values(targets)) {
+    if(!node.value||(!row&&(node===year||node===type))) defaults.set(node,node.value);
+    for(const event of ['input','change']) node.addEventListener(event,()=>{
+      defaults.delete(node); filled.delete(node); updateName();
+      if(node===title||node===source) checkPaper();
+    });
+  }
+  const intro=group('paper-read',el('p','选择 PDF 后，系统会自动填写标题、作者、年份和会议或期刊信息。识别结果可能有误，请逐项核对，尤其是作者顺序和成员关联。所有字段均可修改，点击“保存”才会上传文件。'));
+  const status=el('p','',{role:'status','aria-live':'polite'});
+  const skip=button('跳过识别',()=>{state.pdfRead?.abort();status.textContent='已跳过识别，请手动填写论文信息。';},'mini');
+  const progress=group('paper-read',status,skip);
+  let autoAuthors=false;
+  function fillPaper(hints) {
+    const found=[];
+    for(const [key,node] of Object.entries(targets)) {
+      if(!hints[key]||!defaults.has(node)||node.value!==defaults.get(node)) continue;
+      node.value=hints[key]; node.setCustomValidity?.('');
+      filled.add(node); found.push(labels[key]);
+    }
+    autoAuthors=!editedAuthors&&!paste.value.trim()&&hints.authors?.length>0;
+    if(autoAuthors) {
+      authors.replace(hints.authors.map(name=>({name})));
+      found.push(hints.authors.length+' 位作者');
+    }
+    updateName();checkPaper();
+    status.textContent=found.length?'已预填'+found.join('、')+'。请核对后再保存。'+
+      (!hints.year&&defaults.has(year)?'未识别发表年份，请确认默认年份。':'')+
+      (autoAuthors?'请在作者栏确认候选成员，未关联的署名按外部作者保存。':''):
+      '没有可自动补充的信息。请检查已有内容，扫描件请手动填写。';
+  }
+  function readSelection(file) {
+    state.pdfRead?.abort();
+    for(const node of filled) node.value=defaults.get(node);
+    filled.clear();
+    if(autoAuthors&&!editedAuthors) authors.replace([{}]);
+    autoAuthors=false; status.textContent=''; skip.hidden=true; progress.hidden=!file;
+    checkPaper();
+    if(!file) return;
+    if(!file.arrayBuffer) {status.textContent='浏览器无法读取 PDF，请手动填写。';return;}
+    // 读取过程中仍允许输入。取消、换文件、退出或超时都会使旧结果失效，不能落到新表单。
+    const job=new AbortController();
+    state.pdfRead=job; skip.hidden=false; save.disabled=true;
+    status.textContent='正在读取 PDF 首页和文档属性，您也可以继续填写…';
+    const timer=setTimeout(()=>{
+      job.abort();status.textContent='读取超时，请手动填写或重新选择文件。';
+    },15000);
+    const finish=()=>{
+      clearTimeout(timer);
+      if(state.pdfRead===job) {state.pdfRead=null;skip.hidden=true;save.disabled=false;}
+    };
+    job.signal.addEventListener('abort',finish,{once:true});
+    readPaperPdf(file,job.signal).then(hints=>{
+      if(!job.signal.aborted) fillPaper(hints);
+    }).catch(error=>{
+      if(!job.signal.aborted) status.textContent=error?.name==='PasswordException'?
+        'PDF 已加密，请选择未加密的文件。':'无法自动读取，请检查 PDF 或手动填写。保存时会再次验证文件。';
+    }).finally(finish);
+  }
   const pdf=attachPicker('publications',row,restore,true,selection=>{
     // 取消替换也要撤销本次为新文件所作的改名，避免意外修改旧下载链接。
     if(pending&&!selection.file&&!selection.restore) manual=regenerate=false;
@@ -1121,13 +1411,14 @@ function paperEditor(section,row,refs,restore) {
     chosen=selection; nameBox.hidden=!((d.pdfPath&&!selection.clear)||selection.file||selection.restore);
     stem.disabled=nameBox.hidden;
     if (nameBox.hidden) manual=regenerate=false;
+    readSelection(selection.file);
     updateName();
   });
-  section.append(card('论文信息',field('论文标题',title,true),group('grid two',field('发表年份',year,true),
+  section.append(card('论文 PDF · 选填',intro,pdf.box,progress,duplicate,nameBox),
+    card('论文信息',field('论文标题',title,true),group('grid two',field('发表年份',year,true),
     field('类型',type,true),field('会议 / 期刊名称',venue),field('会议 / 期刊简称',short)),field('来源网址',source)),
-    card('作者 *',authors.box,group('inline',paste,pasteButton)),
-    card('论文 PDF · 选填',pdf.box,nameBox));
-  return id=>{
+    card('作者 *',authors.box,group('inline',paste,pasteButton)));
+  return (id,confirmDuplicate)=>{
     const values=authors.read();
     if(!values.length) throw issue('至少需要一位作者','name');
     if(paste.value.trim()) throw issue('请先点击批量添加，或清空尚未添加的作者');
@@ -1142,7 +1433,7 @@ function paperEditor(section,row,refs,restore) {
     const data={id,title:title.value.trim(),year:Number(year.value),type:type.value,authors:values,
       venue:{name:venue.value.trim(),shortName:short.value.trim()},sourceUrl:source.value.trim(),
       pdfPath:chosen.clear?null:d.pdfPath??null};
-    return submitContent('publications',data,row,chosen,pdfName);
+    return submitContent('publications',data,row,{...chosen,confirmDuplicate},pdfName);
   };
 }
 
@@ -1182,16 +1473,16 @@ async function openEditor(key,row=null,restore=null,mode='') {
   const view=beginView(), back=restore?'trash':state.page==='dashboard'?key:state.page;
   work.replaceChildren(muted('正在读取…'));
   try {
-    // references 只有名称。照片选择还需要原图地址和说明，只在成员编辑页读取资产。
-    const [refs,images]=await Promise.all([key==='assets'?null:api('admin/references'),
+    // 按编辑页读取所需的参考数据。资产编辑不需要其他列表。
+    const [refs,images]=await Promise.all([key==='publications'?paperReferences():key==='people'?api('admin/references'):null,
       key==='people'?records('assets'):null]);
     if (!current(view)) return;
     const id=row?.data.id||uniqueId();
     const title=(restore?'恢复文件 · ':row?'编辑':'新增')+({people:'成员',publications:'论文',assets:'资产'})[key];
     let save;
-    const editorView=editor(title,back,'保存',()=>save(id));
+    const editorView=editor(title,back,'保存',confirmDuplicate=>save(id,confirmDuplicate));
     save=key==='people'?personEditor(editorView.sections,row,refs,restore,images):
-      key==='publications'?paperEditor(editorView.sections,row,refs,restore):assetEditor(editorView.sections,row,restore,mode);
+      key==='publications'?paperEditor(editorView,row,refs,restore):assetEditor(editorView.sections,row,restore,mode);
     if(row?.updated) editorView.sections.append(muted('创建于 '+localDate(row.created.at)+' · 上次更新 '+localDate(row.updated.at)));
     work.replaceChildren(editorView.box); state.dirty=!!restore; work.focus();
   } catch(e) {

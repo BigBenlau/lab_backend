@@ -36,7 +36,7 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 | POST /api/v1/auth/logout | 无请求体 | 200 {ok:true} | 退出 |
 | POST /api/v1/auth/password | {currentPassword,newPassword} | 200 {ok:true,signInRequired:true} | 账号与密码 |
 | GET /api/v1/admin/schema | 无 | 200 {assets,people,publications}，各为 JSON Schema | 表单规则 |
-| GET /api/v1/admin/references | 无 | 200 {assets,people,publications}，各为 [{id,label}] | 作者、关联论文及操作对象 |
+| GET /api/v1/admin/references | 无 | 200 {assets,people,publications}，各为 [{id,label}] | 关联论文及操作对象 |
 | GET /api/v1/admin/content/{resource} | resource | 200 {items:ListedRecord[]} | 成员、论文、资产 |
 | POST /api/v1/admin/content/{resource} | resource 和新增表单 | 201 ContentRecord | 新增、上传、恢复到新记录 |
 | PUT /api/v1/admin/content/{resource}/{record_id} | resource、ID 和编辑表单 | 200 ContentRecord | 编辑、替换、改名、恢复 |
@@ -76,6 +76,12 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 
 单人 JSON 文件只在浏览器中读取，不直接传到服务端。已有站内图片可在管理入口的 `/assets/` 路径预览，先验证会话。该静态路径和内部鉴权请求不增加 API 操作模板。
 
+### 论文预填和重复提醒
+
+管理页编辑论文时读取 `GET /api/v1/admin/content/people` 与 `GET /api/v1/admin/content/publications`。浏览器按成员姓名、英文名配姓和过往已关联署名提示候选，管理员选定后才提交 `personId`。预填和初步查重不会上传 PDF。
+
+仅当论文新增或编辑带新 PDF 时，服务器比较本地论文文件、规范化标题、DOI 和 arXiv 编号。编辑时排除本条记录的标题和来源，重新上传本条记录的相同 PDF 仍会提醒。首次发现重复返回 `409`，错误码为 `pdf_duplicate`，`detail` 说明原因和已有论文。此时未提交文件及记录。管理员可返回修改，或核对后用相同表单与文件附加 `confirmDuplicate=true` 重试一次。不得自动确认或保存为默认选项。重试仍需通过权限、安全、版本及文件名检查。
+
 ### 上传、改名及恢复
 
 内容 POST、PUT 也接受 `multipart/form-data`，整体最多 11 MiB。用 FormData 让浏览器生成 boundary。每个字段最多出现一次，除 payload 外至少提供一个操作字段。
@@ -86,6 +92,7 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 | file | 单个非空文件，原件最多 10 MiB。和 restoreId 互斥 |
 | restoreId | 回收站项目的 32 位小写十六进制 ID |
 | pdfName | 仅限论文，手动保存名。编辑时单独传入表示改名。支持省略 .pdf 后缀 |
+| confirmDuplicate | 可选字符串 `true`，仅用于确认重复后再次上传论文 PDF，必须带 file |
 
 ```js
 const form = new FormData()
@@ -121,7 +128,7 @@ const response = await fetch('/api/v1/admin/content/publications', {
 | 400 / 405 | 检查 JSON、请求方法、当前密码和不可变 ID |
 | 401 / 403 | 检查登录状态、账号、Origin 和 CSRF。会话失效后清空工作区 |
 | 404 | 核对内容、文件或回收站项目是否存在 |
-| 409 | 版本或名称冲突、备份占锁、可用空间不足等，按 code 区分 |
+| 409 | 疑似重复论文、版本或名称冲突、备份占锁、可用空间不足等，按 code 区分 |
 | 413 / 415 / 422 | 核对大小、格式、字段、关联、文件内容或最后管理员限制 |
 | 429 | 登录受限或处理繁忙，请稍后重试 |
 | 502 / 503 / 504 | 检查网关和存储。超时或结果不确定时先刷新核对，避免重复提交 |

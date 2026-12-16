@@ -50,7 +50,7 @@ async def upload_form(scope, receive):
 
     async with Request(scope, limited).form(max_files=1, max_fields=3, max_part_size=MAX_REQUEST) as form:
         # 普通字典访问会隐藏重复字段。拒绝同名的 payload、文件或改名指令，避免歧义。
-        if (len(form.multi_items()) != len(form) or set(form) - {'payload', 'file', 'restoreId', 'pdfName'}
+        if (len(form.multi_items()) != len(form) or set(form) - {'payload', 'file', 'restoreId', 'pdfName', 'confirmDuplicate'}
                 or not isinstance(form.get('payload'), str)
                 or any(not isinstance(form[k], str) for k in form if k != 'file')
                 or 'file' in form and 'restoreId' in form):
@@ -73,7 +73,13 @@ async def upload_form(scope, receive):
                 media[key] = form[key]
         if not media:
             raise HTTPException(422, '缺少文件或改名信息')
-        if scope['path'].split('/')[5] == 'assets' and ('raw' in media or 'restoreId' in media):
+        resource = scope['path'].split('/')[5]
+        # 确认仅作用于本次论文 PDF 上传，不能用于普通修改、改名、恢复或其他资源。
+        if 'confirmDuplicate' in form:
+            if resource != 'publications' or 'raw' not in media or form['confirmDuplicate'] != 'true':
+                raise HTTPException(422, '重复上传确认只适用于重新提交的论文 PDF')
+            media['confirmDuplicate'] = True
+        if resource == 'assets' and ('raw' in media or 'restoreId' in media):
             # 上传新资产的实际 URL 由事务分配；浏览器无需提供储存路径。
             data['data'].setdefault('url', '/assets/pending')
         # 文件只在本次请求中传递，业务部分交回原有 JSON 路由，复用同一套模型和版本校验。
@@ -330,11 +336,14 @@ def create_app(admin=False):
                         'type': 'object', 'required': ['payload'], 'additionalProperties': False,
                         'anyOf': [{'required': [key]} for key in ('file', 'restoreId', 'pdfName')],
                         'not': {'required': ['file', 'restoreId']},
+                        'dependentRequired': {'confirmDuplicate': ['file']},
                         'properties': {
                             'payload': {'type': 'string', 'description': '原业务 JSON 字符串，上传资产时可省略 url'},
                             'file': {'type': 'string', 'format': 'binary', 'description': '单个文件 ≤10 MiB，与 restoreId 互斥'},
                             'restoreId': {'type': 'string', 'pattern': '^[a-f0-9]{32}$'},
-                            'pdfName': {'type': 'string', 'description': '论文文件名；省略时上传自动命名，单独传入可改名'}
+                            'pdfName': {'type': 'string', 'description': '论文文件名；省略时上传自动命名，单独传入可改名'},
+                            'confirmDuplicate': {'type': 'string', 'const': 'true',
+                                'description': '仅限论文上传。收到 409 pdf_duplicate 后由管理员确认，重新提交文件时携带。'}
                         }}}
                 if method not in ('get', 'head', 'options'):
                     names = ['Origin'] if login else ['Origin', 'X-CSRF-Token']

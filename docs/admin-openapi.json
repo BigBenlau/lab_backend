@@ -1855,6 +1855,11 @@
                     "restoreId"
                   ]
                 },
+                "dependentRequired": {
+                  "confirmDuplicate": [
+                    "file"
+                  ]
+                },
                 "properties": {
                   "payload": {
                     "type": "string",
@@ -1872,6 +1877,11 @@
                   "pdfName": {
                     "type": "string",
                     "description": "论文文件名；省略时上传自动命名，单独传入可改名"
+                  },
+                  "confirmDuplicate": {
+                    "type": "string",
+                    "const": "true",
+                    "description": "仅限论文上传。收到 409 pdf_duplicate 后由管理员确认，重新提交文件时携带。"
                   }
                 }
               }
@@ -2108,6 +2118,11 @@
                     "restoreId"
                   ]
                 },
+                "dependentRequired": {
+                  "confirmDuplicate": [
+                    "file"
+                  ]
+                },
                 "properties": {
                   "payload": {
                     "type": "string",
@@ -2125,6 +2140,11 @@
                   "pdfName": {
                     "type": "string",
                     "description": "论文文件名；省略时上传自动命名，单独传入可改名"
+                  },
+                  "confirmDuplicate": {
+                    "type": "string",
+                    "const": "true",
+                    "description": "仅限论文上传。收到 409 pdf_duplicate 后由管理员确认，重新提交文件时携带。"
                   }
                 }
               }

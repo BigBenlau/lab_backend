@@ -1,6 +1,16 @@
 FROM nginx:1.30.6-alpine
 # 啟動與換證時只讀公開憑證的 SAN，據此產生 HTTP 導航允許的目的地。
 RUN apk add --no-cache openssl
+# 只在构建时取固定版本的 PDF.js。先核验整个 npm 包，再保留文本读取器、Worker、东亚字符映射和许可。
+# 模块使用 .js 后缀，沿用 Nginx 现有 JavaScript MIME 类型。浏览器不访问 npm 或第三方 CDN。
+RUN mkdir -p /tmp/pdfjs /srv/admin/pdfjs && cd /tmp/pdfjs \
+    && wget -q -O reader.tgz https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz \
+    && echo '7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa  reader.tgz' | sha256sum -c - \
+    && tar -xzf reader.tgz package/legacy/build/pdf.min.mjs package/legacy/build/pdf.worker.min.mjs package/cmaps package/LICENSE \
+    && mv package/legacy/build/pdf.min.mjs /srv/admin/pdfjs/pdf.js \
+    && mv package/legacy/build/pdf.worker.min.mjs /srv/admin/pdfjs/pdf.worker.js \
+    && mv package/cmaps package/LICENSE /srv/admin/pdfjs/ \
+    && cd / && rm -rf /tmp/pdfjs
 COPY admin_frontend/admin /srv/admin
 COPY public_frontend/deliverables/logo/casino-symbol.svg /srv/admin/casino-symbol.svg
 COPY public_frontend/dist/lab.html /srv/code/index.html
@@ -19,7 +29,7 @@ USER 10001:10001
 # 在构建时确认图片预览所需的会话校验模块和静态目录权限，不读取运行中的数据或凭证。
 RUN nginx -V 2>&1 | grep -q -- '--with-http_auth_request_module' \
     && test -x /etc/nginx && test -x /srv/code && test -x /srv/admin && test -x /etc/lab \
-    && for file in /etc/nginx/mime.types /etc/lab/* /srv/code/* /srv/admin/* /srv/personal/index.html /srv/personal/styles.css /srv/personal/assets/*.jpg /srv/personal/assets/fonts/*.woff2 /srv/personal/assets/fonts/fonts.css; do \
+    && for file in /etc/nginx/mime.types /etc/lab/* /srv/code/* /srv/admin/* /srv/admin/pdfjs/pdf.js /srv/admin/pdfjs/pdf.worker.js /srv/admin/pdfjs/cmaps/LICENSE /srv/personal/index.html /srv/personal/styles.css /srv/personal/assets/*.jpg /srv/personal/assets/fonts/*.woff2 /srv/personal/assets/fonts/fonts.css; do \
          test -r "$file" || exit 1; \
        done \
     && printf '%s\n' 'pid /tmp/nginx.pid; error_log stderr; events {} include /etc/lab/acme-stream.conf;' > /tmp/check-stream.conf \

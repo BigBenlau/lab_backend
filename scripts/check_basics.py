@@ -163,6 +163,11 @@ preview = admin_proxy.split(r'location ~* ^/assets/.+\.(svg|png|jpe?g|webp)$ {',
 assert 'root /srv/public;' in preview and 'disable_symlinks on;' in preview and 'try_files $uri =404;' in preview
 assert 'auth_request /_profile_session;' in preview
 assert 'if ($request_method !~ ^(GET|HEAD)$) { return 405; }' in preview
+# PDF 识别依赖仅供已登录的管理端读取，不能借此访问公开数据卷或代理额外接口。
+reader = admin_proxy.split('location ^~ /pdfjs/ {', 1)[1].split('\n        }', 1)[0]
+assert '/pdfjs/' not in common + proxy + personal
+assert 'auth_request /_profile_session;' in reader and 'root /srv/admin;' in reader
+assert 'try_files $uri =404;' in reader and 'proxy_pass' not in reader and 'GET|HEAD' in reader
 gate = admin_proxy.split('location = /_profile_session {', 1)[1].split('\n        }', 1)[0]
 assert 'internal;' in gate and 'proxy_pass http://$admin_upstream/api/v1/auth/session;' in gate
 assert 'proxy_set_header Cookie $http_cookie;' in gate and 'proxy_pass_request_body off;' in gate
@@ -320,6 +325,10 @@ for directory in ('public_frontend', 'personal_frontend', 'deploy', 'admin_front
     assert not list((ROOT / directory).glob('*.dockerignore')), '不能以子目錄或Dockerfile專用規則覆蓋根白名單'
 gateway_docker = (ROOT / 'deploy/Dockerfile.gateway').read_text()
 assert '--with-http_auth_request_module' in gateway_docker
+admin_js = (ROOT / 'admin_frontend/admin/app.js').read_text()
+assert 'sha256sum -c -' in gateway_docker and 'registry.npmjs.org/pdfjs-dist/' in gateway_docker
+for path in ('/pdfjs/pdf.js', '/pdfjs/pdf.worker.js', '/pdfjs/cmaps/'):
+    assert path in admin_js and '/srv/admin' + path in gateway_docker
 # 合并镜像只复制三个前端及入口配置，不能带入 Python、初始化来源或证书。
 gateway_sources = {source for line in gateway_docker.splitlines() if line.startswith('COPY ') for source in line.split()[1:-1]}
 assert 'COPY personal_frontend/dist/ /srv/personal/' in gateway_docker

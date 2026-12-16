@@ -6,6 +6,7 @@ reconcile 用审计记录判断数据库是否已提交，正常退出和崩溃�
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from functools import cache
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 import os
@@ -14,6 +15,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import unicodedata
 import uuid
 
 from fastapi import APIRouter, Request, Query, Response
@@ -142,6 +144,71 @@ def auto_name(data):
     short = re.sub('[^A-Za-z0-9_-]', '', data['venue']['shortName']) or data['type']
     words = re.findall('[A-Za-z0-9]+', data['title'])[:4] or ['Paper']
     return '_'.join([str(data['year']), short[:40], *words])[:180]
+
+
+def pdf_fingerprint(data):
+    """仅用于重复提示。qpdf 每次压缩可能重写交叉引用表的文件标识，不能直接比较压缩结果。"""
+    # 只在 startxref 明确指向的 qpdf 交叉引用流字典内略过固定宽度的 /ID。
+    # 不改动原件、签名或存档，备份完整性仍校验整个文件的 SHA256。
+    trailer = re.search(rb'startxref\s+(\d{1,10})\s+%%EOF\s*$', data[-128:])
+    if trailer:
+        offset = int(trailer[1])
+        header = data[offset:offset + 2048].split(b'\nstream', 1)[0]
+        if re.match(rb'\d+ 0 obj\s*<< /Type /XRef\b', header):
+            marker = re.search(rb'/ID \[<[a-f0-9]{32}><[a-f0-9]{32}>\]', header)
+            if marker:
+                digest = sha256(memoryview(data)[:offset + marker.start()])
+                digest.update(memoryview(data)[offset + marker.end():])
+                return len(data), digest.digest()
+    return len(data), sha256(data).digest()
+
+
+def paper_source(url):
+    """只识别明确的 DOI 和 arXiv 标识，忽略跟踪参数及预印本版本，不访问外部网址。"""
+    match = re.fullmatch(r'https?://(?:dx\.)?doi\.org/(10\.\d{4,9}/[^?#\s]+)(?:[?#].*)?', url, re.I)
+    if match:
+        return match[1].casefold()
+    match = re.fullmatch(r'https?://(?:www\.)?arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?(?:[?#].*)?', url, re.I)
+    return match[1] if match else ''
+
+
+def check_duplicate_pdf(web, papers, data, media):
+    """用写事务中的最新论文复核。只读同大小的本地文件，标题或来源相同也需人工核对。"""
+    def title_key(title):
+        return ''.join(unicodedata.normalize('NFKC', title).casefold().split())
+
+    title, source = title_key(data['title']), paper_source(data['sourceUrl'])
+    fingerprints = media['fingerprints']
+    sizes = {size for size, _ in fingerprints}
+    candidate = None
+    for paper in reversed(papers):
+        if paper['id'] != data['id'] and not candidate:
+            if source and paper_source(paper['sourceUrl']) == source:
+                candidate = (paper, '来源编号相同')
+            elif title_key(paper['title']) == title:
+                candidate = (paper, '标题相同')
+        if not paper['pdfPath']:
+            continue
+        try:
+            relative = local_asset(paper['pdfPath'])
+            if not relative:
+                continue
+            path = checked_file(web, relative)
+            if path.stat().st_size not in sizes:
+                continue
+            with path.open('rb') as stream:
+                fingerprint = pdf_fingerprint(stream.read(10 * MIB + 1))
+        except (ValueError, OSError):
+            # 历史记录可能正在补档。缺失的文件不参与字节比较，标题与来源仍有效。
+            continue
+        if fingerprint in fingerprints:
+            candidate = (paper, '当前论文已使用相同的 PDF' if paper['id'] == data['id'] else 'PDF 内容相同')
+            break
+    if candidate:
+        paper, reason = candidate
+        label = paper['title'][:120] + ('…' if len(paper['title']) > 120 else '')
+        deny(f'{reason}。已有论文《{label}》（{paper["year"]}）。本次尚未保存，请核对后决定是否继续。',
+             409, code='pdf_duplicate')
 
 
 def directory(root, *parts):
@@ -422,7 +489,13 @@ def save_content(request, resource, body, record_id=None, delete_version=None):
     media = getattr(request.state, 'media', {})
     if 'raw' in media:
         # 转换耗时且不依赖数据库，放在写锁外。期间账号可能被停用，记录也可能已被他人修改。
+        check_pdf = resource == 'publications' and not media.get('confirmDuplicate')
+        if check_pdf:
+            original = pdf_fingerprint(media['raw'])
         convert(resource, media)
+        if check_pdf:
+            # 兼容未压缩的初始化文件和后台已压缩的论文，不额外保存上传原件或指纹。
+            media['fingerprints'] = {original, pdf_fingerprint(media['content'])}
     model = MODELS[resource]
 
     def operation(state):
@@ -457,6 +530,8 @@ def save_content(request, resource, body, record_id=None, delete_version=None):
             deny('文件类型与用途不符，请为图片选择图片文件，为论文选择 PDF', 422, code='file_type', fields=[[field]])
         except (ValueError, OSError):
             deny('引用的文件不存在或不可读，请重新选择文件', 422, code='file_missing')
+        if 'fingerprints' in media:
+            check_duplicate_pdf(store.root / 'public', state['publications'], data, media)
         if row:
             row.update(data, _version=row['_version'] + 1,
                        updated=ChangeStamp(at=now(), by=actor['id']).model_dump())

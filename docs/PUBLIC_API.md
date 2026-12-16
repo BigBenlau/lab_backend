@@ -53,7 +53,7 @@
 - alumniSince固定回傳，例如"2026-06"或null；列表讀people項目的欄位，詳情讀person.alumniSince。null時隱藏畢業年月，不補成1日或轉成帶時區的日期。只有至少一項身份且全部isCurrent=false的校友可有非null日期；空身份或任何現任身份只能null。欄位本身不代表已改成校友，也不要求所有校友填寫。
 - familyName／givenName分開保存，name由givenName＋空格＋familyName產生；英文名不參與排序、不改論文署名。排序使用NFKC、casefold及去首尾空白，中文姓氏不猜拼音。
 - 論文列表及個人論文按新增入庫倒序；首頁取前三篇，不是三頁。修改年份／標題不移位，CSV最後新增的一列排最前。
-- authors保留署名順序；personId連people.id，外部作者為null；不以同名自動配對。個人頁publications由此關聯取得，沒有相關論文就回[]。
+- `authors` 保留论文署名和顺序。管理页提示的候选成员不进入公开响应，只有已确认的 `personId` 关联 `people.id`，外部作者为 null。个人页 `publications` 根据此关联取得，没有关联论文时返回 []。
 - 固定介紹、品牌、招募、Contact及早期論文封存連結存於後端管理的public/site.json，由前端唯讀展示，不新增設定／新聞API。通用圖片描述保留相同metadata格式，避免照片與相簿兩套形狀。
 
 ## 欄位取捨

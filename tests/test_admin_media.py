@@ -16,7 +16,7 @@ import test_regressions as base
 from lab_backend.application import public_app
 from lab_backend.auth import strong_password
 from lab_backend.cli import prune_audit
-from lab_backend.content import maintain_media
+from lab_backend.content import maintain_media, pdf_fingerprint
 from lab_backend.models import Person, new_metadata
 from lab_backend.store import PendingMedia, Store, exclusive_lock
 from scripts.convert_media import optimize_pdf
@@ -87,6 +87,10 @@ class MediaTests(unittest.TestCase):
             expected = '/assets/papers/2026/2026_CCS_Secure_Communication_in_Mobile'
             for n in range(3):
                 status, row = await send(app, auth, 'publications', dict(PAPER, id=f'p{n}'), 'old.PDF', raw)
+                if n:
+                    self.assertEqual((status, row['code']), (409, 'pdf_duplicate'))
+                    status, row = await send(app, auth, 'publications', dict(PAPER, id=f'p{n}'), 'old.PDF', raw,
+                                             confirmDuplicate='true')
                 self.assertEqual(status, 201, row)
                 self.assertEqual(row['data']['pdfPath'], expected + (f'_{n}' if n else '') + '.pdf')
             original = row['data']['pdfPath']
@@ -110,6 +114,70 @@ class MediaTests(unittest.TestCase):
             self.assertIn(b'attachment', headers[b'content-disposition'])
             self.assertLess(len(download), len(raw))
             self.assertEqual(len(pikepdf.open(io.BytesIO(download)).pages), 1)
+        self.with_app(run)
+
+    def test_duplicate_pdf_ignores_filename_and_compression_id_without_saving(self):
+        """同一文件即使换标题、换文件名、重新压缩也要先警示，未确认不写任何记录。"""
+        async def run(app):
+            auth, raw = self.auth(app), pdf_data()
+            status, row = await send(app, auth, 'publications', PAPER, 'source.pdf', raw)
+            self.assertEqual(status, 201, row)
+            path = self.store.root / 'public' / row['data']['pdfPath'][1:]
+            compressed = path.read_bytes()
+            self.assertLess(len(compressed), len(raw))
+            # 模拟上一次压缩的内部编号。正文有任何改动都不得视作同一文件。
+            pos = compressed.rindex(b'/ID [<') + len(b'/ID [<')
+            previous = compressed[:pos] + b'0' * 32 + compressed[pos + 32:]
+            self.assertNotEqual(previous, compressed)
+            self.assertEqual(pdf_fingerprint(previous), pdf_fingerprint(compressed))
+            self.assertNotEqual(pdf_fingerprint(compressed.replace(b'%PDF', b'%pdf')), pdf_fingerprint(compressed))
+            path.write_bytes(previous)
+            initial = self.store.read(('publications',), include_audit=True)
+            new = dict(PAPER, id='another', title='Different Title')
+            for incoming in [raw, previous]:
+                status, error = await send(app, auth, 'publications', new, 'renamed.pdf', incoming, pdfName='Custom')
+                self.assertEqual((status, error['code']), (409, 'pdf_duplicate'))
+                self.assertIn('PDF 内容相同', error['detail'])
+                self.assertIn(PAPER['title'], error['detail'])
+                self.assertEqual(self.store.read(('publications',), include_audit=True), initial)
+                self.assertEqual(list(path.parent.iterdir()), [path])
+                self.assertFalse((self.store.admin_path.parent / 'upload-journal/pending.json').exists())
+            status, result = await send(app, auth, 'publications', new, 'renamed.pdf', raw,
+                                        pdfName='Custom', confirmDuplicate='true')
+            self.assertEqual(status, 201, result)
+            self.assertTrue(result['data']['pdfPath'].endswith('/Custom.pdf'))
+            self.assertEqual(path.read_bytes(), previous)
+        self.with_app(run)
+
+    def test_duplicate_paper_title_and_identifiers_require_confirmation_only_for_uploads(self):
+        async def run(app):
+            auth, raw = self.auth(app), pdf_data()
+            paper = dict(PAPER, sourceUrl='https://doi.org/10.1234/ABC')
+            self.assertEqual((await request(app, CONTENT+'publications', method='POST', body={'data':paper}, **auth))[0],201)
+            preprint = dict(PAPER, id='archive', title='Preprint', sourceUrl='https://arxiv.org/abs/2305.12345v1')
+            self.assertEqual((await request(app, CONTENT+'publications', method='POST', body={'data':preprint}, **auth))[0],201)
+            new = dict(PAPER, id='second', title='Another Paper')
+            for data, reason in [
+                    (dict(new, title='  '+PAPER['title'].upper().replace(' ', '  ')), '标题相同'),
+                    (dict(new, sourceUrl='https://dx.doi.org/10.1234/abc?via=ref'), '来源编号相同'),
+                    (dict(new, sourceUrl='https://arxiv.org/pdf/2305.12345v2.pdf'), '来源编号相同')]:
+                status, response = await send(app, auth, 'publications', data, 'file.pdf', raw)
+                self.assertEqual((status,response['code']), (409,'pdf_duplicate'))
+                self.assertIn(reason, response['detail'])
+            # 自身的标题和来源不构成重复。换成完全相同的文件才提醒。
+            status, saved = await send(app, auth, 'publications/test', paper, 'first.pdf', raw, version=1)
+            self.assertEqual(status, 200, saved)
+            status, error = await send(app, auth, 'publications/test', saved['data'], 'same.pdf', raw, version=2)
+            self.assertEqual((status, error['code']), (409, 'pdf_duplicate'))
+            self.assertIn('当前论文', error['detail'])
+            status, error = await send(app, auth, 'publications/test', saved['data'], 'same.pdf', raw,
+                                       version=1, confirmDuplicate='true')
+            self.assertEqual((status, error['code']), (409, 'version_conflict'))
+            # 明确确认也不能跳过文件安全检查，或应用到无文件及非论文请求。
+            self.assertEqual((await send(app, auth, 'publications', new, 'bad.pdf', b'bad', confirmDuplicate='true'))[0], 422)
+            self.assertEqual((await send(app, auth, 'publications', new, 'a.pdf', raw, confirmDuplicate='false'))[0], 422)
+            self.assertEqual((await send(app, auth, 'publications', new, pdfName='New', confirmDuplicate='true'))[0], 422)
+            self.assertEqual((await send(app, auth, 'assets', GROUP, 'x.png', image_data(), confirmDuplicate='true'))[0], 422)
         self.with_app(run)
 
     def test_invalid_files_limits_and_signed_pdf(self):
@@ -459,11 +527,15 @@ class MediaTests(unittest.TestCase):
             auth = self.auth(app)
             seed = self.store.root / 'public/assets/papers/2026/Initial.pdf'
             seed.parent.mkdir(parents=True)
-            seed.write_bytes(pdf_data())
+            raw = pdf_data()
+            seed.write_bytes(raw)
             original = dict(PAPER, id='protected', pdfPath='/assets/papers/2026/Initial.pdf')
             self.assertEqual((await request(app, CONTENT+'publications', method='POST', body={'data':original}, **auth))[0],201)
-            status, result = await send(app, auth, 'publications/protected', original, 'x.pdf', pdf_data(),
-                                        version=1, pdfName='Updated')
+            status, warning = await send(app, auth, 'publications/protected', original, 'x.pdf', raw,
+                                         version=1, pdfName='Updated')
+            self.assertEqual((status, warning['code']), (409, 'pdf_duplicate'))
+            status, result = await send(app, auth, 'publications/protected', original, 'x.pdf', raw,
+                                        version=1, pdfName='Updated', confirmDuplicate='true')
             self.assertEqual(status, 200, result)
             self.assertTrue(seed.is_file())
             self.assertEqual((await request(app, ADMIN+'trash', **auth))[1]['total'],0)

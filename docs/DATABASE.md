@@ -133,6 +133,8 @@ alumniSince例如"2026-06"，只保存年月，沒有日或時區；未畢業或
 
 唯一可寫關聯是`publications.authors[].personId → people.id`。內部作者指定ID，外部作者為null；署名name獨立保存，成員改名不改論文署名，不按同名自動匹配。缺失ID或刪除被引用成員整筆拒絕，無級聯刪除。
 
+候选成员、PDF 查重指纹及 `confirmDuplicate` 仅在编辑或上传时使用，不写入 SQLite、CSV 或备份。标题与来源编号没有唯一约束，确认后可保留同名的不同论文。沿用现有 SQLite10，无须迁移。
+
 publicationIds只在管理回應展示，公開詳情直接回publications而不重複回ID陣列。兩者在同一快照反查，約O(成員＋作者總數)，同篇去重，不快取或另存清單。users與people不自動綁定；created.by／updated.by／audit.actor為操作者文字，非SQL外鍵。
 
 論文內部rowid升序，公開／管理列表、個人論文及publicationIds按入庫倒序；首頁取前三篇。UPSERT保留位置，改標題／年份不移位。CSV依列序新增，最後新增列排最前；既有ID跳過。備份同序保存／恢復，不自行VACUUM、重建或重排表。

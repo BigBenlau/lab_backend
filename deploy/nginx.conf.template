@@ -168,7 +168,15 @@ http {
             root /srv/public;
             try_files $uri =404;
         }
-        # 只用内部子请求的状态码决定能否预览。固定查询会话，不转发原始请求正文或目的路径。
+        # 只有管理端已登录的浏览器需要读取器。这里提供程序和字符映射，不接收论文。
+        location ^~ /pdfjs/ {
+            if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+            auth_request /_profile_session;
+            disable_symlinks on;
+            root /srv/admin;
+            try_files $uri =404;
+        }
+        # 只用内部子请求的状态码决定能否读取文件。固定查询会话，不转发原始请求正文或目的路径。
         location = /_profile_session {
             internal;
             proxy_method GET;

@@ -522,6 +522,251 @@ test('上传队列只在保存后逐项写入，拒绝第 11 张，失败项单�
   assert.match(form.textContent,/已保存 10 张/);
 });
 
+// 以下使用 PDF.js 的文本块形状和内存文件，真实后台和外部网络均不参与识别。
+const paperFile=name=>({name,size:64,arrayBuffer:async()=>new ArrayBuffer(64)});
+const block=(str,y,height=10,x=30)=>({str,height,width:str.length*height*.5,transform:[height,0,0,height,x,y]});
+const firstPage=[
+  block("Proceedings of the 2024 ACM Conference on Testing (ACT '24)",780),
+  block('A Better Model',720,20),block('for Synthetic Inputs',695,20),
+  block('Li Yu²',640,14,300),block('Jane Doe¹',640,14),
+  block('Example University',615),block('Abstract',580),
+  block('An article about experiments from 1972.',560),
+  block('https://doi.org/10.1234/abc.123.',30),
+];
+async function newPaper(row,{members=[{id:'member',givenName:'Jane',familyName:'Doe'}],papers=[],onSave}={}) {
+  const app=harness({session:true,hash:'#/publications',override:(url,opts)=>{
+    if(opts.method==='POST'||opts.method==='PUT') return onSave?.(opts.body)||
+      reply({data:JSON.parse(opts.body.get('payload')).data,version:2});
+    if(url.endsWith('/content/people')) return reply({items:members.map(data=>({data}))});
+    if(url.endsWith('/content/publications')) return reply({items:papers.map(p=>({data:{authors:[],venue:{},year:2025,...p}}))});
+  }});
+  await settle();await app.context.openEditor('publications',row);
+  const form=app.nodes.workspace.querySelector('form'),field=name=>form.querySelector('[name='+name+']');
+  const names=()=>form.querySelectorAll('[name=name]').map(n=>n.value);
+  return {app,form,field,names,save:findButton(form,'保存')};
+}
+test('论文首先选择 PDF，按首页位置预填可编辑字段，核对后才提交原文件和最终署名',async()=>{
+  const {app,form,field,names,save}=await newPaper();
+  assert.equal(form.querySelector('h2').textContent,'论文 PDF · 选填');
+  assert.match(form.textContent,/自动填写.*可能有误.*核对.*拖放 PDF/);
+  let destroyed=0,options,requested,chunk={value:{items:firstPage}};
+  app.context.loadPdfReader=async()=>({getDocument:opts=>{
+    options=opts;
+    return {destroy:async()=>{destroyed++;},promise:Promise.resolve({
+      getMetadata:async()=>({info:{Title:'untitled',Author:'anonymous',CreationDate:'D:19990101'}}),
+      getPage:async n=>{
+        requested=n;
+        return {streamTextContent:()=>({getReader:()=>({read:async()=>{const next=chunk;chunk={done:true};return next;}})})};
+      }
+    })};
+  }});
+  const file=paperFile('study.pdf'), calls=app.calls.length;
+  await choose(form,file);await settle();
+  assert.equal(requested,1);assert.equal(destroyed,1);assert.equal(options.data.byteLength,64);
+  assert.equal(options.url,undefined);assert.equal(app.calls.length,calls);
+  assert.equal(field('title').value,'A Better Model for Synthetic Inputs');
+  assert.equal(field('year').value,'2024');assert.equal(field('type').value,'conference');
+  assert.equal(field('venueName').value,'ACM Conference on Testing');assert.equal(field('shortName').value,'ACT');
+  assert.equal(field('sourceUrl').value,'https://doi.org/10.1234/abc.123');
+  assert.equal(field('pdfName').value,'2024_ACT_A_Better_Model_for');
+  assert.deepEqual(names(),['Jane Doe','Li Yu']);assert.equal(field('personId').value,'');
+  assert.match(form.textContent,/已预填/);assert.equal(save.disabled,false);
+  await findButton(form,'关联 Jane Doe').emit('click');
+  assert.equal(field('personId').value,'member');assert.deepEqual(names(),['Jane Doe','Li Yu']);
+  field('title').value='Corrected Title';await field('title').emit('input');
+  field('name').value='J. Doe';await field('name').emit('input');
+  assert.equal(field('pdfName').value,'2024_ACT_Corrected_Title');
+  await form.emit('submit');
+  assert.equal(writes(app).length,1);
+  const body=writes(app)[0].options.body, payload=JSON.parse(body.get('payload'));
+  assert.equal(body.get('file'),file);assert.equal(payload.data.title,'Corrected Title');
+  assert.deepEqual(payload.data.authors,[{name:'J. Doe',personId:'member'},{name:'Li Yu',personId:null}]);
+});
+
+test('多种署名按原顺序提示成员，同名不自动关联，手动调整、撤销及历史署名均保留',async()=>{
+  const members=[{id:'a',givenName:'Yi',familyName:'Chen',englishName:'Anna',title:'博士生'},
+    {id:'b',givenName:'Yi',familyName:'Chen',englishName:'Bo',title:'校友'}];
+  const papers=[{id:'older',title:'Previous',authors:[{personId:'a',name:'Y. C. Chen'},{personId:null,name:'Unknown Person'}]}];
+  const {app,form,names}=await newPaper(null,{members,papers});
+  app.context.readPaperPdf=async()=>({title:'Another Paper',authors:['CHEN, Yi','Outside Name','Anna Chen','Unknown Person']});
+  await choose(form,paperFile('new.pdf'));await settle();
+  assert.match(form.textContent,/多位同名候选人/);
+  const ids=()=>form.querySelectorAll('[name=personId]').map(node=>node.value);
+  assert.deepEqual(ids(),['','','','']);
+  await findButton(form,'关联 Yi Chen · Bo · 校友').emit('click');
+  await findButton(form,'关联 Yi Chen · Anna · 博士生').emit('click');
+  assert.deepEqual(ids(),['b','','a','']);
+  const selected=form.querySelectorAll('[name=personId]')[2];
+  selected.value='';await selected.emit('change');
+  const author=form.querySelectorAll('[name=name]')[2];
+  author.value='Y.C. CHEN';await author.emit('input');
+  await findButton(form,'关联 Yi Chen · Anna · 博士生').emit('click');
+  assert.deepEqual(names(),['CHEN, Yi','Outside Name','Y.C. CHEN','Unknown Person']);
+  await findButton(form,'下移').emit('click');
+  await form.emit('submit');
+  assert.deepEqual(JSON.parse(writes(app)[0].options.body.get('payload')).data.authors,[
+    {name:'Outside Name',personId:null},{name:'CHEN, Yi',personId:'b'},
+    {name:'Y.C. CHEN',personId:'a'},{name:'Unknown Person',personId:null}]);
+});
+
+test('批量粘贴和手动更正会刷新候选，只提供姓氏时不猜测成员',async()=>{
+  const {form,field}=await newPaper();
+  form.querySelector('textarea').value='Jane Doe\nOutside Name';
+  await findButton(form,'批量添加').emit('click');
+  assert.ok(findButton(form,'关联 Jane Doe'));
+  field('name').value='Doe';await field('name').emit('input');
+  assert.equal(findButton(form,'关联 Jane Doe'),undefined);
+  field('name').value='DOE, JANE';await field('name').emit('input');
+  assert.ok(findButton(form,'关联 Jane Doe'));assert.equal(field('personId').value,'');
+});
+
+test('选文件后按标题和来源提醒，排除自身，修改及取消后不残留过期提醒',async()=>{
+  const papers=[{id:'p1',title:'Prior Study',sourceUrl:'https://doi.org/10.1234/EXAMPLE',pdfPath:'/assets/papers/2025/demo.pdf'},
+    {id:'p2',title:'Preprint',sourceUrl:'https://arxiv.org/pdf/2305.12345v1.pdf'}];
+  const {app,form,field}=await newPaper(null,{papers});
+  app.context.readPaperPdf=async()=>({title:'prior  STUDY',authors:['Jane Doe']});
+  await choose(form,paperFile('different.pdf'));await settle();
+  assert.match(form.textContent,/标题相同.*Prior Study/);
+  assert.equal(form.querySelector('a').getAttribute('href'),'/api/v1/admin/media/publications/p1');
+  field('title').value='New';await field('title').emit('input');assert.doesNotMatch(form.textContent,/可能重复/);
+  field('sourceUrl').value='https://dx.doi.org/10.1234/example?source=x';await field('sourceUrl').emit('input');
+  assert.match(form.textContent,/来源编号相同.*Prior Study/);
+  field('sourceUrl').value='https://arxiv.org/abs/2305.12345v3';await field('sourceUrl').emit('input');
+  assert.match(form.textContent,/来源编号相同.*Preprint/);
+  await findButton(form,'取消选择').emit('click');assert.doesNotMatch(form.textContent,/可能重复/);
+  assert.equal(writes(app).length,0);
+  await app.context.openEditor('publications',{data:{...papers[0],authors:[{name:'Outside Name'}]},version:1});
+  const edit=app.nodes.workspace.querySelector('form');
+  await choose(edit,paperFile('revision.pdf'));await settle();
+  assert.doesNotMatch(edit.textContent,/可能重复/);
+});
+
+test('服务端重复警告可返回修改，仅明确确认后重交一次，不沿用到其他文件',async()=>{
+  const {app,form,field}=await newPaper(null,{onSave:body=>body.has('confirmDuplicate')?
+    reply({code:'media_busy',detail:'请稍后重试'},409):reply({code:'pdf_duplicate',detail:'PDF 内容相同。已有论文《Old》。'},409)});
+  const file=paperFile('revision.pdf');
+  app.context.readPaperPdf=async()=>({title:'New',authors:['Test Name']});
+  await choose(form,file);await settle();await form.emit('submit');
+  assert.match(app.nodes.message.textContent,/可能重复上传.*Old/);
+  await findButton(app.nodes.message,'返回修改').emit('click');
+  assert.equal(writes(app).length,1);assert.equal(field('title').value,'New');
+  await form.emit('submit');
+  await findButton(app.nodes.message,'确认继续保存').emit('click');await settle();
+  assert.equal(writes(app).length,3);assert.equal(writes(app)[2].options.body.get('file'),file);
+  assert.match(app.nodes.message.textContent,/请稍后重试/);
+  await findButton(app.nodes.message,'知道了').emit('click');
+  await choose(form,paperFile('other.pdf'));await settle();await form.emit('submit');
+  assert.deepEqual(writes(app).map(call=>call.options.body.get('confirmDuplicate')),[undefined,undefined,'true',undefined]);
+});
+
+test('文档属性补全期刊、作者和来源，忽略工具占位符、创建日期及正文中的年份',async()=>{
+  const {context:c}=harness();await settle();
+  const xmp={'dc:title':'A Study of Data','dc:creator':['Léa Martin','李明'],'prism:doi':'10.1234/demo'};
+  const hints=c.paperHints({metadata:{get:key=>xmp[key]},info:{Author:'anonymous',Title:'untitled',
+    Subject:'Journal of Sample Research, Vol. 7, No. 2, 2023',CreationDate:'D:20000101'}});
+  assert.equal(hints.title,xmp['dc:title']);assert.deepEqual([...hints.authors],xmp['dc:creator']);
+  assert.equal(hints.type,'journal');assert.equal(hints.year,'2023');
+  assert.equal(hints.venueName,'Journal of Sample Research');assert.equal(hints.sourceUrl,'https://doi.org/10.1234/demo');
+  const plain=c.paperHints({info:{Title:'Untitled',CreationDate:'D:20240101'}},c.pdfLines([
+    block('An Evaluation from 2020',700,20),block('Jane Doe and 李明',660,14),block('Abstract',610),
+    block('We study data since 2018.',590)]));
+  assert.deepEqual([...plain.authors],['Jane Doe','李明']);assert.equal(plain.year,'');
+});
+
+test('首页可跨行读取出版信息，单位和地址不作署名，预印本编号不作发表日期',async()=>{
+  const {context:c}=harness();await settle();
+  const header=[block('Learning from Examples',715,21),block('Elena Wu, Example University; Sam Kim, Sample Institute',680,14),
+    block('San Jose, USA',655),block('Abstract',600)];
+  const conference=c.paperHints({},c.pdfLines([...header,block('An Example. In Proceedings of the',80),
+    block('2024 ACM Workshop on Learning',65),block("(AWL ’24), May 29, 2024",50)]));
+  assert.deepEqual([...conference.authors],['Elena Wu','Sam Kim']);
+  assert.equal(conference.venueName,'ACM Workshop on Learning');assert.equal(conference.shortName,'AWL');
+  assert.equal(conference.type,'workshop');assert.equal(conference.year,'2024');
+  const preprint=c.paperHints({},c.pdfLines([...header,block('We consider the conference held in 2018.',500),
+    block('arXiv:2305.12345v2 [cs.CR] 15 May 2023',45)]));
+  assert.equal(preprint.sourceUrl,'https://arxiv.org/abs/2305.12345v2');
+  assert.equal(preprint.year,'');assert.equal(preprint.venueName,'');
+});
+
+test('快速换 PDF 只采用最后一次结果，保护读取期间的人工修改，撤销选择只清除自动值',async()=>{
+  const {app,form,field,names,save}=await newPaper();
+  const a=deferred(),b=deferred(),signals=[];
+  app.context.readPaperPdf=(file,signal)=>{signals.push(signal);return file.name==='a.pdf'?a.promise:b.promise;};
+  const originalYear=field('year').value;
+  await choose(form,paperFile('a.pdf'));assert.equal(save.disabled,true);
+  await form.emit('submit');assert.equal(writes(app).length,0);
+  await choose(form,paperFile('b.pdf'));assert.equal(signals[0].aborted,true);
+  field('title').value='Manual';await field('title').emit('input');
+  field('pdfName').value='KeepName';await field('pdfName').emit('input');
+  a.resolve({title:'A',year:'2023',authors:['Old Author']});await settle();
+  assert.equal(save.disabled,true);assert.deepEqual(names(),['']);
+  b.resolve({title:'B',year:'2025',authors:['New Author'],shortName:'XX',type:'journal'});await settle();
+  assert.equal(save.disabled,false);assert.equal(field('title').value,'Manual');
+  assert.equal(field('pdfName').value,'KeepName');assert.equal(field('year').value,'2025');
+  assert.deepEqual(names(),['New Author']);
+  field('shortName').value='Correct';await field('shortName').emit('input');
+  await findButton(form,'取消选择').emit('click');
+  assert.equal(field('title').value,'Manual');assert.equal(field('shortName').value,'Correct');
+  assert.equal(field('year').value,originalYear);assert.equal(field('type').value,'conference');
+  assert.deepEqual(names(),['']);assert.equal(writes(app).length,0);
+});
+
+test('替换已有论文只补空白，绝不替换已关联作者和原有出版信息',async()=>{
+  const row={version:3,data:{id:'r1',title:'Saved',year:2021,type:'journal',venue:{name:'Saved Journal'},
+    authors:[{name:'J. Doe',personId:'member'}],pdfPath:'/assets/papers/2021/old.pdf'}};
+  const {app,form,field,names}=await newPaper(row);
+  app.context.readPaperPdf=async()=>({title:'New Title',year:'2026',authors:['Other Name'],type:'conference',
+    venueName:'Another Conference',sourceUrl:'https://doi.org/10.1234/example'});
+  await choose(form,paperFile('revision.pdf'));await settle();
+  assert.equal(field('title').value,'Saved');assert.equal(Number(field('year').value),2021);
+  assert.equal(field('type').value,'journal');assert.equal(field('venueName').value,'Saved Journal');
+  assert.deepEqual(names(),['J. Doe']);assert.equal(field('personId').value,'member');
+  assert.equal(field('sourceUrl').value,'https://doi.org/10.1234/example');
+  await form.emit('submit');
+  const body=JSON.parse(writes(app)[0].options.body.get('payload'));
+  assert.equal(body.version,3);assert.deepEqual(body.data.authors,row.data.authors);
+});
+
+test('跳过识别、读取失败、空白 PDF 及退出登录均不会提交或回填迟到结果',async()=>{
+  const {app,form,field,save}=await newPaper();
+  const pending=deferred();
+  app.context.readPaperPdf=()=>pending.promise;
+  await choose(form,paperFile('skip.pdf'));
+  await findButton(form,'跳过识别').emit('click');assert.equal(save.disabled,false);
+  pending.resolve({title:'Skipped'});await settle();assert.equal(field('title').value,'');
+  app.context.readPaperPdf=async()=>{throw new Error('internal detail');};
+  await choose(form,paperFile('bad.pdf'));await settle();
+  assert.match(form.textContent,/手动填写/);assert.doesNotMatch(form.textContent,/internal detail/);
+  app.context.readPaperPdf=async()=>({});
+  await choose(form,paperFile('blank.pdf'));await settle();assert.match(form.textContent,/扫描件/);
+  const last=deferred();
+  app.context.readPaperPdf=()=>last.promise;
+  await choose(form,paperFile('late.pdf'));
+  const job=app.state().pdfRead;
+  app.context.showLogin();last.resolve({title:'Late'});await settle();
+  assert.equal(job.signal.aborted,true);assert.equal(field('title').value,'');
+  assert.equal(app.nodes.workspace.textContent,'');assert.equal(writes(app).length,0);
+});
+
+test('拖放 PDF 时限到达即释放读取任务，保留人工署名与已选择的文件',async()=>{
+  const {app,form,field,save}=await newPaper();
+  const file=paperFile('slow.pdf'),slow=deferred();
+  let timeout,destroyed=0;
+  app.context.setTimeout=(fn,ms)=>{if(ms===15000) timeout=fn;return 1;};
+  app.context.loadPdfReader=async()=>({getDocument:()=>({promise:slow.promise,destroy:async()=>{destroyed++;}})});
+  const zone=form.querySelectorAll('label').find(n=>n.getAttribute('class')==='dropzone');
+  await zone.emit('drop',{dataTransfer:{files:[file]}});await settle();
+  assert.equal(save.disabled,true);
+  field('name').value='Manual Author';await field('name').emit('input');
+  timeout();assert.equal(destroyed,1);assert.equal(save.disabled,false);assert.match(form.textContent,/读取超时/);
+  slow.resolve({getMetadata:async()=>({info:{Author:'Another Author',Title:'Too Late'}})});
+  await settle();
+  assert.equal(destroyed,1);assert.equal(field('title').value,'');assert.equal(field('name').value,'Manual Author');
+  assert.equal(writes(app).length,0);
+  field('title').value='Typed Title';await form.emit('submit');
+  assert.equal(writes(app)[0].options.body.get('file'),file);
+});
+
 test('文件名可手改、可切回自动模式，重名需确认后才重新提交',async()=>{
   const app=harness({session:true,hash:'#/publications',override:(_url,opts)=>{
     if(opts.method==='POST') return reply({code:'pdf_name_taken',detail:'重名',suggestion:'Edited_1.pdf'},409);
