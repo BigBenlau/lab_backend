@@ -5,6 +5,7 @@
 | 現在要做的事 | 從哪裡開始 |
 |---|---|
 | 已部署的 SAS 套用完整更新（可停機） | [更新程式、檢查入口、啟用每月備份](#update) |
+| 编辑个人主页，管理照片、论文 PDF 和回收站 | [后台内容与文件管理](#media) |
 | 確認備份可用，繼續對外服務 | [恢復演練](#verify) |
 | 回到指定日期，或從異地備份重建 | [正式恢復與退回](#recover) |
 | 定期換證、檢查端口 | [HTTPS 與續期](#site-cutover) |
@@ -17,7 +18,7 @@
 
 ## 1. 現有正式站用 git pull 更新
 
-適用於已運行 HTTPS、使用 SQLite10 的 SAS。依序執行，每段成功才繼續。這次更新 HTTP 轉址、管理頁、兩個 API、續期與備份工具。gateway 會打包 Git 已追蹤的官網版本。帳戶、網站內容及實體檔案沿用目前資料卷。先確認有可恢復的備份或 SAS 磁碟快照。
+適用於已運行 HTTPS、使用 SQLite10 的 SAS。依序執行，每段成功才繼續。管理后台 v3 需要同时更新 API 和 gateway 镜像，网关负责新的上传上限及管理页。SQLite10 无需迁移，沿用现有账号和两条 cron。不要重建数据卷或重复导入。gateway 會打包 Git 已追蹤的官網版本。帳戶、網站內容及實體檔案沿用目前資料卷。先確認有可恢復的備份或 SAS 磁碟快照。
 
 ### 1.1 拉取已發布的 main
 
@@ -26,7 +27,7 @@
 ```sh
 git status --short --branch
 git add -u -- . ':(exclude)public_frontend/**' ':(exclude)tests/public_frontend.test.cjs'
-git add -- deploy/backup.sh deploy/check-site.sh deploy/compose.recovery.yml
+git add -- scripts/convert_media.py tests/test_admin_media.py
 git diff --cached --stat
 git diff --cached --check
 ```
@@ -34,7 +35,7 @@ git diff --cached --check
 ```sh
 test "$(git branch --show-current)" = main &&
   git diff --cached --quiet -- public_frontend/ tests/public_frontend.test.cjs &&
-  git commit -m "Update production deployment and monthly backups" &&
+  git commit -m "Update admin UI, media uploads and recovery" &&
   git push origin main
 ```
 
@@ -53,7 +54,7 @@ git rev-parse --short HEAD
   test -z "$(git status --porcelain)"
   git pull --ff-only origin main
   test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
-  git ls-files --error-unmatch deploy/backup.sh deploy/check-site.sh deploy/compose.recovery.yml
+  git ls-files --error-unmatch deploy/backup.sh deploy/check-site.sh deploy/compose.recovery.yml scripts/convert_media.py
   git log -1 --oneline
 )
 ```
@@ -81,6 +82,8 @@ docker ps --format 'table {{.Names}}\t{{.Ports}}'
   sh deploy/lab.sh check-web
   sh deploy/lab.sh config --quiet
   sh deploy/lab.sh build public-api gateway
+  sh deploy/lab.sh run --rm --no-deps -T admin-api python -c "import pikepdf, PIL, python_multipart, defusedxml, lab_backend.content"
+  sh deploy/lab.sh run --rm --no-deps -T admin-api rsvg-convert --version
   sh deploy/lab.sh run --rm --no-deps -T gateway check-config
   docker image inspect goacme/lego:v5.6.0 >/dev/null 2>&1 || docker pull goacme/lego:v5.6.0
   install -o root -g root -m 0700 deploy/tls.sh /usr/local/sbin/lab-tls
@@ -219,12 +222,12 @@ journalctl -t lab-backup --since '35 days ago' --no-pager
 
 ## 2. 每月產生一份新的 site.json
 
-每次備份讀取一次已提交的資料庫快照，產生獨立 UTC 版本，例如 `20261124T183000Z-0123456789ab/`。輸出目錄是 SAS 專案根目錄的 `versions/`。整組成功後才會出現該版本目錄。一般內容編輯和瀏覽可照常進行。大量更換實體圖片、PDF 或固定設定請避開備份時段，程式發現檔案在複製期間改變會報錯。
+每次備份讀取一次已提交的資料庫快照，產生獨立 UTC 版本，例如 `20261124T183000Z-0123456789ab/`。輸出目錄是 SAS 專案根目錄的 `versions/`。整組成功後才會出現該版本目錄。备份与后台内容写入共用文件锁，官网和管理查询可继续使用。保存时遇到 `media_busy` 请保留表单，备份结束后再保存。若备份恰好遇到正在提交的文件操作而退出，请在完成后重跑 `/usr/local/sbin/lab-backup run`。固定设置和离线维护也应避开备份时段。
 
 | 一個版本內的檔案 | 可恢復的內容 |
 |---|---|
 | `site.json` | 可閱讀的 UTF-8 整站內容。包含固定設定及三類業務資料，保留 ID、作者關聯、論文入庫順序與檔案路徑。含成員資料，請私下保存。 |
-| `public.zip` | 實際照片、品牌圖、PDF、該版本的公開固定設定及逐檔校驗清單。外部網站連結只保留網址。 |
+| `public.zip` | 照片、品牌图、PDF、固定设置、后台文件清单及逐文件校验值。静态原件合计最多 10 GiB。不打包私有回收站和暂存文件，外部链接只保留网址。 |
 | `database.zip` | 免密碼的 SQLite10 邏輯備份，保存五張表，包含管理帳戶、密碼雜湊、編輯版本及審計。可讀取壓縮檔的人也可讀取其中資料，請限制存取。 |
 
 瀏覽器讀取的 `/data/site.json` 只有品牌及固定頁面設定。**備份的整站 `site.json` 要放在私人版本目錄**。把它上傳到官網或複製到 `/data/public/site.json` 會暴露整站資料，也會破壞前端的固定設定格式。
@@ -450,12 +453,30 @@ sh deploy/lab.sh http admin-info
 
 用 `http://測試IP/` 和 `http://測試IP:27181/` 訪問。HTTP 測試直接顯示內容，毋須憑證。結束時 `sh deploy/lab.sh http down` 保留資料卷。從同一測試實例轉正式時先關測試入口，按第 4、5 節取得正式憑證、調整防火牆，再以正式命令啟動。勿將測試帳密或虛構資料用於正式站。
 
+<a id="media"></a>
+
+## 7. 后台内容与文件管理
+
+**个人主页**　登录后从工作台或侧栏打开“个人主页”，选择已有成员。可以编辑简介、加粗、插入链接、选择资源库照片或上传新照片。也可以在“已有资料”中选择单人 JSON 文件（最多 252 KiB），先在浏览器预览 `bioMarkdown` 和可选的 `portrait`。选择文件不会写入服务器。请勿使用整站备份。确认后点击“保存修改”，再到官网成员页核对。若提示版本冲突，请先复制未保存的文字，再重新读取成员资料并核对差异。
+
+**升级后检查**　重新构建 gateway 时会检查 Nginx 的 `auth_request` 模块。用管理入口预览一张已有站内图片，退出登录后在同一管理端口重新打开该图片地址，应返回 401。官网端口仍可访问已公开图片。管理端不预览外部图片，不要为此放宽来源限制或关闭鉴权。
+
+**现有站点按第 1 节更新。** 重新构建时由 API 镜像安装 Pillow、pikepdf、python-multipart、defusedxml 和 librsvg，主机无需安装 Python 或图像工具。管理进程重启后需重新登录。旧 `faculty` 身份按“教授”展示，编辑并保存后才更新数据库。新密码要求 8–128 位，包含大写字母、小写字母、数字、符号中至少三类。已有密码仍可登录。
+
+1. 在“成员与校友”中编辑照片，或在“资产管理 → 图片”下选择首页合照或一般图片。支持 JPG、JPEG、PNG、WebP、静态 SVG。每张最多 10 MiB、2500 万像素。头像单选，其他图片每批最多 10 张。选择后先在浏览器预览，点保存才上传。队列逐张提交，失败时仅重试失败项目。
+2. 在“论文管理”选择 PDF。每篇可选一个原件，最大 10 MiB。系统给出保存名称，可手动修改或恢复自动命名。手动重名时确认建议名称再保存。文件名和年份目录会体现在新下载链接中。仅编辑论文资料不改原路径。重命名后检查对外分享的旧链接。
+3. 保存后检查文件大小提示，确认官网能显示图片或下载 PDF。有效签名结构的 PDF 保留原字节，无损压缩未变小时也保留原件。加密、损坏、含危险动作或附件的 PDF 需先从可信来源重新导出。SVG 不可引用外部资源或脚本。转换超时或工具缺失时，复制弹窗中的技术详情交给维护人员。
+4. 后台上传的文件在被替换或移除且无其他引用时进入私有回收站。30 天内打开“回收站 → 恢复”，选择目标记录或新增资产，核对后保存。只恢复文件。已删除的成员和论文记录需要重建或从配套快照还原。初始资源、品牌资源及仍有引用的文件不会被自动删除。
+5. 管理服务启动及每 24 小时清理过期文件，不新增 cron。上传与回收依赖同一个 Linux 本地数据卷的文件锁及硬链接。不要手工移动或删除 `private/managed.json`、`upload-temp/`、`upload-journal/`、`trash/` 及数据库日志。若提示文件操作待恢复，保留原卷，在原路径启动管理服务，检查日志和 `sh deploy/lab.sh maintenance check-files /data/public`，再重新备份。
+
+300 篇论文各 10 MiB 约占 2.93 GiB。还要留出图片、私有回收站、临时文件、每月 `versions/` 和恢复演练的磁盘空间。静态快照限制按原件大小计算。上传会检查能否再容纳一份静态副本及安全余量，不能替代主机磁盘监控。回收站并非长期备份。旧快照或只有整站 JSON 的重建缺少后台文件清单，原有文件默认受保护。
+
 ## 注意事項與排錯
 
 <a id="日常內容與檔案維護"></a>
 
-- **日常編輯**在管理後台進行；作者關聯只改論文中的成員 ID。批次 CSV 在停止 `admin-api` 後以唯讀目錄掛入 tools，先執行 `python -m lab_backend.cli import-csv /imports` 預覽，再加 `--apply`。只新增、既有 ID 跳過。完成後 `sh deploy/lab.sh maintenance check-files /data/public` 並啟動管理服務。
-- **更新照片或 PDF**。將受控來源目錄唯讀掛入 tools，以新檔名複製到 `/data/public/assets/`，再在管理頁更新網址。例如 `/assets/papers/example.pdf` 對應 `/data/public/assets/papers/example.pdf`。固定頁面文字存於 `/data/public/site.json`；修改前先作備份，修改後執行缺檔檢查。若替換整個 `public/` 目錄，需要重新建立 gateway 以掛載新目錄。
+- **日常编辑**在管理后台进行。通过作者旁的搜索框选择成员，论文署名可以独立修改。批次 CSV 在停止 `admin-api` 後以唯讀目錄掛入 tools，先執行 `python -m lab_backend.cli import-csv /imports` 預覽，再加 `--apply`。只新增、既有 ID 跳過。完成後 `sh deploy/lab.sh maintenance check-files /data/public` 並啟動管理服務。
+- **照片和 PDF** 由[管理后台](#media)上传，管理员无需填写服务器路径。固定頁面文字存於 `/data/public/site.json`；修改前先作備份，修改後執行缺檔檢查。若替換整個 `public/` 目錄，需要重新建立 gateway 以掛載新目錄。
 - **忘記管理密碼**。停止管理服務後，執行 `sh deploy/lab.sh cli recover-admin` 為既有具名帳戶設新密碼，再執行 `sh deploy/lab.sh up -d admin-api`。日常新增帳戶可從已登入的管理頁操作。
 - **健康與告警**用 `sh deploy/lab.sh maintenance monitor` 作一次檢查，或用 `sh deploy/lab.sh watch` 啟用第四個監測容器。healthz 看程序、readyz 看資料。監測會報服務不可用、持續無法讀取、資料磁碟不足、備份失敗、距上次成功備份超過 32 天或配對不符。異地副本、新備份磁碟空間及對外通知由維護者另行監測。
 - **端口衝突**先執行 `ss -ltnp`、`docker ps` 確認目前擁有者。HTTP 和 HTTPS 模式的管理端口不同。明文 GET／HEAD 到正式 27182 會跳回同端口 HTTPS；管理寫入須直接用 HTTPS。啟用 80 的這次入口更新需要重建 gateway。

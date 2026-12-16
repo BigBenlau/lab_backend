@@ -33,7 +33,7 @@ from lab_backend.store import TABLES, Store, StoreError, decode_csv, encode_csv,
 async def request(app, path, *, method='GET', body=None, token='', csrf='', include_headers=False,
                   host='127.0.0.1', origin='http://127.0.0.1', cookie_name='lab_session_dev', extra_headers=()):
     """直接傳入 ASGI 請求；可模擬正式與 HTTP 測試入口，完全不開網路。"""
-    raw = b'' if body is None else json.dumps(body).encode()
+    raw = body if isinstance(body, bytes) else b'' if body is None else json.dumps(body).encode()
     headers = [(b'host', host.encode()), (b'content-type', b'application/json')]
     if origin is not None:
         headers.append((b'origin', origin.encode()))
@@ -41,7 +41,7 @@ async def request(app, path, *, method='GET', body=None, token='', csrf='', incl
         headers.append((b'cookie', f'{cookie_name}={token}'.encode()))
     if csrf:
         headers.append((b'x-csrf-token', csrf.encode()))
-    headers.extend(extra_headers)
+    headers = [(k, v) for k, v in headers if k not in dict(extra_headers)] + list(extra_headers)
     path, _, query = path.partition('?')
     scope = {'type': 'http', 'asgi': {'version': '3.0'}, 'http_version': '1.1', 'scheme': 'http',
              'method': method, 'path': path, 'raw_path': path.encode(), 'query_string': query.encode(),
@@ -52,13 +52,15 @@ async def request(app, path, *, method='GET', body=None, token='', csrf='', incl
         if not sent:
             sent = True
             return {'type': 'http.request', 'body': raw, 'more_body': False}
-        return {'type': 'http.disconnect'}
+        # 客户端会等待完整响应。提前发送 disconnect 会取消流式文件下载。
+        await asyncio.Event().wait()
     async def send(message):
         output.append(message)
     await app(scope, receive, send)
     status = next(m['status'] for m in output if m['type'] == 'http.response.start')
     data = b''.join(m.get('body', b'') for m in output if m['type'] == 'http.response.body')
-    result = (status, json.loads(data) if data else None)
+    meta = dict(output[0]['headers'])
+    result = (status, json.loads(data) if data and b'json' in meta.get(b'content-type', b'') else data or None)
     if include_headers:
         return (*result, dict(next(m['headers'] for m in output if m['type'] == 'http.response.start')))
     return result
@@ -97,6 +99,12 @@ class RegressionTests(unittest.TestCase):
         with self.env():
             return asyncio.run(run())
 
+    def add_files(self, *names):
+        """新引用必须存在，使用合成的本地文件，不访问初始化数据。"""
+        for relative in names:
+            path = self.store.root / 'public/assets' / relative
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(b'synthetic')
 
     def test_http_rejects_storage_capacity_before_committing(self):
         """小型HTTP請求也可能令整表超限；回422且仍可讀寫原資料。"""
@@ -309,14 +317,14 @@ class RegressionTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(identity['user']['id'], created['id'])
             self.assertEqual((await request(app, '/api/v1/auth/password', method='POST',
-                body={'currentPassword': 'incorrect', 'newPassword': 'different-password'}, **auth))[0], 400)
+                body={'currentPassword': 'incorrect', 'newPassword': 'different-password7'}, **auth))[0], 400)
             self.assertEqual((await request(app, '/api/v1/auth/password', method='POST',
-                body={'currentPassword': self.password, 'newPassword': 'different-password'}, **auth))[0], 200)
+                body={'currentPassword': self.password, 'newPassword': 'different-password7'}, **auth))[0], 200)
             self.assertEqual((await request(app, '/api/v1/auth/session', **auth))[0], 401)
             self.assertEqual((await request(app, '/api/v1/auth/login', method='POST',
                 body={'login': 'tester', 'password': self.password}))[0], 401)
             self.assertEqual((await request(app, '/api/v1/auth/login', method='POST',
-                body={'login': 'tester', 'password': 'different-password'}))[0], 200)
+                body={'login': 'tester', 'password': 'different-password7'}))[0], 200)
         self.with_app(run)
 
 
@@ -328,12 +336,12 @@ class RegressionTests(unittest.TestCase):
             local_admin(store)
         original = store.read(('users',))['users'][0]
         self.assertTrue(PASSWORDS.verify(original['passwordHash'], self.password))
-        with patch('builtins.input', side_effect=['starter', 'Renamed']), patch('lab_backend.cli.password_prompt', return_value='replacement-password'):
+        with patch('builtins.input', side_effect=['starter', 'Renamed']), patch('lab_backend.cli.password_prompt', return_value='replacement-password8'):
             local_admin(store, recover=True)
         changed = store.read(('users',))['users'][0]
         self.assertEqual(changed['id'], original['id'])
         self.assertEqual(changed['authVersion'], original['authVersion'] + 1)
-        self.assertTrue(PASSWORDS.verify(changed['passwordHash'], 'replacement-password'))
+        self.assertTrue(PASSWORDS.verify(changed['passwordHash'], 'replacement-password8'))
         self.assertFalse(list(store.root.rglob('*.key')))
 
 
@@ -500,6 +508,7 @@ class RegressionTests(unittest.TestCase):
 
     def test_person_put_replaces_optional_values(self):
         """PUT省略照片會清空；反向清單及顯示姓名不能成為第二份來源。"""
+        self.add_files('p.jpg')
         async def run(app):
             token, session = app.state.security.issue(self.user)
             auth = {'token': token, 'csrf': session.csrf}
@@ -546,6 +555,7 @@ class RegressionTests(unittest.TestCase):
         """管理歷史保留建立者；公開頁面不再需要時間或操作者。"""
         second = {**self.user, 'id': 'admin2', 'login': 'second'}
         self.store.change(lambda state: state['users'].append(second), resources=('users',))
+        self.add_files('photo.jpg')
         async def run(app):
             token, session = app.state.security.issue(self.user)
             other_token, other_session = app.state.security.issue(second)
@@ -644,7 +654,7 @@ class RegressionTests(unittest.TestCase):
                 self.assertEqual(set(detail['publications'][0]), {'id', 'title', 'year', 'type', 'venue', 'authors', 'pdfPath', 'sourceUrl'})
                 self.assertEqual(detail['publications'][0]['pdfPath'], '/assets/papers/paper4.pdf')
                 self.assertEqual((await request(app, '/api/v1/public/people/p2'))[1]['publications'], [])
-                self.assertEqual(await request(app, '/api/v1/public/people/missing'), (404, {'detail': '找不到成員'}))
+                self.assertEqual(await request(app, '/api/v1/public/people/missing'), (404, {'detail': '找不到成员'}))
                 self.store.change(lambda s: s['publications'][-1].update(title='Changed'))
                 self.assertEqual((await request(app, '/api/v1/public/home'))[1]['recentPublications'][0]['title'], 'Changed')
                 self.assertEqual((await request(app, '/api/v1/admin/users'))[0], 404)
@@ -871,6 +881,7 @@ class RegressionTests(unittest.TestCase):
 
     def test_asset_metadata_and_pdf_api_and_csv(self):
         """管理可改描述／PDF，非法路徑整筆拒絕，CSV往返不丟失新欄位。"""
+        self.add_files('image.jpg', 'papers/paper-1.pdf')
         async def run(app):
             token, session = app.state.security.issue(self.user)
             auth = {'token': token, 'csrf': session.csrf}

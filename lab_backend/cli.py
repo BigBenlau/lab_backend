@@ -32,7 +32,7 @@ def operator():
 
 def password_prompt(label='新密碼'):
     """隱藏輸入並重複確認密碼，不提供預設值。"""
-    password = strong_password(getpass.getpass(f'{label}（至少 15 字元）: '))
+    password = strong_password(getpass.getpass(f'{label}（8–128 位，大小写字母、数字、符号至少三类）: '))
     if password != getpass.getpass('再次輸入: '):
         raise ValueError('兩次輸入不同')
     return password
@@ -158,12 +158,15 @@ def backup_job(store, kind, version):
     from .models import now
     if not version or len(version) > 100 or not version.isascii() or not all(c.isalnum() or c in '._-' for c in version):
         raise ValueError('備份版本須為1–100字元的英數字、點、底線或連字號')
-    # 序列化兩種備份的狀態寫入，並避免監測讀到部分狀態。
+    # 与内容写入共用同一把锁，跨越 yield 覆盖整个备份过程，确保文件和数据库对应。
+    # 如果上次操作中断，先由管理服务核对审计记录并完成恢复，避免备份到不完整的版本。
     with exclusive_lock(store.admin_path.parent / 'backup.lock', create=True):
         state = backup_state(store)
         prior = state.get(kind, {})
         entry = {'version': version, 'at': now(), 'ok': False, 'lastSuccessAt': prior.get('lastSuccessAt')}
         try:
+            if (store.admin_path.parent / 'upload-journal' / 'pending.json').exists():
+                raise ValueError('文件操作尚未恢复，请先启动管理服务完成恢复')
             yield entry
         except Exception as exc:
             entry['errorType'] = type(exc).__name__

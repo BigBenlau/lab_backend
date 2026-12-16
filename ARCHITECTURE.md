@@ -1,6 +1,6 @@
 # 架構與核心要求
 
-Python 3.14／FastAPI／Pydantic／sqlite3，原生HTML／CSS／JavaScript管理頁。維持八個功能模組與三個管理靜態檔，不增加重複多層架構。契約7.1.0、URL前綴/api/v1、SQLite格式10、LABSQL10備份。
+Python 3.14／FastAPI／Pydantic／sqlite3，原生HTML／CSS／JavaScript管理頁。維持八個功能模組與三個管理靜態檔，不增加重複多層架構。公开契约 7.1.0、管理契约 8.0.0、URL前綴/api/v1、SQLite格式10、LABSQL10備份。
 
 本文只記設計與不可破壞的規則。完整[API](docs/API.md)、[欄位字典](docs/DATABASE.md)、[操作步驟](docs/OPERATIONS.md)及[實際檢查狀態](docs/IMPLEMENTATION_STATUS.md)各自維護，不在多份文件重複欄位定義。
 
@@ -13,19 +13,20 @@ Python 3.14／FastAPI／Pydantic／sqlite3，原生HTML／CSS／JavaScript管理
 | lab_backend/models.py | Pydantic模型、姓名排序、作者關聯及公開欄位；先讀此檔 |
 | lab_backend/store.py | SQLite交易、CSV與容量驗證；Store.read/change/replace |
 | lab_backend/public.py | 首頁、成員列表、單人詳情、論文列表四個GET |
-| lab_backend/content.py | 三類共用CRUD、版本與表單schema |
+| lab_backend/content.py | 三类 CRUD、编辑版本、媒体文件提交和回收站 |
 | lab_backend/auth.py | Argon2、Cookie Session、帳戶及審計；build_user供網頁／CLI共用 |
 | lab_backend/application.py | 兩個API入口、請求邊界、錯誤與健康檢查 |
 | lab_backend/config.py | 環境設定，不在匯入時初始化資料 |
 | lab_backend/cli.py | 空庫初始化、帳戶恢復、CSV、資料庫備份／恢復 |
+| scripts/convert_media.py | 独立的媒体转换命令，通过标准输入输出传递字节，不读账号、业务数据或上传路径 |
 | scripts/maintenance.py | 公開檔案安裝、固定設定白名單、缺檔、靜態備份／恢復及監測 |
 | scripts/prepare_initial_data.py | 明確將前端首次來源轉成CSV＋公開檔案bundle，不開資料庫 |
 | scripts/sync_contracts.py | 真實路由→OpenAPI→公開前端型別 |
-| admin_frontend/admin/ | index.html、app.js、style.css；八個功能頁共用API與表單，個人主頁以可視化方式編輯既有成員簡介及照片 |
+| admin_frontend/admin/ | index.html、app.js、style.css。包括个人主页可视化编辑和回收站在内的九个功能页共用请求、表单和报错组件 |
 
 閱讀一次請求：`public.py → Store.read → 公開白名單 → JSON`；寫入則是`content.py → Store.change(operation) → 交易內授權／版本／關聯／容量檢查 → 內容與審計一起提交`。回呼operation執行時已持寫鎖。
 
-Pydantic的`str | None`表示可空值，`Literal`限制選項，`Annotated/Field`限制長度與格式。業務模型、儲存歷史及公開投影分開，避免輸入操作者或洩漏私有欄位。管理頁的field/formFields依schema產生表單；accountForm共用帳戶表單，api統一Cookie／CSRF／錯誤。epoch/view阻止舊請求覆蓋新頁面；儲存期間鎖定欄位，失敗保留輸入。
+Pydantic的`str | None`表示可空值，`Literal`限制選項，`Annotated/Field`限制長度與格式。業務模型、儲存歷史及公開投影分開，避免輸入操作者或洩漏私有欄位。管理页按成员、论文和资产分别组织表单，field 统一处理必填标识；accountForm共用帳戶表單，api統一Cookie／CSRF／錯誤。epoch/view阻止舊請求覆蓋新頁面；儲存期間鎖定欄位，失敗保留輸入。
 
 ### 契約同步
 
@@ -46,7 +47,7 @@ SQLite是業務內容唯一執行來源，每次API請求開新快照，只讀�
 - init只建空庫；內容經管理頁或明確CSV匯入。根目錄lab.json是真實私人參考，不讀取、複製、提交Git或放進Docker。使用者指定public_frontend/dist/data/lab.json及dist/assets為首次來源，seed僅在明確執行時掛唯讀來源，轉成CSV與公開檔案bundle；原始JSON不入Git，兩者不入映像、不在啟動時讀取。檢查只用合成資料。
 - seed診斷只輸出例外類型、固定錯誤代碼及白名單提示；JSON語法錯誤可附行／欄數，不輸出原始例外、姓名、ID、來源中的實際檔名／路徑或Pydantic輸入。未知錯誤維持泛化；診斷改善不放寬來源驗證、檔案型別或既有輸出不得覆寫的規則。
 - 靜態引用檔以lstat檢查型別及符號連結，讓權限錯誤保留為permission_denied；避免Python3.14的is_file回傳False而將目錄不可進入誤認為缺檔。seed掛載的dist本身及其子目錄須讓UID10001可進入，檔案可讀；不自動更改主機權限。
-- 全部內容儲存即公開，無草稿／發布／封存。固定品牌、介紹及聯絡頁文字由後端維護工具管理public/site.json，公開官網只讀展示；不放people/publications、不作業務內容回退。沒有研究方向、招募、新聞、網站設定API或相關資料表，也沒有UMPASS、瀏覽器上傳或媒體worker。
+- 全部內容儲存即公開，無草稿／發布／封存。固定品牌、介紹及聯絡頁文字由後端維護工具管理public/site.json，公開官網只讀展示；不放people/publications、不作業務內容回退。沒有研究方向、招募、新聞、網站設定API或相關資料表，也没有 UMPASS 或常驻媒体进程。
 - 畢業年月存people.alumniSince，為YYYY-MM或null；僅有至少一項身份且所有isCurrent=false的校友可填，其他必須null。管理API、CSV、恢復及讀取共用模型驗證；不補造日期、自動切換身份或靜默清除日期。成員列表與個人詳情均回傳此欄位。已部署的 SQLite10 沿用既有卷，初始化只用於新庫。
 - 姓名分姓／名，照片存people.portrait。唯一可寫關聯是authors[].personId；publicationIds在同一快照反查，不雙向重複保存或依同名配對。公開不輸出created/updated或其時間，不暴露操作者。
 - englishName為可留空的英文名；公開個人頁直接回相關publications，publicationIds只留在管理回應。首頁只回metadata.purpose=group_photo的全部合照、前三篇摘要及論文總數；已移除people.slug/sourceUrl/affiliation及publications.slug；管理歷史與版本仍保留。
@@ -56,6 +57,23 @@ SQLite是業務內容唯一執行來源，每次API請求開新快照，只讀�
 管理以admin.db為main，ATTACH content.db，同連線BEGIN IMMEDIATE＋DELETE journal＋FULL synchronous，內容與成功審計同次提交；SQL值參數綁定，表名取模型白名單。密碼雜湊在寫交易外執行，授權與版本在交易內重查。
 
 公開mode=ro/query_only，固定快照後若見內容庫journal即503。恢復由管理程序在原環境／原掛載路徑處理，不刪日誌。僅支援單台Linux本機POSIX檔案系統、單一admin worker。admin.lock讓服務與離線維護互斥；備份／監測沿用同一非阻塞鎖實作。
+
+## 管理后台、媒体和事务
+
+“个人主页”和“成员与校友”编辑同一条成员记录。管理员账号与成员没有绑定关系，须先选择成员。个人主页保留可视化编辑、链接和加粗、即时预览、已有照片选择及单人资料导入。编辑器只处理可展示的 Markdown 子集，原始 HTML 当作文本。仅换照片时保留原始简介。导入的单人资料只在浏览器解析，不能指定成员 ID、版本或账号。
+
+两个入口都按成员版本提交完整可写数据。保存成功后采用服务端返回的版本和图片地址，其他页面仍持有的旧版本会触发 409。选用已有图片时只复制网址与图片描述，不复制资产用途或物理文件。上传新照片与普通成员表单共用文件处理流程。
+
+管理界面只加载登录页和必要静态文件，恢复会话及取得表单规则后才生成工作区。登录后读取会话剩余时间，按原到期时间退出，活动页面每分钟向服务端核对。退出、收到会话失效或账号停用响应时清空内容并释放暂存预览。所有系统提示使用简体中文，保留用户录入的原文。技术详情仅含操作、错误代码、时间、HTTP 状态和请求编号。
+
+管理接口共 16 个操作模板。普通写入使用 JSON。上传的业务信息放在 multipart 的 payload，单个文件和回收站标识互斥。网关只为三类内容通道放宽到 11 MiB，管理程序接收正文前核对账号、Origin 和 CSRF。业务 JSON 限 256 KiB，原文件限 10 MiB。进程内同时只接收一个上传，转换时不占用 SQLite 写锁。登录按账号限定十分钟窗口内最多六次失败，另保留网关来源限流和 Argon2id。新密码最低 8 位，四类至少选三类，仍建议使用密码管理器生成至少 15 位的独立长密码。
+
+- 图片使用 Pillow 解码、按方向校正并重新编码成静态 WebP，头像最长边 1200，其余 3200，输入限制 2500 万像素。SVG 先限制 XML 结构和资源引用，再由 librsvg 从标准输入渲染，原始 SVG 不入库。已有品牌 SVG 不变。
+- PDF 用 pikepdf 检查结构、动作、脚本与附件。拒绝加密或损坏文件。检测到签名结构时保留原字节，不验证签名真伪。其他文件启用对象流和 Flate 重压缩，只采用通过二次检查且更小的结果。无损优化不保证缩小。短时子进程限制 CPU、运行时间及 Linux 地址空间，仍需及时更新解析库。
+- 后台文件放在 `public/assets/{portraits,groups,images,documents}` 及 `public/assets/papers/年份`。原始文件名不决定路径。管理媒体 API 只根据记录或回收站 ID 读取本地普通文件，不抓取外部 URL。个人主页对已有图片地址的预览由下文的 Nginx 规则处理。
+- 写入与备份共用 `private/backup.lock`。锁内按最新数据库重查权限、版本、引用和容量。转换结果先写 `private/upload-temp`，将本次审计 ID、增删路径及恢复项目写入 `private/upload-journal/pending.json`，再通过同卷硬链接创建不可覆盖的新文件。提交 SQLite 后更新 `private/managed.json` 并回收旧文件。文件系统和 SQLite 之间没有跨系统原子提交，故障期间可能暂时存在多余文件。
+- 管理服务启动和下一次写入前对照已提交审计 ID 恢复日志。未提交时只移除本操作创建的链接，已提交时继续完成收尾。未恢复前禁止备份。只有登记在管理清单且已无内容或固定设置引用的文件才进入 `private/trash`，保留 30 天。服务启动和每 24 小时清理到期项。回收站没有官网路径，只恢复文件。初始化文件和品牌资源不自动删除。
+- 静态备份上限 10 GiB，含受管文件清单及文件校验值，排除私有回收站和上传暂存目录。完整恢复读取清单，缺少清单的旧备份或只使用内容 JSON 重建时默认保护全部原有文件。
 
 ## 部署與安全
 
@@ -67,6 +85,7 @@ flowchart LR
   G -->|四個GET／frontend_net| P[public-api]
   G -->|登入及管理／admin_net| M[admin-api]
   G -->|唯讀public子目錄| S[assets及site.json]
+  M -->|上传及回收媒体| S
   T[tools按需維護] -->|寫入與配對備份| S
   P -->|唯讀content子目錄| C[(content.db)]
   M -->|讀寫| C
@@ -82,13 +101,15 @@ flowchart LR
 
 公開及管理入口使用不同listener與靜態根目錄：公開只代理固定四個GET到public-api，清除Cookie／Authorization、隱藏Set-Cookie，其他API及未知檔案路徑404；管理只代理auth/admin到admin-api，保留Cookie與CSRF。不能以公開端口、更換Host或改URL繞到管理路由。兩套請求限流、body限制及CSP各自保留，標頭不因Nginx的server繼承而互相污染。共用入口是明確的部署取捨：共用 Nginx 程序及站點私鑰，兩個入口有共同的故障與金鑰暴露風險，入口重啟同時影響官網與管理頁；兩個API的程序、網路及資料權限隔離仍保留，不能宣稱與兩個獨立Nginx完全等同。
 
+个人主页需要显示尚未关联到成员的站内图片。管理入口保留只读的 `/assets/` 图片路径，仅支持 SVG、PNG、JPEG、WebP。Nginx 通过内部 [auth_request 子请求](https://nginx.org/en/docs/http/ngx_http_auth_request_module.html)核对现有 Session，通过后才读取图片，禁止跟随符号链接。该路径不能读取 PDF、站点配置或回收站。管理页不加载外站图片，官网入口仍独立提供公开文件。
+
 lab.sh 固定 Compose 專案名 lab-backend，使用 --env-file /dev/null，沿用既有 volume 與 lab-content 網路。正式 gateway 的 80→8080 只回應轉址，443→8443 提供官網，27182→27182 提供管理頁。顯式使用 `lab.sh http` 時，80→8080 直接提供測試官網，27181→27181 提供測試管理頁。管理端口內外相同，官網容器使用非特權端口。兩種模式均無需設定 .env、ADMIN_HOST 或 LAB_ADMIN_ORIGIN。
 
 管理入口取消固定Host白名單，可用實際IPv4或域名訪問，不再因ADMIN_HOST不符直接關閉連線。帳密與來源限制仍有效：每個非GET請求的Origin須等於部署模式的協定加實際Host（包含端口），拒絕缺少Origin、跨域、錯協定或錯端口；不信任X-Forwarded-Host／Proto或任意客戶端轉發IP。除登入外，寫入另需Session內的CSRF token。這是同源驗證，不是預先核准域名；任何解析至VPS的域名可打開登入頁，來源存取由Cloud控制，HTTPS瀏覽器仍須驗證憑證域名。
 
 HTTP模式由Compose設定LAB_HTTP_TEST=true，使用lab_session_http_test、不設Secure，保留HttpOnly、SameSite=Strict、8小時Session、Argon2、每次帳戶狀態檢查及登入限流。正式模式明確false，使用__Host-lab_session與Secure，Origin必須https；模式錯拼拒絕啟動。LAB_DEV僅作loopback開發，不與HTTP測試同開。HTTP不加密帳密或Cookie，只供受控測試；HTTP不發HSTS、不跳轉HTTPS。切換模式／重啟後需重新登入。
 
-public匿名唯讀、admin登入可寫，無MD5、預設帳密、匿名註冊或恢復後門。停用／改密碼撤銷Session，兩個密碼運算併發額度及公開欄位白名單保留。身分檢查先於body解析，JSON拒絕未知欄位、重複鍵及非有限數字；管理body上限256KiB。UI隱藏不能代替後端授權，完整防爆破及正式安全驗收仍待完成。
+public匿名唯讀、admin登入可寫，無MD5、預設帳密、匿名註冊或恢復後門。停用／改密碼撤銷Session，兩個密碼運算併發額度及公開欄位白名單保留。身分檢查先於body解析，JSON拒絕未知欄位、重複鍵及非有限數字；管理 JSON 上限 256 KiB，只有内容 POST/PUT 支持上传。UI隱藏不能代替後端授權，完整防爆破及正式安全驗收仍待完成。
 
 所有容器非root、唯讀rootfs、cap_drop=ALL、no-new-privileges並限制資源。gateway只在/tmp存設定與暫存，映像內自有程式／設定root擁有、目錄0755與檔案0644，切換USER10001後檢查可讀性；不改主機來源、TLS或volume權限。不以root執行或chmod777排錯。gateway建置只複製管理三檔、官網五檔及部署設定，不帶來源JSON、assets或私人資料；固定site.json及實體圖檔／PDF來自volume。
 
@@ -110,6 +131,6 @@ public匿名唯讀、admin登入可寫，無MD5、預設帳密、匿名註冊或
 
 ## 交付邊界
 
-public_frontend作為本專案普通資料夾，與後端一起提交；兩個前端由同一gateway提供。2026-11-19修正殘留gitlink，必要程式與目前契約以普通檔案納入主倉庫，部署設定集中deploy；索引暫存不代表已提交或推送。dist/data及dist/assets不加入Git，初始化來源另行受控提供。lab.sh在建置官網前檢查必要檔案，check_basics亦檢查Git索引，避免只有本機有檔案而部署副本缺失。已刪除的內附backend副本不恢復，正式後端只在根目錄lab_backend。設計預覽及舊來源契約只供本機參考，部署白名單不包含它們。路由數量、包裝、五表及欄位沒有改動；契約若變更，仍須同步文件、OpenAPI、管理頁與生成型別。舊庫／備份不隱式遷移、覆寫或刪除。
+public_frontend作為本專案普通資料夾，與後端一起提交；兩個前端由同一gateway提供。2026-11-19修正殘留gitlink，必要程式與目前契約以普通檔案納入主倉庫，部署設定集中deploy；索引暫存不代表已提交或推送。dist/data及dist/assets不加入Git，初始化來源另行受控提供。lab.sh在建置官網前檢查必要檔案，check_basics亦檢查Git索引，避免只有本機有檔案而部署副本缺失。已刪除的內附backend副本不恢復，正式後端只在根目錄lab_backend。設計預覽及舊來源契約只供本機參考，部署白名單不包含它們。公开路由及五表字段保持不变，管理端增加回收站及媒体两个 GET。契約若變更，仍須同步文件、OpenAPI、管理頁與生成型別。舊庫／備份不隱式遷移、覆寫或刪除。
 
 本階段只允許語法／匯入、暫存目錄及程序內ASGI局部回歸；不啟動Docker、HTTP listener或部署。正式瀏覽器、安全、負載與故障恢復驗收延後，狀態只記實際執行結果。

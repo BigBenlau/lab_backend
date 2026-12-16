@@ -7,7 +7,7 @@ http {
     include /etc/nginx/mime.types;
     default_type application/octet-stream;
     server_tokens off;
-    log_format minimal '$time_iso8601 $status $request_time';
+    log_format minimal '$time_iso8601 $status $request_time $request_id';
     access_log /dev/stdout minimal;
     client_body_temp_path /tmp/client;
     proxy_temp_path /tmp/proxy;
@@ -27,6 +27,7 @@ http {
     }
     limit_req_zone $public_client zone=public_api:1m rate=10r/s;
     limit_req_zone $binary_remote_addr zone=admin_rate:10m rate=10r/s;
+    limit_req_zone $binary_remote_addr zone=media_rate:1m rate=12r/s;
     limit_req_zone $binary_remote_addr zone=login_rate:1m rate=6r/m;
     limit_req_status 429;
     proxy_connect_timeout 3s;
@@ -36,7 +37,7 @@ http {
     ${HTTPS_REDIRECT_INCLUDE}
     # 官網相簿需要行內CSS，管理頁不需要；按listener選擇，不信任請求Host。
     map $server_port $content_security_policy {
-        default "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+        default "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
         ${PUBLIC_LISTEN_PORT} "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     }
     add_header Strict-Transport-Security $hsts always;
@@ -45,6 +46,13 @@ http {
     add_header Referrer-Policy no-referrer always;
     add_header Cache-Control no-store always;
     add_header Content-Security-Policy $content_security_policy always;
+    map $uri $download {
+        default "";
+        ~*^/assets/.+\.pdf$ attachment;
+    }
+    add_header Content-Disposition $download always;
+    add_header X-Request-ID $request_id always;
+    proxy_hide_header X-Request-ID;
 
     # 公開入口只代理四個GET，不能根據客戶端路徑或Host選擇管理上游。
     map $uri $public_path {
@@ -69,6 +77,8 @@ http {
         proxy_set_header X-Forwarded-For "";
         proxy_set_header X-Real-IP "";
         proxy_set_header X-Forwarded-Proto "";
+        proxy_set_header X-Request-ID $request_id;
+        proxy_hide_header X-Request-ID;
         proxy_hide_header Set-Cookie;
         location /api/ {
             if ($public_path = "") { return 404; }
@@ -96,6 +106,7 @@ http {
         proxy_read_timeout 20s;
         proxy_send_timeout 20s;
         proxy_set_header Host $http_host;
+        proxy_set_header X-Request-ID $request_id;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For "";
         proxy_set_header X-Forwarded-Proto "";
@@ -106,17 +117,46 @@ http {
             limit_req zone=login_rate burst=3 nodelay;
             proxy_pass http://$admin_upstream;
         }
+        # 一屏会请求多张缩略图。单独排队，不消耗保存操作的请求额度。
+        location ^~ /api/v1/admin/media/ {
+            limit_req zone=media_rate burst=40 delay=4;
+            proxy_pass http://$admin_upstream;
+        }
+        # 仅内容写入支持多段表单，API 在读取正文前验证登录、来源、CSRF。
+        location ~ ^/api/v1/admin/content/(people|publications|assets)(/[A-Za-z0-9_-]+)?$ {
+            # 额外 1 MiB 留给表单和 JSON，单文件仍由 API 限制为 10 MiB。
+            # 流式转发让 API 能在整个请求上传完毕之前拒绝无权限的操作。
+            client_max_body_size 11m;
+            proxy_request_buffering off;
+            limit_req zone=admin_rate burst=20 nodelay;
+            proxy_pass http://$admin_upstream;
+        }
         location ~ ^/api/v1/(auth|admin)/ {
             limit_req zone=admin_rate burst=20 nodelay;
             proxy_pass http://$admin_upstream;
         }
         # 不代理公開API或內部探測；管理靜態檔與官網根目錄分開。
         location /api/ { return 404; }
-        # 個人主頁編輯器只預覽已公開的圖片，沿用同一份唯讀資源目錄。
+        # 兼容个人主页中已有的站内图片地址。只读图片也要核对会话，不开放资料目录或 PDF。
         location ~* ^/assets/.+\.(svg|png|jpe?g|webp)$ {
+            if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+            limit_req zone=media_rate burst=40 delay=4;
+            auth_request /_profile_session;
             disable_symlinks on;
             root /srv/public;
             try_files $uri =404;
+        }
+        # 只用内部子请求的状态码决定能否预览。固定查询会话，不转发原始请求正文或目的路径。
+        location = /_profile_session {
+            internal;
+            proxy_method GET;
+            proxy_pass_request_body off;
+            proxy_pass_request_headers off;
+            proxy_set_header Content-Length "";
+            proxy_set_header Host $http_host;
+            proxy_set_header Cookie $http_cookie;
+            proxy_set_header X-Request-ID $request_id;
+            proxy_pass http://$admin_upstream/api/v1/auth/session;
         }
         location / {
             root /srv/admin;

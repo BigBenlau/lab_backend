@@ -66,11 +66,15 @@
 | 公開個人資料不回publicationIds | 外層publications已包含完整相關論文及id；管理頁仍保留反查ID清單 |
 | 論文移除slug，公開不回createdAt／updatedAt | 站內連結用id，slug已從SQLite／管理API／CSV移除；歷史與sourceUrl仍保留 |
 
-沒有/lab、獨立/assets、單人成員論文子接口或單篇論文API，也沒有新聞／設定／schemaVersion等舊接口。未知欄位不自動回填。兩份OpenAPI修訂為7.1.0；URL仍/api/v1。公開前端沿用原四路由，需要展示畢業年月時讀取新增欄位；管理端使用新版schema表單。
+沒有/lab、獨立/assets、單人成員論文子接口或單篇論文API，也沒有新聞／設定／schemaVersion等舊接口。未知欄位不自動回填。公开契约保持 7.1.0，管理契约为 8.0.0。两个入口均沿用 /api/v1。公開前端沿用原四路由，需要展示畢業年月時讀取新增欄位；管理端使用新版schema表單。
+
+成员身份在响应中将旧 `faculty` 显示为 `professor`。`title` 仍是独立职衔。学生的 `isCurrent` 表示在读或已毕业，其他身份表示在组或已离组。其他历史身份仍可读取，客户端应容忍未知字符串。
+
+成员列表和单人详情的 `bioMarkdown`、`portrait` 来自同一份成员资料。官网个人页按段落、换行、短横线列表、粗体和链接显示简介，正文 HTML 作为普通文本。正文链接仅接受 HTTP、HTTPS 和邮件地址，不接受带账号密码的地址。
 
 ## PDF、圖片與錯誤
 
-pdfPath為null或`/assets/papers/paper-1.pdf`等同源PDF路徑；前端用`<a href="..." download>`下載。目錄只用英數／底線／連字號，檔名可加點，不接受外站、空白、百分號、穿越、query或fragment。實體檔存volume的public/assets，由官網Nginx提供application/pdf；null隱藏按鈕，缺檔由靜態服務回404。
+pdfPath為null或`/assets/papers/paper-1.pdf`等同源PDF路徑；前端用`<a href="..." download>`下載。目錄只用英數／底線／連字號，檔名可加點，不接受外站、空白、百分號、穿越、query或fragment。實體檔存volume的public/assets，由官網Nginx提供application/pdf；null隱藏按鈕，缺檔由靜態服務回404。后台新上传的论文通常使用 `/assets/papers/2026/2026_CCS_Example_Paper.pdf` 一类路径，改名后须使用 API 最新返回值，不按标题拼接链接。新上传的图片为 WebP。官网无需访问管理员媒体接口。
 
 圖片url契約允許http/https及./assets/；正式HTTPS官網僅載入同源或HTTPS圖片，請將外部HTTP圖片改成HTTPS或放入volume。本機前端已支援中文相對檔名；仍拒絕穿越、控制字元及帶帳密URL。metadata無width／height。文字跳脫後顯示，Markdown不執行原始HTML，SVG以圖片載入。[離線缺檔檢查](OPERATIONS.md#日常內容與檔案維護)不會抓取外站資產。
 

@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import sys
@@ -25,8 +26,10 @@ from lab_backend.models import Id, Link, Model, MODELS, Short, data_only, empty_
 from lab_backend.store import Store, exclusive_lock, json_loads, read_file, sync_dir, validate_capacity, write_new
 
 MAX_STATIC_FILE = 256 * 1024 * 1024
-MAX_STATIC_TOTAL = 2 * 1024 * 1024 * 1024
+MAX_STATIC_TOTAL = 10 * 1024 * 1024 * 1024
 MAX_STATIC_FILES = 10000
+# 只允许管理服务生成的名称进入可回收清单，旧版备份默认全部受保护。
+MANAGED_PATH = re.compile(r'assets/(?:(?:portraits|groups|images)/[0-9a-f]{32}\.webp|documents/[0-9a-f]{32}\.pdf|papers/\d{4}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,189}\.pdf)')
 # 月份最長 31 天，額外預留 1 天供排程完成。
 DEFAULT_MAX_BACKUP_HOURS = 32 * 24
 MAX_SITE_FILE = 1024 * 1024
@@ -201,6 +204,8 @@ def local_asset(value):
 
 def checked_file(root, relative):
     """每一層均不得為符號連結；只接受指定根目錄內的普通檔案。"""
+    if root.is_symlink() or PurePosixPath(relative).is_absolute() or '..' in PurePosixPath(relative).parts:
+        raise ValueError('資產路徑無效')
     path = root
     # Python3.14的is_file／is_symlink會吞掉權限錯誤；lstat保留EACCES供CLI正確分類。
     try:
@@ -315,6 +320,11 @@ def write_static(web_root, output, version, db, snapshot, inventory=None):
     manifest = {'format': 1, 'version': version, 'createdAt': now(), 'databaseSha256': db['sha256'],
                 'contentHash': db['contentHash'], 'externalUnchecked': report['externalUnchecked'], 'files': []}
     files, before_copy = inventory or static_inventory(web_root)
+    # 仅记录由后台创建的文件名，旧版及初始化文件默认受保护。回收站不进入快照。
+    registry = web_root.parent / 'private' / 'managed.json'
+    if registry.exists():
+        managed = set(json_loads(read_file(registry)))
+        manifest['managed'] = [name for _, name in files if name in managed and name.startswith('assets/')]
     pending = output.with_name('.' + output.name + '.' + uuid.uuid4().hex)
     try:
         fd = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -360,6 +370,10 @@ def verify_static(archive_path, database_backup):
         if manifest['format'] != 1 or manifest['databaseSha256'] != file_hash(database_backup):
             raise ValueError('資料庫備份與靜態版本不相符')
         files = manifest['files']
+        managed = manifest.get('managed', [])
+        if (not isinstance(managed, list) or any(not isinstance(name, str) or not MANAGED_PATH.fullmatch(name)
+                or name not in names for name in managed) or len(set(managed)) != len(managed)):
+            raise ValueError('上传文件清单无效')
         if len(files) != len({item['path'] for item in files}) or set(names) != {'manifest.json', *(item['path'] for item in files)}:
             raise ValueError('manifest檔案不完整或重複')
         total = 0
@@ -465,7 +479,7 @@ def rebuild(store, archive, database, password=None, *, document=None, expected_
             user['authVersion'] += 1
         from lab_backend.auth import audit
         audit(state, 'cli:rebuild', 'storage.restored')
-        finish_rebuild(store, staging, state, apply)
+        finish_rebuild(store, staging, state, apply, manifest.get('managed', []))
     return {'version': result['version'], 'applied': apply}
 
 
@@ -513,10 +527,13 @@ def empty_target(store):
             yield Path(tmp)
 
 
-def finish_rebuild(store, staging, state, apply):
+def finish_rebuild(store, staging, state, apply, managed=None):
     """驗證還原後的實際 SQLite 和檔案。中斷時只影響尚未啟用的新卷。"""
     rebuilt = Store(staging / 'db')
     rebuilt.initialize(state)
+    # 仅恢复经清单验证的后台上传登记。旧备份缺少清单字段时保留文件，避免把初始化资源误收进回收站。
+    if managed:
+        atomic_json(rebuilt.admin_path.parent / 'managed.json', managed)
     if not check_files(rebuilt, staging / 'public')['ok']:
         raise ValueError('重建後檔案不齊')
     if apply:

@@ -5,14 +5,30 @@ from urllib.parse import unquote, urlsplit
 import re
 import unicodedata
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 Id = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$")]
 Short = Annotated[str, Field(max_length=500)]
 Name = Annotated[str, Field(min_length=1, max_length=500)]
 LoginName = Annotated[str, Field(min_length=3, max_length=80, pattern=r'^[a-z0-9][a-z0-9._-]{2,79}$')]
 Password = Annotated[str, Field(min_length=1, max_length=128)]
-NewPassword = Annotated[str, Field(min_length=15, max_length=128)]
+
+def check_password(value):
+    """只校验新密码，不改变已有账号的登录方式。空格不能代替符号。"""
+    groups = (any(c.isupper() for c in value), any(c.islower() for c in value),
+              any(c.isdecimal() for c in value), any(unicodedata.category(c)[0] in 'PS' for c in value))
+    if sum(groups) < 3 or value.casefold() in {
+            'password1', 'password123', 'password1!', 'passw0rd', 'password!', 'qwerty123',
+            'abc12345', 'abc123456', '12345678a!', 'welcome1', 'admin123', 'admin1234', 'admin123!',
+            'password123!', 'passw0rd!', 'qwerty123!', 'abc12345!', 'welcome123!', 'admin1234!'}:
+        raise ValueError('请选择更安全的密码')
+    return value
+
+
+NewPassword = Annotated[str, Field(min_length=8, max_length=128,
+    description='大小写字母、数字和符号四类中至少包含三类，不能为常见弱密码或账号名。'), AfterValidator(check_password)]
+MEMBER_ROLES = ('professor', 'phd_student', 'masters_student', 'undergraduate',
+                'postdoc', 'research_assistant', 'visiting_researcher')
 # 僅保存年月，不補造畢業日；限制有效月份及非零的四位年份。
 AlumniSince = Annotated[str, Field(min_length=7, max_length=7,
     pattern=r'^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$',
@@ -77,6 +93,11 @@ class Link(Model):
 class ApiError(Model):
     detail: str
     fields: list[list[str | int]] | None = None
+
+
+class AdminError(ApiError):
+    code: str
+    suggestion: str | None = None
 
 
 class Ok(Model):
@@ -306,7 +327,7 @@ def publication_index(publications: list[dict]) -> dict[str, list[str]]:
 
 def person_view(row: dict, index: dict) -> dict:
     """讀取模型的衍生欄位永不作為寫入來源。"""
-    return {**data_only('people', row), 'name': person_name(row),
+    return {**public_row('people', row),
             'publicationIds': index.get(row['id'], [])}
 
 
@@ -360,4 +381,9 @@ def validate_state(state: dict) -> None:
 def public_row(resource: str, row: dict) -> dict:
     """唯讀資料不附帶未使用的反查清單；頁面需要關聯時才建立索引。"""
     data = data_only(resource, row)
-    return {**data, 'name': person_name(row)} if resource == 'people' else data
+    if resource == 'people':
+        # 只在输出和管理员保存时转换旧身份，避免读取或恢复快照时篡改原始数据。
+        data['name'] = person_name(row)
+        data['memberships'] = [dict(m, role='professor') if m['role'] == 'faculty' else m
+                               for m in row['memberships']]
+    return data

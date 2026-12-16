@@ -1,7 +1,10 @@
-"""兩個入口共用設定/錯誤處理；公開 app 不匯入 auth。"""
-from contextlib import asynccontextmanager
+"""两套入口共用的边界。先授权，再解析正文，上传只开放给内容写接口。"""
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+import json
 import logging
+import re
 import uuid
 
 from fastapi import FastAPI, HTTPException, Request
@@ -9,78 +12,177 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
+from starlette.datastructures import UploadFile
+from starlette.requests import ClientDisconnect
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .config import Config
-from .models import ApiError
+from .models import ApiError, AdminError
 from .store import Store, StoreError, MAX_REQUEST, json_loads
+
+MIB = 1024 * 1024
+CODES = {400: 'invalid_request', 401: 'session_invalid', 403: 'forbidden', 404: 'not_found',
+         405: 'method_invalid', 409: 'conflict', 413: 'too_large', 415: 'unsupported_type',
+         422: 'invalid_fields', 429: 'busy', 503: 'unavailable'}
+
+
+def problem(status, detail, admin=True, **extra):
+    """只传递受控错误信息，公开接口沿用原有结构。"""
+    info = detail if isinstance(detail, dict) else {'detail': detail}
+    if admin:
+        info.setdefault('code', CODES.get(status, 'unexpected'))
+    return JSONResponse({**info, **extra}, status_code=status)
+
+
+async def upload_form(scope, receive):
+    """流式限额同时覆盖分块传输。一个请求只允许一个文件，文件句柄由边界关闭。"""
+    size = 0
+    async def limited():
+        nonlocal size
+        message = await receive()
+        # 整个请求还包含表单边界和业务 JSON，单个文件的 10 MiB 限额在解析后单独检查。
+        size += len(message.get('body', b''))
+        if size > 11 * MIB:
+            raise HTTPException(413, '上传请求超过 11 MiB')
+        return message
+
+    async with Request(scope, limited).form(max_files=1, max_fields=3, max_part_size=MAX_REQUEST) as form:
+        # 普通字典访问会隐藏重复字段。拒绝同名的 payload、文件或改名指令，避免歧义。
+        if (len(form.multi_items()) != len(form) or set(form) - {'payload', 'file', 'restoreId', 'pdfName'}
+                or not isinstance(form.get('payload'), str)
+                or any(not isinstance(form[k], str) for k in form if k != 'file')
+                or 'file' in form and 'restoreId' in form):
+            raise HTTPException(422, '请检查上传项目，每次只能选择一个文件或回收站项目')
+        data = json_loads(form['payload'])
+        if not isinstance(data, dict) or not isinstance(data.get('data'), dict):
+            raise HTTPException(422, '表单信息不完整')
+        media = {}
+        if 'file' in form:
+            file = form['file']
+            if not isinstance(file, UploadFile) or not file.size or not file.filename:
+                raise HTTPException(422, '请选择非空文件')
+            if file.size > 10 * MIB:
+                raise HTTPException(413, '每个文件不能超过 10 MiB')
+            media.update(suffix=Path(file.filename).suffix.lower(), raw=await file.read())
+        for key in ('pdfName', 'restoreId'):
+            if key in form:
+                if not form[key] or len(form[key]) > 200:
+                    raise HTTPException(422, '文件名称或恢复信息不正确')
+                media[key] = form[key]
+        if not media:
+            raise HTTPException(422, '缺少文件或改名信息')
+        if scope['path'].split('/')[5] == 'assets' and ('raw' in media or 'restoreId' in media):
+            # 上传新资产的实际 URL 由事务分配；浏览器无需提供储存路径。
+            data['data'].setdefault('url', '/assets/pending')
+        # 文件只在本次请求中传递，业务部分交回原有 JSON 路由，复用同一套模型和版本校验。
+        scope['state']['media'] = media
+        return json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
 
 
 class Boundary:
-    """先限制串流 body，再交 FastAPI 解析，防止無 Content-Length 繞過。"""
+    """预检在读取请求体之前执行，数据库写锁内还要重查最新账号。"""
     def __init__(self, app, config, admin=False):
-        """保存入口設定；admin 決定是否套用身份與來源檢查。"""
         self.app, self.config, self.admin = app, config, admin
+        self.uploading = False
 
     async def __call__(self, scope, receive, send):
-        """在路由解析前限制請求，再為所有應用回應附加安全標頭。"""
         if scope['type'] != 'http':
             return await self.app(scope, receive, send)
         headers = dict(scope['headers'])
-        request_id = uuid.uuid4().hex
+        supplied = headers.get(b'x-request-id', b'')
+        request_id = supplied.decode() if re.fullmatch(b'[a-f0-9]{32}', supplied) else uuid.uuid4().hex
+        scope.setdefault('state', {})['request_id'] = request_id
+
         async def secured(message):
-            """覆蓋可能衝突的標頭，讓錯誤回應也禁止快取與嵌入。"""
+            """错误和成功响应统一禁止缓存。日志不包含请求内容、账号或文件名。"""
             if message['type'] == 'http.response.start':
+                if self.admin and message['status'] >= 400:
+                    logging.getLogger('lab').warning('admin_error status=%s request_id=%s', message['status'], request_id)
                 additions = [(b'cache-control', b'no-store'), (b'x-content-type-options', b'nosniff'),
                              (b'referrer-policy', b'no-referrer'), (b'x-frame-options', b'DENY'),
                              (b'x-request-id', request_id.encode()),
-                             (b'content-security-policy', b"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")]
+                             (b'content-security-policy', b"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")]
                 message['headers'] = [(k, v) for k, v in message.get('headers', []) if k.lower() not in {a[0] for a in additions}] + additions
             await send(message)
+
         async def reject(status, detail):
-            """前置拒絕沿用安全標頭，不進入業務路由。"""
-            await JSONResponse({'detail': detail}, status_code=status)(scope, receive, secured)
-        if self.admin and scope['method'] not in ('GET', 'HEAD', 'OPTIONS'):
+            await problem(status, detail, self.admin)(scope, receive, secured)
+
+        method, path = scope['method'], scope['path']
+        if self.admin and method not in ('GET', 'HEAD', 'OPTIONS'):
             if not self.config.accepts_origin(headers.get(b'origin', b'').decode('latin1'),
                                               headers.get(b'host', b'').decode('latin1')):
-                return await reject(403, 'Origin 驗證失敗')
-        if self.admin and scope['path'].startswith('/api/'):
-            request = Request(scope)
-            security = request.app.state.security
+                return await reject(403, {'detail': '页面来源不匹配，请从管理入口重新打开', 'code': 'origin_invalid'})
+        if self.admin and path.startswith('/api/') and (path, method) != ('/api/v1/auth/login', 'POST'):
+            app = scope['app'].state
             try:
-                if (scope['path'], scope['method']) != ('/api/v1/auth/login', 'POST'):
-                    # 在讀 body / FastAPI 欄位驗證前拒絕無 Session 請求。
-                    await run_in_threadpool(security.preflight, request, request.app.state.store)
+                await run_in_threadpool(app.security.preflight, Request(scope), app.store)
             except HTTPException as exc:
                 return await reject(exc.status_code, exc.detail)
-        body = b''
-        while True:
-            message = await receive()
-            if message['type'] == 'http.disconnect':
-                return
-            body += message.get('body', b'')
-            if len(body) > MAX_REQUEST:
-                return await reject(413, '請求內容過大')
-            if not message.get('more_body', False):
-                break
-        if self.admin and body:
-            if headers.get(b'content-type', b'').split(b';')[0].strip() != b'application/json':
-                return await reject(415, '僅接受 application/json')
-            try:
-                json_loads(body.decode('utf-8'))
-            except (ValueError, UnicodeError, RecursionError):
-                return await reject(400, 'JSON 格式無效或含重複欄位')
-        sent = False
-        async def replay():
-            """將已檢查的 body 交還 ASGI 下游，避免重讀網路串流。"""
-            nonlocal sent
-            if not sent:
-                sent = True
-                return {'type': 'http.request', 'body': body, 'more_body': False}
-            return await receive()
-        await self.app(scope, replay, secured)
+            except (StoreError, ValueError, OSError):
+                return await reject(503, '暂时无法验证账号，请稍后重试')
+
+        mime = headers.get(b'content-type', b'').split(b';')[0].strip().lower()
+        multipart = self.admin and mime == b'multipart/form-data'
+        if multipart:
+            if method not in ('POST', 'PUT') or not re.fullmatch(r'/api/v1/admin/content/(people|assets|publications)(/[\w-]+)?', path):
+                return await reject(415, '此操作不支持上传文件')
+            # 仅适用于单 worker 的同一事件循环。检查和占用之间不能 await，退出时由 finally 释放。
+            if self.uploading:
+                return await reject(429, '另一个文件正在处理，请稍后重试')
+            self.uploading = True
+        try:
+            if multipart:
+                try:
+                    body = await upload_form(scope, receive)
+                except ClientDisconnect:
+                    return
+                except StarletteHTTPException as exc:
+                    if exc.status_code == 400 and str(exc.detail).startswith('Part exceeded maximum size'):
+                        return await reject(413, '表单文字超过 256 KiB')
+                    detail = exc.detail if exc.status_code in (413, 422) else '上传表单不完整或含多个文件'
+                    return await reject(exc.status_code, detail)
+                except (ValueError, RecursionError):
+                    return await reject(400, '上传表单格式错误')
+                except OSError:
+                    return await reject(503, '无法暂存文件，请联系管理员检查磁盘')
+                if len(body) > MAX_REQUEST:
+                    return await reject(413, '表单文字超过 256 KiB')
+                scope['headers'] = [(k, v) for k, v in scope['headers'] if k not in (b'content-type', b'content-length')]
+                scope['headers'] += [(b'content-type', b'application/json'), (b'content-length', str(len(body)).encode())]
+            else:
+                body = bytearray()
+                while True:
+                    message = await receive()
+                    if message['type'] == 'http.disconnect':
+                        return
+                    body.extend(message.get('body', b''))
+                    if len(body) > MAX_REQUEST:
+                        return await reject(413, '请求内容超过 256 KiB')
+                    if not message.get('more_body', False):
+                        break
+                body = bytes(body)
+                if self.admin and body:
+                    if mime != b'application/json':
+                        return await reject(415, '不支持此请求格式')
+                    try:
+                        json_loads(body.decode('utf-8'))
+                    except (ValueError, RecursionError):
+                        return await reject(400, '请求格式错误或含重复字段')
+            sent = False
+            async def replay():
+                """FastAPI 统一按原有 JSON 模型校验数据。"""
+                nonlocal sent
+                if not sent:
+                    sent = True
+                    return {'type': 'http.request', 'body': body, 'more_body': False}
+                return await receive()
+            await self.app(scope, replay, secured)
+        finally:
+            if multipart:
+                self.uploading = False
 
 
 def create_app(admin=False):
@@ -94,10 +196,27 @@ def create_app(admin=False):
         if admin:
             from .auth import Security
             with store.maintenance():
+                # 文件恢复依赖已提交的审计记录，先让 SQLite 完成中断事务的恢复。
                 store.recover_journals()
                 app.state.security = Security(config)
                 store.read(('users',))
-                yield
+                from .content import maintain_media
+                await run_in_threadpool(maintain_media, store)
+                async def daily():
+                    """同一个管理进程维护回收站，无额外 cron。"""
+                    while True:
+                        await asyncio.sleep(86400)
+                        try:
+                            await run_in_threadpool(maintain_media, store)
+                        except (OSError, StoreError, ValueError):
+                            logging.getLogger('lab').error('media_cleanup_failed')
+                task = asyncio.create_task(daily())
+                try:
+                    yield
+                finally:
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
         else:
             store.read()
             yield
@@ -105,43 +224,64 @@ def create_app(admin=False):
     errors = {404: '資料或路徑不存在', 405: '不支援此方法', 413: '請求超過 256 KiB',
               422: '欄位型別、範圍或關聯無效', 503: '儲存或服務暫不可用'}
     if admin:
-        errors.update({400: '操作不允許或 JSON 格式錯誤', 401: '登入失效或帳密錯誤',
-                       403: 'Origin、CSRF 或權限驗證失敗', 409: '版本、ID 或帳號衝突',
-                       415: '非 application/json', 429: '密碼運算忙碌'})
-    app = FastAPI(title='Lab Admin API' if admin else 'Lab Public API', version='7.1.0',
-                  description='修訂版管理契約：14 個操作模板；Cookie 帳密登入，正式安全驗收另行處理。' if admin else '修訂版公開契約：4 個 GET；匿名唯讀 SQLite，儲存即公開，僅供 Docker 內網。',
+        errors = {400: '请求无效', 401: '登录失效或账号密码错误', 403: '来源、凭据或权限验证失败',
+                  404: '内容或文件不存在', 405: '此操作不可用', 409: '修改冲突、文件名或账号重复',
+                  413: '正文、文件或请求超过限制', 415: '不支持的格式', 422: '字段、关联或文件无效',
+                  429: '请求过于频繁或转换忙碌', 503: '存储或服务暂不可用'}
+    app = FastAPI(title='Lab Admin API' if admin else 'Lab Public API', version='8.0.0' if admin else '7.1.0',
+                  description='管理契约：16 个操作模板，Cookie 账号密码登录。' if admin else '修訂版公開契約：4 個 GET；匿名唯讀 SQLite，儲存即公開，僅供 Docker 內網。',
                   servers=[{'url': '/', 'description': '管理頁同源 gateway'}] if admin else [{'url': 'http://lab-public-api:8000', 'description': 'Docker lab-content 內網；瀏覽器不可直連'}],
-                  responses={code: {'model': ApiError, 'description': detail} for code, detail in errors.items()},
+                  responses={code: {'model': AdminError if admin else ApiError, 'description': detail} for code, detail in errors.items()},
                   docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.store, app.state.config = store, config
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException):
         """統一 HTTP 錯誤格式，不把請求內容寫入錯誤回應。"""
-        return JSONResponse({'detail': exc.detail}, status_code=exc.status_code, headers=exc.headers)
+        detail = {404: '找不到所选内容', 405: '此操作不可用'}.get(exc.status_code, exc.detail) if admin else exc.detail
+        return problem(exc.status_code, detail, admin)
 
     @app.exception_handler(RequestValidationError)
     @app.exception_handler(ValidationError)
     async def validation_error(request: Request, exc):
         # Pydantic errors() 可能包含原始 password/token，不可直接回傳或記錄。
         """只回傳錯誤欄位位置，避免 Pydantic 原始輸入洩漏秘密。"""
-        return JSONResponse({'detail': '欄位驗證失敗', 'fields': [list(e['loc']) for e in exc.errors()]}, status_code=422)
+        errors = exc.errors()
+        model = {'people': 'Person', 'assets': 'Asset', 'publications': 'Publication'}.get(request.path_params.get('resource'))
+        fields = []
+        for error in errors:
+            loc = list(error['loc'])
+            # 排除其他两种业务模型的验证噪声，保留数组索引供前端定位。
+            if model and len(loc) > 2 and loc[1] == 'data' and 'function-after[' in str(loc[2]):
+                if model not in loc[2]:
+                    continue
+                loc.pop(2)
+            if error['type'] == 'extra_forbidden':
+                loc = loc[:-1]
+            fields.append(loc)
+        password_error = any(path and path[-1] in ('newPassword', 'password') for path in fields)
+        message = ('请输入 8–128 位密码，大小写字母、数字和符号至少包含三类，并避免常见弱密码'
+                   if password_error and not request.url.path.endswith('/login') else '请检查必填项、格式和长度')
+        return problem(422, message, admin, fields=fields[:20])
 
     @app.exception_handler(ValueError)
     async def value_error(request: Request, exc):
         """回報業務規則錯誤；呼叫端的訊息不得包含敏感輸入。"""
-        return JSONResponse({'detail': str(exc)}, status_code=422)
+        return problem(422, '内容格式、容量或关联不符合要求，请检查后重试', admin)
 
+    @app.exception_handler(OSError)
     @app.exception_handler(StoreError)
     async def unavailable(request: Request, exc):
         """隱藏檔案路徑與儲存例外細節，提醒重新讀取確認結果。"""
-        return JSONResponse({'detail': '儲存不可用，請聯絡管理員並重新讀取確認操作結果'}, status_code=503)
+        return problem(503, '存储暂不可用，请联系管理员并刷新确认操作结果', admin)
 
     @app.exception_handler(Exception)
     async def unexpected(request: Request, exc):
         """未知例外只記類型，不將 traceback 或原始資料回傳。"""
-        logging.getLogger('lab').error('request_failed type=%s', type(exc).__name__)
-        return JSONResponse({'detail': '服務暫時不可用'}, status_code=503)
+        logging.getLogger('lab').error('request_failed type=%s request_id=%s', type(exc).__name__, request.state.request_id)
+        response = problem(503, '服务暂时不可用', admin)
+        response.headers.update({'X-Request-ID': request.state.request_id, 'Cache-Control': 'no-store'})
+        return response
 
     @app.get('/healthz', include_in_schema=False)
     def health():
@@ -170,6 +310,10 @@ def create_app(admin=False):
         # 驗證已由 Boundary 統一執行；在同一處描述 OpenAPI 的 Cookie／Header，
         # 避免只寫在文件，或為每個 handler 重複建立一套驗證 dependency。
         spec = app.openapi()
+        # 旧版自定义身份仍可读取，写入的可选项由同一份常量提供。
+        role = spec['components']['schemas']['Membership']['properties']['role']
+        role.update(description='旧 faculty 读取为 professor。历史自定义值可原样保留，修改身份时只能使用正式选项。',
+                    examples=list(content.MEMBER_ROLES))
         spec['components']['securitySchemes'] = {'CookieSession': {
             'type': 'apiKey', 'in': 'cookie',
             'name': config.session_cookie}}
@@ -177,12 +321,27 @@ def create_app(admin=False):
             for method, operation in operations.items():
                 login = path == '/api/v1/auth/login' and method == 'post'
                 operation['security'] = [] if login else [{'CookieSession': []}]
+                if '/content/' in path and method in ('post', 'put'):
+                    success = operation['responses']['201' if method == 'post' else '200']
+                    success['headers'] = {'X-File-Size': {
+                        'description': '本地文件保存后的字节数，无可读文件时省略',
+                        'schema': {'type': 'integer', 'minimum': 0}}}
+                    operation['requestBody']['content']['multipart/form-data'] = {'schema': {
+                        'type': 'object', 'required': ['payload'], 'additionalProperties': False,
+                        'anyOf': [{'required': [key]} for key in ('file', 'restoreId', 'pdfName')],
+                        'not': {'required': ['file', 'restoreId']},
+                        'properties': {
+                            'payload': {'type': 'string', 'description': '原业务 JSON 字符串，上传资产时可省略 url'},
+                            'file': {'type': 'string', 'format': 'binary', 'description': '单个文件 ≤10 MiB，与 restoreId 互斥'},
+                            'restoreId': {'type': 'string', 'pattern': '^[a-f0-9]{32}$'},
+                            'pdfName': {'type': 'string', 'description': '论文文件名；省略时上传自动命名，单独传入可改名'}
+                        }}}
                 if method not in ('get', 'head', 'options'):
                     names = ['Origin'] if login else ['Origin', 'X-CSRF-Token']
                     operation.setdefault('parameters', []).extend({
                         'name': name, 'in': 'header', 'required': True,
                         'schema': {'type': 'string'},
-                        'description': '須與請求 Host（含端口）同源；正式用 https，HTTP測試用 http' if name == 'Origin' else '取自登入或 session 回應的 csrf',
+                        'description': '与实际 Host（含端口）同源，正式用 https，HTTP 测试用 http' if name == 'Origin' else '取自登录或 session 响应的 csrf',
                     } for name in names)
     return app
 

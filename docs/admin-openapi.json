@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Lab Admin API",
-    "description": "修訂版管理契約：14 個操作模板；Cookie 帳密登入，正式安全驗收另行處理。",
-    "version": "7.1.0"
+    "description": "管理契约：16 个操作模板，Cookie 账号密码登录。",
+    "version": "8.0.0"
   },
   "servers": [
     {
@@ -41,112 +41,112 @@
               }
             }
           },
-          "404": {
-            "description": "資料或路徑不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "不支援此方法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "請求超過 256 KiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "欄位型別、範圍或關聯無效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "儲存或服務暫不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "400": {
-            "description": "操作不允許或 JSON 格式錯誤",
+            "description": "请求无效",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "401": {
-            "description": "登入失效或帳密錯誤",
+            "description": "登录失效或账号密码错误",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "403": {
-            "description": "Origin、CSRF 或權限驗證失敗",
+            "description": "来源、凭据或权限验证失败",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "409": {
-            "description": "版本、ID 或帳號衝突",
+            "description": "修改冲突、文件名或账号重复",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "415": {
-            "description": "非 application/json",
+            "description": "不支持的格式",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "429": {
-            "description": "密碼運算忙碌",
+            "description": "请求过于频繁或转换忙碌",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
@@ -161,7 +161,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "須與請求 Host（含端口）同源；正式用 https，HTTP測試用 http"
+            "description": "与实际 Host（含端口）同源，正式用 https，HTTP 测试用 http"
           }
         ]
       }
@@ -185,112 +185,112 @@
               }
             }
           },
-          "404": {
-            "description": "資料或路徑不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "不支援此方法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "請求超過 256 KiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "欄位型別、範圍或關聯無效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "儲存或服務暫不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "400": {
-            "description": "操作不允許或 JSON 格式錯誤",
+            "description": "请求无效",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "401": {
-            "description": "登入失效或帳密錯誤",
+            "description": "登录失效或账号密码错误",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "403": {
-            "description": "Origin、CSRF 或權限驗證失敗",
+            "description": "来源、凭据或权限验证失败",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "409": {
-            "description": "版本、ID 或帳號衝突",
+            "description": "修改冲突、文件名或账号重复",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "415": {
-            "description": "非 application/json",
+            "description": "不支持的格式",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "429": {
-            "description": "密碼運算忙碌",
+            "description": "请求过于频繁或转换忙碌",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
@@ -322,112 +322,112 @@
               }
             }
           },
-          "404": {
-            "description": "資料或路徑不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "不支援此方法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "請求超過 256 KiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "欄位型別、範圍或關聯無效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "儲存或服務暫不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "400": {
-            "description": "操作不允許或 JSON 格式錯誤",
+            "description": "请求无效",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "401": {
-            "description": "登入失效或帳密錯誤",
+            "description": "登录失效或账号密码错误",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "403": {
-            "description": "Origin、CSRF 或權限驗證失敗",
+            "description": "来源、凭据或权限验证失败",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "409": {
-            "description": "版本、ID 或帳號衝突",
+            "description": "修改冲突、文件名或账号重复",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "415": {
-            "description": "非 application/json",
+            "description": "不支持的格式",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "429": {
-            "description": "密碼運算忙碌",
+            "description": "请求过于频繁或转换忙碌",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
@@ -446,7 +446,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "須與請求 Host（含端口）同源；正式用 https，HTTP測試用 http"
+            "description": "与实际 Host（含端口）同源，正式用 https，HTTP 测试用 http"
           },
           {
             "name": "X-CSRF-Token",
@@ -455,7 +455,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "取自登入或 session 回應的 csrf"
+            "description": "取自登录或 session 响应的 csrf"
           }
         ]
       }
@@ -489,112 +489,112 @@
               }
             }
           },
-          "404": {
-            "description": "資料或路徑不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "不支援此方法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "請求超過 256 KiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "欄位型別、範圍或關聯無效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "儲存或服務暫不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "400": {
-            "description": "操作不允許或 JSON 格式錯誤",
+            "description": "请求无效",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "401": {
-            "description": "登入失效或帳密錯誤",
+            "description": "登录失效或账号密码错误",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "403": {
-            "description": "Origin、CSRF 或權限驗證失敗",
+            "description": "来源、凭据或权限验证失败",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "409": {
-            "description": "版本、ID 或帳號衝突",
+            "description": "修改冲突、文件名或账号重复",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "415": {
-            "description": "非 application/json",
+            "description": "不支持的格式",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "429": {
-            "description": "密碼運算忙碌",
+            "description": "请求过于频繁或转换忙碌",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
@@ -613,7 +613,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "須與請求 Host（含端口）同源；正式用 https，HTTP測試用 http"
+            "description": "与实际 Host（含端口）同源，正式用 https，HTTP 测试用 http"
           },
           {
             "name": "X-CSRF-Token",
@@ -622,7 +622,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "取自登入或 session 回應的 csrf"
+            "description": "取自登录或 session 响应的 csrf"
           }
         ]
       }
@@ -646,112 +646,112 @@
               }
             }
           },
-          "404": {
-            "description": "資料或路徑不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "不支援此方法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "請求超過 256 KiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "欄位型別、範圍或關聯無效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "儲存或服務暫不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "400": {
-            "description": "操作不允許或 JSON 格式錯誤",
+            "description": "请求无效",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "401": {
-            "description": "登入失效或帳密錯誤",
+            "description": "登录失效或账号密码错误",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "403": {
-            "description": "Origin、CSRF 或權限驗證失敗",
+            "description": "来源、凭据或权限验证失败",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "409": {
-            "description": "版本、ID 或帳號衝突",
+            "description": "修改冲突、文件名或账号重复",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "415": {
-            "description": "非 application/json",
+            "description": "不支持的格式",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "429": {
-            "description": "密碼運算忙碌",
+            "description": "请求过于频繁或转换忙碌",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
@@ -791,112 +791,112 @@
               }
             }
           },
-          "404": {
-            "description": "資料或路徑不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "不支援此方法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "請求超過 256 KiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "欄位型別、範圍或關聯無效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "儲存或服務暫不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "400": {
-            "description": "操作不允許或 JSON 格式錯誤",
+            "description": "请求无效",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "401": {
-            "description": "登入失效或帳密錯誤",
+            "description": "登录失效或账号密码错误",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "403": {
-            "description": "Origin、CSRF 或權限驗證失敗",
+            "description": "来源、凭据或权限验证失败",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "409": {
-            "description": "版本、ID 或帳號衝突",
+            "description": "修改冲突、文件名或账号重复",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "415": {
-            "description": "非 application/json",
+            "description": "不支持的格式",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "429": {
-            "description": "密碼運算忙碌",
+            "description": "请求过于频繁或转换忙碌",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
@@ -915,7 +915,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "須與請求 Host（含端口）同源；正式用 https，HTTP測試用 http"
+            "description": "与实际 Host（含端口）同源，正式用 https，HTTP 测试用 http"
           },
           {
             "name": "X-CSRF-Token",
@@ -924,7 +924,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "取自登入或 session 回應的 csrf"
+            "description": "取自登录或 session 响应的 csrf"
           }
         ]
       }
@@ -957,7 +957,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "須與請求 Host（含端口）同源；正式用 https，HTTP測試用 http"
+            "description": "与实际 Host（含端口）同源，正式用 https，HTTP 测试用 http"
           },
           {
             "name": "X-CSRF-Token",
@@ -966,7 +966,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "取自登入或 session 回應的 csrf"
+            "description": "取自登录或 session 响应的 csrf"
           }
         ],
         "requestBody": {
@@ -990,112 +990,112 @@
               }
             }
           },
-          "404": {
-            "description": "資料或路徑不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "不支援此方法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "請求超過 256 KiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "欄位型別、範圍或關聯無效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "儲存或服務暫不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "400": {
-            "description": "操作不允許或 JSON 格式錯誤",
+            "description": "请求无效",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "401": {
-            "description": "登入失效或帳密錯誤",
+            "description": "登录失效或账号密码错误",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "403": {
-            "description": "Origin、CSRF 或權限驗證失敗",
+            "description": "来源、凭据或权限验证失败",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "409": {
-            "description": "版本、ID 或帳號衝突",
+            "description": "修改冲突、文件名或账号重复",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "415": {
-            "description": "非 application/json",
+            "description": "不支持的格式",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "429": {
-            "description": "密碼運算忙碌",
+            "description": "请求过于频繁或转换忙碌",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
@@ -1139,6 +1139,74 @@
               "default": 100,
               "title": "Limit"
             }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
           }
         ],
         "responses": {
@@ -1152,112 +1220,112 @@
               }
             }
           },
-          "404": {
-            "description": "資料或路徑不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "不支援此方法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "請求超過 256 KiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "欄位型別、範圍或關聯無效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "儲存或服務暫不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "400": {
-            "description": "操作不允許或 JSON 格式錯誤",
+            "description": "请求无效",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "401": {
-            "description": "登入失效或帳密錯誤",
+            "description": "登录失效或账号密码错误",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "403": {
-            "description": "Origin、CSRF 或權限驗證失敗",
+            "description": "来源、凭据或权限验证失败",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "409": {
-            "description": "版本、ID 或帳號衝突",
+            "description": "修改冲突、文件名或账号重复",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "415": {
-            "description": "非 application/json",
+            "description": "不支持的格式",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "429": {
-            "description": "密碼運算忙碌",
+            "description": "请求过于频繁或转换忙碌",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
@@ -1301,112 +1369,112 @@
               }
             }
           },
-          "404": {
-            "description": "資料或路徑不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "不支援此方法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "請求超過 256 KiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "欄位型別、範圍或關聯無效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "儲存或服務暫不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "400": {
-            "description": "操作不允許或 JSON 格式錯誤",
+            "description": "请求无效",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "401": {
-            "description": "登入失效或帳密錯誤",
+            "description": "登录失效或账号密码错误",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "403": {
-            "description": "Origin、CSRF 或權限驗證失敗",
+            "description": "来源、凭据或权限验证失败",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "409": {
-            "description": "版本、ID 或帳號衝突",
+            "description": "修改冲突、文件名或账号重复",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "415": {
-            "description": "非 application/json",
+            "description": "不支持的格式",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "429": {
-            "description": "密碼運算忙碌",
+            "description": "请求过于频繁或转换忙碌",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
@@ -1438,112 +1506,112 @@
               }
             }
           },
-          "404": {
-            "description": "資料或路徑不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "不支援此方法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "請求超過 256 KiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "欄位型別、範圍或關聯無效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "儲存或服務暫不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "400": {
-            "description": "操作不允許或 JSON 格式錯誤",
+            "description": "请求无效",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "401": {
-            "description": "登入失效或帳密錯誤",
+            "description": "登录失效或账号密码错误",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "403": {
-            "description": "Origin、CSRF 或權限驗證失敗",
+            "description": "来源、凭据或权限验证失败",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "409": {
-            "description": "版本、ID 或帳號衝突",
+            "description": "修改冲突、文件名或账号重复",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "415": {
-            "description": "非 application/json",
+            "description": "不支持的格式",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "429": {
-            "description": "密碼運算忙碌",
+            "description": "请求过于频繁或转换忙碌",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
@@ -1586,117 +1654,117 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Items_ContentRecord_"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "資料或路徑不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "不支援此方法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "請求超過 256 KiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "欄位型別、範圍或關聯無效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "儲存或服務暫不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/Items_ListedRecord_"
                 }
               }
             }
           },
           "400": {
-            "description": "操作不允許或 JSON 格式錯誤",
+            "description": "请求无效",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "401": {
-            "description": "登入失效或帳密錯誤",
+            "description": "登录失效或账号密码错误",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "403": {
-            "description": "Origin、CSRF 或權限驗證失敗",
+            "description": "来源、凭据或权限验证失败",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "409": {
-            "description": "版本、ID 或帳號衝突",
+            "description": "修改冲突、文件名或账号重复",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "415": {
-            "description": "非 application/json",
+            "description": "不支持的格式",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "429": {
-            "description": "密碼運算忙碌",
+            "description": "请求过于频繁或转换忙碌",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
@@ -1713,7 +1781,7 @@
           "content"
         ],
         "summary": "Create",
-        "description": "依路徑模型建立內容；新增版本由系統設定。",
+        "description": "新增内容，可同时上传文件或使用回收站项目。",
         "operationId": "create_api_v1_admin_content__resource__post",
         "parameters": [
           {
@@ -1737,7 +1805,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "須與請求 Host（含端口）同源；正式用 https，HTTP測試用 http"
+            "description": "与实际 Host（含端口）同源，正式用 https，HTTP 测试用 http"
           },
           {
             "name": "X-CSRF-Token",
@@ -1746,7 +1814,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "取自登入或 session 回應的 csrf"
+            "description": "取自登录或 session 响应的 csrf"
           }
         ],
         "requestBody": {
@@ -1755,6 +1823,57 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CreateContent"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "payload"
+                ],
+                "additionalProperties": false,
+                "anyOf": [
+                  {
+                    "required": [
+                      "file"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "restoreId"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "pdfName"
+                    ]
+                  }
+                ],
+                "not": {
+                  "required": [
+                    "file",
+                    "restoreId"
+                  ]
+                },
+                "properties": {
+                  "payload": {
+                    "type": "string",
+                    "description": "原业务 JSON 字符串，上传资产时可省略 url"
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "单个文件 ≤10 MiB，与 restoreId 互斥"
+                  },
+                  "restoreId": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$"
+                  },
+                  "pdfName": {
+                    "type": "string",
+                    "description": "论文文件名；省略时上传自动命名，单独传入可改名"
+                  }
+                }
               }
             }
           }
@@ -1768,114 +1887,123 @@
                   "$ref": "#/components/schemas/ContentRecord"
                 }
               }
-            }
-          },
-          "404": {
-            "description": "資料或路徑不存在",
-            "content": {
-              "application/json": {
+            },
+            "headers": {
+              "X-File-Size": {
+                "description": "本地文件保存后的字节数，无可读文件时省略",
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "不支援此方法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "請求超過 256 KiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "欄位型別、範圍或關聯無效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "儲存或服務暫不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "type": "integer",
+                  "minimum": 0
                 }
               }
             }
           },
           "400": {
-            "description": "操作不允許或 JSON 格式錯誤",
+            "description": "请求无效",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "401": {
-            "description": "登入失效或帳密錯誤",
+            "description": "登录失效或账号密码错误",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "403": {
-            "description": "Origin、CSRF 或權限驗證失敗",
+            "description": "来源、凭据或权限验证失败",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "409": {
-            "description": "版本、ID 或帳號衝突",
+            "description": "修改冲突、文件名或账号重复",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "415": {
-            "description": "非 application/json",
+            "description": "不支持的格式",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "429": {
-            "description": "密碼運算忙碌",
+            "description": "请求过于频繁或转换忙碌",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
@@ -1894,7 +2022,7 @@
           "content"
         ],
         "summary": "Update",
-        "description": "以完整資料及版本更新記錄，成功後立即可公開讀取。",
+        "description": "按版本修改，编辑论文不会改变入库顺序。",
         "operationId": "update_api_v1_admin_content__resource___record_id__put",
         "parameters": [
           {
@@ -1930,7 +2058,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "須與請求 Host（含端口）同源；正式用 https，HTTP測試用 http"
+            "description": "与实际 Host（含端口）同源，正式用 https，HTTP 测试用 http"
           },
           {
             "name": "X-CSRF-Token",
@@ -1939,7 +2067,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "取自登入或 session 回應的 csrf"
+            "description": "取自登录或 session 响应的 csrf"
           }
         ],
         "requestBody": {
@@ -1948,6 +2076,57 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Edit"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "payload"
+                ],
+                "additionalProperties": false,
+                "anyOf": [
+                  {
+                    "required": [
+                      "file"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "restoreId"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "pdfName"
+                    ]
+                  }
+                ],
+                "not": {
+                  "required": [
+                    "file",
+                    "restoreId"
+                  ]
+                },
+                "properties": {
+                  "payload": {
+                    "type": "string",
+                    "description": "原业务 JSON 字符串，上传资产时可省略 url"
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "单个文件 ≤10 MiB，与 restoreId 互斥"
+                  },
+                  "restoreId": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$"
+                  },
+                  "pdfName": {
+                    "type": "string",
+                    "description": "论文文件名；省略时上传自动命名，单独传入可改名"
+                  }
+                }
               }
             }
           }
@@ -1961,114 +2140,123 @@
                   "$ref": "#/components/schemas/ContentRecord"
                 }
               }
-            }
-          },
-          "404": {
-            "description": "資料或路徑不存在",
-            "content": {
-              "application/json": {
+            },
+            "headers": {
+              "X-File-Size": {
+                "description": "本地文件保存后的字节数，无可读文件时省略",
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "不支援此方法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "請求超過 256 KiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "欄位型別、範圍或關聯無效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "儲存或服務暫不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "type": "integer",
+                  "minimum": 0
                 }
               }
             }
           },
           "400": {
-            "description": "操作不允許或 JSON 格式錯誤",
+            "description": "请求无效",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "401": {
-            "description": "登入失效或帳密錯誤",
+            "description": "登录失效或账号密码错误",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "403": {
-            "description": "Origin、CSRF 或權限驗證失敗",
+            "description": "来源、凭据或权限验证失败",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "409": {
-            "description": "版本、ID 或帳號衝突",
+            "description": "修改冲突、文件名或账号重复",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "415": {
-            "description": "非 application/json",
+            "description": "不支持的格式",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "429": {
-            "description": "密碼運算忙碌",
+            "description": "请求过于频繁或转换忙碌",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
@@ -2085,7 +2273,7 @@
           "content"
         ],
         "summary": "Delete",
-        "description": "刪除需攜帶版本；仍被論文引用的成員會拒絕。",
+        "description": "只回收不再被引用且属于本系统管理的上传文件。",
         "operationId": "delete_api_v1_admin_content__resource___record_id__delete",
         "parameters": [
           {
@@ -2131,7 +2319,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "須與請求 Host（含端口）同源；正式用 https，HTTP測試用 http"
+            "description": "与实际 Host（含端口）同源，正式用 https，HTTP 测试用 http"
           },
           {
             "name": "X-CSRF-Token",
@@ -2140,7 +2328,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "取自登入或 session 回應的 csrf"
+            "description": "取自登录或 session 响应的 csrf"
           }
         ],
         "responses": {
@@ -2154,112 +2342,465 @@
               }
             }
           },
-          "404": {
-            "description": "資料或路徑不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "不支援此方法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "請求超過 256 KiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "欄位型別、範圍或關聯無效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "儲存或服務暫不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "400": {
-            "description": "操作不允許或 JSON 格式錯誤",
+            "description": "请求无效",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "401": {
-            "description": "登入失效或帳密錯誤",
+            "description": "登录失效或账号密码错误",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "403": {
-            "description": "Origin、CSRF 或權限驗證失敗",
+            "description": "来源、凭据或权限验证失败",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "409": {
-            "description": "版本、ID 或帳號衝突",
+            "description": "修改冲突、文件名或账号重复",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "415": {
-            "description": "非 application/json",
+            "description": "不支持的格式",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
           },
           "429": {
-            "description": "密碼運算忙碌",
+            "description": "请求过于频繁或转换忙碌",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "CookieSession": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/trash": {
+      "get": {
+        "tags": [
+          "content"
+        ],
+        "summary": "List Trash",
+        "description": "只返回可恢复的文件，不提供服务器路径。",
+        "operationId": "list_trash_api_v1_admin_trash_get",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 25,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录失效或账号密码错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源、凭据或权限验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "修改冲突、文件名或账号重复",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的格式",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁或转换忙碌",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "CookieSession": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/media/{kind}/{id}": {
+      "get": {
+        "tags": [
+          "content"
+        ],
+        "summary": "Media File",
+        "description": "按记录 ID 查文件，浏览器不能提交任意路径。PDF 及旧 SVG 不作为页面文档打开。",
+        "operationId": "media_file_api_v1_admin_media__kind___id__get",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "people",
+                "publications",
+                "assets",
+                "trash"
+              ],
+              "type": "string",
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
+              "title": "Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "管理员图片预览或 PDF 下载，不跟随外部链接",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/svg+xml": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录失效或账号密码错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源、凭据或权限验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "修改冲突、文件名或账号重复",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的格式",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁或转换忙碌",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
                 }
               }
             }
@@ -2295,7 +2836,7 @@
         ],
         "title": "Access"
       },
-      "ApiError": {
+      "AdminError": {
         "properties": {
           "detail": {
             "type": "string",
@@ -2326,14 +2867,32 @@
               }
             ],
             "title": "Fields"
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Code"
+          },
+          "suggestion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "detail"
+          "detail",
+          "code"
         ],
-        "title": "ApiError"
+        "title": "AdminError"
       },
       "Asset": {
         "properties": {
@@ -2544,8 +3103,9 @@
           "newPassword": {
             "type": "string",
             "maxLength": 128,
-            "minLength": 15,
-            "title": "Newpassword"
+            "minLength": 8,
+            "title": "Newpassword",
+            "description": "大小写字母、数字和符号四类中至少包含三类，不能为常见弱密码或账号名。"
           }
         },
         "additionalProperties": false,
@@ -2710,13 +3270,18 @@
             "type": "string",
             "maxLength": 50000,
             "title": "Csrf"
+          },
+          "expiresIn": {
+            "type": "integer",
+            "title": "Expiresin"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "user",
-          "csrf"
+          "csrf",
+          "expiresIn"
         ],
         "title": "Identity"
       },
@@ -2763,11 +3328,11 @@
         "title": "ImageMetadata",
         "description": "圖片描述集中為一個物件；寬高由前端 CSS 與圖片本身決定。"
       },
-      "Items_ContentRecord_": {
+      "Items_ListedRecord_": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/ContentRecord"
+              "$ref": "#/components/schemas/ListedRecord"
             },
             "type": "array",
             "title": "Items"
@@ -2778,7 +3343,7 @@
         "required": [
           "items"
         ],
-        "title": "Items[ContentRecord]"
+        "title": "Items[ListedRecord]"
       },
       "Items_UserInfo_": {
         "properties": {
@@ -2820,13 +3385,72 @@
         ],
         "title": "Link"
       },
+      "ListedRecord": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Asset"
+              },
+              {
+                "$ref": "#/components/schemas/PersonView"
+              },
+              {
+                "$ref": "#/components/schemas/Publication"
+              }
+            ],
+            "title": "Data"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "created": {
+            "$ref": "#/components/schemas/ChangeStamp"
+          },
+          "updated": {
+            "$ref": "#/components/schemas/ChangeStamp"
+          },
+          "fileSize": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filesize"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data",
+          "version",
+          "created",
+          "updated"
+        ],
+        "title": "ListedRecord"
+      },
       "Membership": {
         "properties": {
           "role": {
             "type": "string",
             "maxLength": 500,
             "minLength": 1,
-            "title": "Role"
+            "title": "Role",
+            "description": "旧 faculty 读取为 professor。历史自定义值可原样保留，修改身份时只能使用正式选项。",
+            "examples": [
+              "professor",
+              "phd_student",
+              "masters_student",
+              "undergraduate",
+              "postdoc",
+              "research_assistant",
+              "visiting_researcher"
+            ]
           },
           "isCurrent": {
             "type": "boolean",
@@ -2853,8 +3477,9 @@
           "password": {
             "type": "string",
             "maxLength": 128,
-            "minLength": 15,
-            "title": "Password"
+            "minLength": 8,
+            "title": "Password",
+            "description": "大小写字母、数字和符号四类中至少包含三类，不能为常见弱密码或账号名。"
           },
           "displayName": {
             "type": "string",
@@ -3320,6 +3945,79 @@
           "assets"
         ],
         "title": "References"
+      },
+      "TrashItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "portraits",
+              "images",
+              "groups",
+              "papers",
+              "documents"
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Name"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "expiresAt": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Expiresat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "size",
+          "expiresAt"
+        ],
+        "title": "TrashItem"
+      },
+      "TrashPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TrashItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "offset"
+        ],
+        "title": "TrashPage"
       },
       "UserInfo": {
         "properties": {

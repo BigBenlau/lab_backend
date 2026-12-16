@@ -6,6 +6,7 @@ import secrets
 import threading
 import time
 import uuid
+from datetime import datetime
 from typing import Literal
 
 from argon2 import PasswordHasher
@@ -13,15 +14,15 @@ from argon2.exceptions import VerificationError, InvalidHashError
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import Field
 
-from .models import Audit, Id, Items, LoginName, Model, Name, NewPassword, Ok, Password, Role, User, now
+from .models import Audit, Id, Items, LoginName, Model, Name, NewPassword, Ok, Password, Role, Short, User, now
 
 PASSWORDS = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=1)
 SESSION_SECONDS = 8 * 60 * 60
 
 
-def deny(detail='沒有操作權限', status=403):
+def deny(detail='没有操作权限', status=403, *, code=None, **info):
     """統一中止 API 操作；錯誤訊息不得附上密碼或 Cookie。"""
-    raise HTTPException(status, detail)
+    raise HTTPException(status, dict(detail=detail, code=code, **info) if code else detail)
 
 
 def audit(state, actor, action, target='', result='success'):
@@ -59,15 +60,32 @@ class Security:
         self.config = config
         self.cookie = config.session_cookie
         self.sessions: dict[str, Session] = {}
+        self.failures = {}
         self.lock = threading.RLock()
         self.password_slots = threading.BoundedSemaphore(2)
+        # 查无此账号时也执行一次 Argon2 验证，减少通过响应耗时猜测账号的机会。
         self.dummy_hash = PASSWORDS.hash(secrets.token_urlsafe(32))
+
+    def login_limit(self, login, *, failed=False):
+        """进程内按账号限制十分钟内连续失败次数，配合网关的来源限流。"""
+        stamp = time.monotonic()
+        key = self.digest(login)
+        with self.lock:
+            self.failures = {k: v for k, v in self.failures.items() if v[1] > stamp}
+            # 窗口从第一次失败开始，后续失败沿用原截止时间，避免不断延长锁定。
+            count, until = self.failures.get(key, (0, stamp + 600))
+            if count >= 6:
+                deny('登录尝试过多，请稍后再试', 429, code='login_limited')
+            if failed:
+                if len(self.failures) >= 4096 and key not in self.failures:
+                    self.failures.pop(next(iter(self.failures)))
+                self.failures[key] = (count + 1, until)
 
     @contextmanager
     def password_work(self):
         """避免同時執行過多 Argon2；昂貴運算不持有 SQLite 寫鎖。"""
         if not self.password_slots.acquire(blocking=False):
-            deny('密碼驗證忙碌，請稍後重試', 429)
+            deny('密码验证忙碌，请稍后重试', 429)
         try:
             yield
         finally:
@@ -88,13 +106,13 @@ class Security:
         if user['role'] != 'admin':
             deny()
         if not user['active']:
-            deny('請重新登入', 401)
+            deny('请重新登录', 401)
         token = secrets.token_urlsafe(48)
         session = Session(user['id'], user['authVersion'], secrets.token_urlsafe(32), time.monotonic() + SESSION_SECONDS)
         with self.lock:
             self._prune()
             if len(self.sessions) >= 1000:
-                deny('Session 容量已滿', 503)
+                deny('登录会话数量已达上限', 503)
             self.sessions[self.digest(token)] = session
         return token, session
 
@@ -105,12 +123,13 @@ class Security:
             session = self.sessions.get(self.digest(request.cookies.get(self.cookie, '')))
             user = next((u for u in state['users'] if session and u['id'] == session.user_id), None)
             if not user or not user['active'] or user['authVersion'] != session.auth_version:
-                deny('請重新登入', 401)
+                deny('请重新登录', 401)
             if user['role'] != 'admin':
                 deny()
             if request.method not in ('GET', 'HEAD', 'OPTIONS'):
-                if not secrets.compare_digest(request.headers.get('x-csrf-token', ''), session.csrf):
-                    deny('CSRF 驗證失敗')
+                supplied = request.headers.get('x-csrf-token', '')
+                if not supplied.isascii() or not secrets.compare_digest(supplied, session.csrf):
+                    deny('登录凭据已失效，请重新登录', code='csrf_invalid')
             return user, session
 
     def preflight(self, request, store):
@@ -118,7 +137,7 @@ class Security:
         with self.lock:
             self._prune()
             if self.digest(request.cookies.get(self.cookie, '')) not in self.sessions:
-                deny('請重新登入', 401)
+                deny('请重新登录', 401)
         return self.actor(request, store.read(('users',)))
 
     def revoke(self, user_id):
@@ -166,6 +185,7 @@ class UserInfo(Model):
 class Identity(Model):
     user: UserInfo
     csrf: str
+    expiresIn: int
 
 
 class PasswordChanged(Ok):
@@ -191,7 +211,11 @@ def same_credentials(current, checked):
 
 def build_user(body: NewLocalUser):
     """網頁及 CLI 共用帳戶組裝；呼叫時不得持有 SQLite 寫交易。"""
-    return User(id=uuid.uuid4().hex, displayName=body.displayName, login=body.login,
+    if body.login.casefold() == body.password.casefold():
+        deny('密码不能与账号相同', 422, code='password_matches_login', fields=[['password']])
+    if not body.displayName.strip():
+        deny('请输入显示名称', 422, code='name_required', fields=[['displayName']])
+    return User(id=uuid.uuid4().hex, displayName=body.displayName.strip(), login=body.login,
                 passwordHash=PASSWORDS.hash(body.password)).model_dump()
 
 
@@ -203,30 +227,35 @@ admin_router = APIRouter(prefix='/api/v1/admin', tags=['users'])
 def login(body: Credentials, request: Request, response: Response):
     """只驗帳號密碼；資料庫再次確認憑證後才建立 Cookie Session。"""
     store, sec = request.app.state.store, request.app.state.security
+    sec.login_limit(body.login)
     checked = next((u for u in store.read(('users',))['users'] if u['login'] == body.login), None)
     with sec.password_work():
         valid = verify_password(checked['passwordHash'] if checked else sec.dummy_hash, body.password)
-    if not valid or not checked:
-        deny('帳號或密碼錯誤', 401)
+    if not valid or not checked or not checked['active']:
+        sec.login_limit(body.login, failed=True)
+        deny('账号或密码错误', 401, code='invalid_credentials')
     def operation(state):
         """登入審計與最新帳戶檢查在同一交易中完成。"""
         user = next((u for u in state['users'] if u['id'] == checked['id']), None)
         if not same_credentials(user, checked):
-            deny('帳號或密碼錯誤', 401)
+            deny('账号或密码错误', 401, code='invalid_credentials')
         audit(state, user['id'], 'auth.login')
         return user
     user = store.change(operation, resources=('users',))
     token, session = sec.issue(user)
+    with sec.lock:
+        sec.failures.pop(sec.digest(body.login), None)
     response.set_cookie(sec.cookie, token, secure=sec.config.secure_cookie, httponly=True,
                         samesite='strict', path='/', max_age=SESSION_SECONDS)
-    return {'user': public_user(user), 'csrf': session.csrf}
+    return {'user': public_user(user), 'csrf': session.csrf, 'expiresIn': SESSION_SECONDS}
 
 
 @router.get('/session', response_model=Identity)
 def session(request: Request):
     """重新整理管理頁時恢復登入狀態。"""
     user, session = request.app.state.security.actor(request, request.app.state.store.read(('users',)))
-    return {'user': public_user(user), 'csrf': session.csrf}
+    return {'user': public_user(user), 'csrf': session.csrf,
+            'expiresIn': max(0, int(session.expires - time.monotonic()))}
 
 
 @router.post('/logout', response_model=Ok)
@@ -245,13 +274,15 @@ def password(body: ChangePassword, request: Request):
     checked, _ = sec.actor(request, store.read(('users',)))
     with sec.password_work():
         if not verify_password(checked['passwordHash'], body.currentPassword):
-            deny('目前密碼錯誤', 400)
+            deny('当前密码不正确', 400, code='wrong_password', fields=[['currentPassword']])
+        if checked['login'].casefold() == body.newPassword.casefold():
+            deny('密码不能与账号相同', 422, code='password_matches_login', fields=[['newPassword']])
         encoded = PASSWORDS.hash(body.newPassword)
     def operation(state):
         """更新密碼與授權版本，讓其他已開啟頁面的舊 Session 失效。"""
         user, _ = sec.actor(request, state)
         if not same_credentials(user, checked):
-            deny('帳戶已變更，請重新登入', 409)
+            deny('账号已变更，请重新登录', 409)
         user.update(passwordHash=encoded, authVersion=user['authVersion'] + 1, version=user['version'] + 1)
         audit(state, user['id'], 'auth.password')
         return user['id']
@@ -278,7 +309,7 @@ def create_user(body: NewLocalUser, request: Request):
         """鎖內重查權限及唯一名稱，帳戶與審計一起提交。"""
         actor, _ = sec.actor(request, state)
         if any(u['login'] == user['login'] for u in state['users']):
-            deny('登入名稱已存在', 409)
+            deny('账号已存在，请更换账号', 409, code='login_taken', fields=[['login']])
         state['users'].append(user)
         audit(state, actor['id'], 'user.created', user['id'])
         return public_user(user)
@@ -293,19 +324,29 @@ def update_user(user_id: Id, body: Access, request: Request):
         actor, _ = request.app.state.security.actor(request, state)
         user = next((u for u in state['users'] if u['id'] == user_id), None)
         if user is None:
-            deny('找不到帳戶', 404)
+            deny('找不到账号', 404)
         if body.version != user['version']:
-            deny('版本衝突', 409)
+            deny('账号已被修改，请刷新后再试', 409)
+        if user['active'] == body.active:
+            return public_user(user)
+        if not body.active and sum(u['active'] for u in state['users']) == 1:
+            deny('必须保留至少一位启用的管理员', 422, code='last_admin')
         user.update(active=body.active, version=user['version'] + 1, authVersion=user['authVersion'] + 1)
         audit(state, actor['id'], 'user.access_changed', user_id)
         return public_user(user)
     result = request.app.state.store.change(operation, resources=('users',))
-    request.app.state.security.revoke(user_id)
+    # 事务提交后才撤销会话。重复提交相同的启用状态不会改变版本，也不应让用户掉线。
+    if result['version'] != body.version:
+        request.app.state.security.revoke(user_id)
     return result
 
 
 @admin_router.get('/audit', response_model=AuditPage)
-def list_audit(request: Request, offset: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=200)):
+def list_audit(request: Request, offset: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=200),
+               actor: Short | None = None, action: Short | None = None,
+               start: datetime | None = None, end: datetime | None = None):
     """分頁查看核心內容操作紀錄。"""
     request.app.state.security.actor(request, request.app.state.store.read(('users',)))
-    return request.app.state.store.read_audit(offset, limit)
+    if any(t is not None and t.tzinfo is None for t in (start, end)) or (start and end and end <= start):
+        deny('请选择有效的日期范围', 422)
+    return request.app.state.store.read_audit(offset, limit, actor, action, start, end)

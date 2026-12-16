@@ -39,10 +39,10 @@ created／updated／_version由系統維護，不屬於可寫data；公開不輸
 | `givenName` | TEXT | 否 | string（字元≥1,字元≤500） | `必填` | 名字，必填；同姓時用於排序 |
 | `englishName` | TEXT | 是 | string（字元≤500） 或 null | `null` | 英文名；null或空字串表示不顯示 |
 | `title` | TEXT | 否 | string（字元≤500） | `""` | 成員職銜（可空字串） |
-| `portrait` | TEXT（JSON） | 是 | Photo 或 null | `null` | 個人照片物件，完整參數存於本列JSON；null表示未設定，不引用assets |
+| `portrait` | TEXT（JSON） | 是 | Photo 或 null | `null` | 成员照片及其描述，未设置时为 null，不存储资产 ID |
 | `bioMarkdown` | TEXT | 否 | string（字元≤50000） | `""` | 成員介紹 Markdown |
 | `interests` | TEXT（JSON） | 否 | string（字元≤500）[]（0–100項） | `[]` | 研究興趣文字陣列 |
-| `memberships` | TEXT（JSON） | 否 | Membership[]（0–30項） | `[]` | 身份物件陣列，含在任標記；不是帳戶權限 |
+| `memberships` | TEXT（JSON） | 否 | Membership[]（0–30項） | `[]` | 成员身份和在读或在组状态，与登录权限独立 |
 | `alumniSince` | TEXT | 是 | string（固定7字元，YYYY-MM）或null | `null` | 校友畢業年月，年份0001–9999、月份01–12；非校友只能null，成員列表及詳情均回傳 |
 | `publicEmail` | TEXT | 是 | string（字元≤500） 或 null | `null` | 公開 Email；空值不生成聯絡連結 |
 | `links` | TEXT（JSON） | 否 | Link[]（0–30項） | `[]` | 連結物件陣列，保留原順序 |
@@ -73,7 +73,7 @@ created／updated／_version由系統維護，不屬於可寫data；公開不輸
 | `login` | TEXT UNIQUE | 否 | string（字元≥3,字元≤80） | `必填` | 唯一登入名稱；小寫英數開頭，3–80字元，其餘可 ._- |
 | `role` | TEXT CHECK admin | 否 | "admin" | `"admin"` | 固定 admin；public 不是 users 的一筆帳戶 |
 | `active` | INTEGER CHECK 0/1 | 否 | boolean | `true` | 是否允許登入及操作 |
-| `passwordHash` | TEXT | 否 | string（字元≤50000） | `必填` | Argon2 編碼雜湊，包含演算法參數及鹽；不回傳前端 |
+| `passwordHash` | TEXT | 否 | string（字元≤50000） | `必填` | Argon2id 加盐哈希，含算法参数和盐，不保存明文，不返回前端 |
 | `authVersion` | INTEGER | 否 | integer（≥1） | `1` | 授權版本；憑證／狀態改動加一，使舊 Session 失效；不回傳前端 |
 | `version` | INTEGER | 否 | integer（≥1） | `1` | 帳戶編輯版本；供 PATCH 防止覆寫 |
 | `createdAt` | TEXT | 否 | string（字元≤50000） | `系統UTC時間` | 建立時間；API 新增時由伺服器產生，後續保留 |
@@ -103,7 +103,23 @@ created、updated各為單一JSON物件，例如`{"at":"2026-11-06T10:00:00Z","b
 | Membership | role必填1–500；isCurrent預設true。這是成員身份，不是系統權限 |
 | Link | label必填1–500；url必填1–2048，遵守上述URL規則 |
 
-照片直接存people.portrait，無id、不引用assets；null表示未設定，提供物件則必須有合法url。API已解析JSON，不需前端再次JSON.parse。
+“个人主页”和“成员与校友”共用 `people.bioMarkdown` 和 `people.portrait`。选用资源库图片时把网址和图片描述写入 `portrait`，不存储资产 ID 或合照用途。两条记录可以共用同一文件，各自的描述独立维护。API 已将照片解析为对象，未设置时返回 null。
+
+## 成员身份和账号规则
+
+新成员及身份变更只接受下列值。`isCurrent` 为布尔值，先列 true 再列 false。允许多重身份。旧 `faculty` 在 API 读取时映射为 `professor`，下次保存写入新值，启动不会重写数据库。其他历史自定义身份允许原样读取和保留，修改身份列表时须改用正式选项。职衔 `title` 独立保存。
+
+| role | 身份 | isCurrent |
+|---|---|---|
+| professor | 教授 | 在组 / 已离组 |
+| phd_student | 博士研究生 | 在读学生 / 已毕业 |
+| masters_student | 硕士研究生 | 在读学生 / 已毕业 |
+| undergraduate | 本科生 | 在读学生 / 已毕业 |
+| postdoc | 博士后 | 在组 / 已离组 |
+| research_assistant | 研究助理 | 在组 / 已离组 |
+| visiting_researcher | 访问学者 | 在组 / 已离组 |
+
+新建账号和改密时，要求 8–128 位，大小写字母、数字和符号至少三类，拒绝常见弱密码和账号名。已有密码按原哈希验证。重复设置相同启用状态不改 version 或 authVersion。变更状态和密码才撤销该账号的会话。
 
 ## 姓名、關聯與順序
 
@@ -119,7 +135,9 @@ publicationIds只在管理回應展示，公開詳情直接回publications而不
 
 ## PDF與容量
 
-pdfPath為null或同源`/assets/papers/paper-1.pdf`。長度1–2048，目錄僅英數／底線／連字號，檔名以這些字元開頭、其餘可加點，PDF副檔名不分大小寫。拒絕外站、./assets/、空字串、空格、百分號、query、fragment、反斜線及..目錄。實體檔案存volume的public/assets，由官網Nginx唯讀提供；API不讀主機路徑、不上傳或代理下載。
+pdfPath為null或同源`/assets/papers/paper-1.pdf`。長度1–2048，目錄僅英數／底線／連字號，檔名以這些字元開頭、其餘可加點，PDF副檔名不分大小寫。拒絕外站、./assets/、空字串、空格、百分號、query、fragment、反斜線及..目錄。實體檔案存volume的public/assets，由官網Nginx唯讀提供；管理接口可上传及按记录 ID 读取。新论文文件按 `/assets/papers/年份/文件名.pdf` 保存，纯资料编辑不移动文件。
+
+成员照片仍存 `people.portrait`，论文文件仍存 `publications.pdfPath`。`assets` 只保存其他资源和首页合照，不重复建立人员或论文文件行。列表的 `fileSize` 为实时文件大小。回收站和上传日志在卷内私有目录维护，未增加业务表或字段。`audit.action` 新增 `file.restored` 和 `file.renamed`。
 
 30人／300篇是估算，不限兩者總筆數；assets/users各1000筆保護。每表解碼JSON與備份CSV各≤32MiB；單筆業務JSON≤252KiB，預留4KiB給HTTP包裝。API、CSV預覽／套用、初始化、恢復共用容量驗證，超限不提交。audit可分頁及串流封存，完整備份超限時先封存歷史。
 

@@ -14,8 +14,9 @@ RUN chmod 0755 /srv /etc/nginx \
     && find /srv/admin /srv/code /etc/lab -type d -exec chmod 0755 {} + \
     && find /srv/admin /srv/code /etc/lab -type f -exec chmod 0644 {} +
 USER 10001:10001
-# 提早發現映像內權限錯誤；不讀初始化來源或運行中的volume／憑證。
-RUN test -x /etc/nginx && test -x /srv/code && test -x /srv/admin && test -x /etc/lab \
+# 在构建时确认图片预览所需的会话校验模块和静态目录权限，不读取运行中的数据或凭证。
+RUN nginx -V 2>&1 | grep -q -- '--with-http_auth_request_module' \
+    && test -x /etc/nginx && test -x /srv/code && test -x /srv/admin && test -x /etc/lab \
     && for file in /etc/nginx/mime.types /etc/lab/* /srv/code/* /srv/admin/*; do \
          test -r "$file" || exit 1; \
        done \

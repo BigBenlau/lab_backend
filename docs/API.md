@@ -1,126 +1,124 @@
-# API v1：清單與管理對接
+# API v1 与后台对接
 
-契約修訂7.1.0，前綴`/api/v1`。資料形狀以[公開OpenAPI](public-openapi.json)、[管理OpenAPI](admin-openapi.json)為準；業務欄位與限制見[DATABASE](DATABASE.md)，公開前端用法見[PUBLIC_API](PUBLIC_API.md)。
+[公开契约 7.1.0](public-openapi.json)和[管理契约 8.0.0](admin-openapi.json)共用 `/api/v1` 前缀。业务字段见[数据字典](DATABASE.md)，官网对接见[公开 API](PUBLIC_API.md)。
 
-## 數量與共通規則
-
-| 入口 | 方法＋路由模板 | 路徑模板 | 按資源展開操作 |
+| 入口 | 方法与路径组合 | 路径模板 | 展开内容资源后 |
 |---|---:|---:|---:|
 | public | 4 | 4 | 4 |
-| admin/auth | 14 | 11 | 22 |
-| 合計 | 18 | 15 | 26 |
+| admin/auth | 16 | 13 | 24 |
+| 合计 | 20 | 17 | 28 |
 
-官網Nginx提供的/data/site.json及/assets/是volume靜態檔，不是新增業務API；固定設定不含成員／論文。內部healthz／readyz不計入業務API。每次內容請求讀SQLite，`Cache-Control: no-store`；儲存即公開。JSON嚴格型別、欄位區分大小寫，拒絕未知欄位、重複鍵、NaN／Infinity；保留null、空字串、空陣列的區別。body上限256KiB，有body的管理請求須`Content-Type: application/json`。
+第三列计数去除方法差异。最后一列只展开内容增删改查的 `{resource}`，不按 ID、媒体类别或请求编码重复计数。内网探测 `/healthz`、`/readyz` 及官网静态文件不计入业务接口。
 
-Id為1–200字元，英數開頭，其餘英數／底線／連字號。成員按姓／名／ID排序，論文按新增入庫倒序，資產依入庫順序，作者保留署名順序。只有audit分頁；未知query目前忽略。容量超限在提交前拒絕，具體限制見資料字典。
+每次请求读取 SQLite，保存后立即公开。响应禁用缓存。业务 JSON 严格区分大小写、类型、null、空字符串和空数组，拒绝额外字段、重复键及非有限数字。普通请求体和上传中的业务 JSON 各限 256 KiB，单条业务数据限 252 KiB。ID 长度 1–200，以英文字母或数字开头，其余可用英文字母、数字、下划线和连字符。
 
-## Public：4個GET
+## 官网的 4 个 GET
 
-基址`http://lab-public-api:8000`只供Docker內網；瀏覽器使用官網同源代理。無帳戶、Cookie、token或CSRF，直接回物件／陣列，無data/items包裝。
+Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网关访问。无需登录，无请求体、查询参数或额外包装。
 
-| 方法與路徑 | 輸入 | 200輸出 |
+| 方法与路径 | 输入 | 成功输出 |
 |---|---|---|
-| GET /api/v1/public/home | 無 | {assets:Asset[],recentPublications:PublicationSummary[],counts:{publications:number}} |
-| GET /api/v1/public/people | 無 | PersonSummary[] |
-| GET /api/v1/public/people/{person_id} | path person_id:Id | {person:PublicPerson,publications:PublicPublication[]} |
-| GET /api/v1/public/publications | 無 | PublicPublication[] |
+| GET /api/v1/public/home | 无 | {assets:Asset[],recentPublications:PublicationSummary[],counts:{publications:number}} |
+| GET /api/v1/public/people | 无 | PersonSummary[] |
+| GET /api/v1/public/people/{person_id} | 成员 ID | {person:PublicPerson,publications:PublicPublication[]} |
+| GET /api/v1/public/publications | 无 | PublicPublication[] |
 
-四者無body／query參數。首頁assets只含metadata.purpose=group_photo的合照，取入庫倒序前三篇摘要；詳情按ID匹配，不按slug，找不到404，非法ID422。7.1.0在成員列表的每筆物件及單人詳情的person中新增alumniSince（YYYY-MM或null），路徑及包裝不變。完整輸出欄位及PDF對接見[PUBLIC_API](PUBLIC_API.md)。不提供/lab、單篇論文、獨立assets或已取消功能接口。
+首页接口返回合照和入库倒序前三篇摘要。当前官网首页展示合照。成员按姓、名、ID 排序。个人论文仅按作者的 `personId` 反查，成员不存在返回 404。`pdfPath` 由官网 Nginx 从同源 `/assets/` 提供。管理员专用预览和回收站不可通过官网访问。
 
-## Admin/auth：14個操作模板
+## 管理与登录的 16 个操作模板
 
-管理頁與gateway同源，上游admin-api不開主機port。resource限assets、people、publications：CRUD各4操作，共12；另有schema/references 2、auth 4、users 3、audit 1，合計22。
+正式网关使用 HTTPS 27182，显式 HTTP 测试使用 27181。两个 Python API 均不发布主机端口。管理页和接口同源，管理入口的来源 IP 由云防火墙限制。[部署与维护](OPERATIONS.md)
 
-正式管理入口為https://實際管理域名:27182，HTTP測試為http://VPS的IPv4或域名:27181。共用gateway以不同listener隔離公開與管理路由，兩API不發布主機端口。沒有ADMIN_HOST白名單或.env要求；來源IP由Cloud防火牆控制。部署及端口核對見[OPERATIONS](OPERATIONS.md)。
+| 方法与路径 | 输入 | 成功输出 | 后台入口 |
+|---|---|---|---|
+| POST /api/v1/auth/login | {login,password} | 200 {user,csrf,expiresIn} 和 Cookie | 登录 |
+| GET /api/v1/auth/session | 无 | 200 {user,csrf,expiresIn} | 恢复和核对登录状态 |
+| POST /api/v1/auth/logout | 无请求体 | 200 {ok:true} | 退出 |
+| POST /api/v1/auth/password | {currentPassword,newPassword} | 200 {ok:true,signInRequired:true} | 账号与密码 |
+| GET /api/v1/admin/schema | 无 | 200 {assets,people,publications}，各为 JSON Schema | 表单规则 |
+| GET /api/v1/admin/references | 无 | 200 {assets,people,publications}，各为 [{id,label}] | 作者、关联论文及操作对象 |
+| GET /api/v1/admin/content/{resource} | resource | 200 {items:ListedRecord[]} | 成员、论文、资产 |
+| POST /api/v1/admin/content/{resource} | resource 和新增表单 | 201 ContentRecord | 新增、上传、恢复到新记录 |
+| PUT /api/v1/admin/content/{resource}/{record_id} | resource、ID 和编辑表单 | 200 ContentRecord | 编辑、替换、改名、恢复 |
+| DELETE /api/v1/admin/content/{resource}/{record_id} | resource、ID、查询参数 version | 200 {ok:true} | 删除 |
+| GET /api/v1/admin/trash | offset 默认 0，limit 默认 25，范围 1–100 | 200 {items:TrashItem[],total,offset} | 回收站 |
+| GET /api/v1/admin/media/{kind}/{id} | kind 和记录或回收站 ID | 200 图片或 PDF 二进制 | 预览、下载 |
+| GET /api/v1/admin/users | 无 | 200 {items:UserInfo[]} | 管理员账号 |
+| POST /api/v1/admin/users | {displayName,login,password} | 201 UserInfo | 新增管理员 |
+| PATCH /api/v1/admin/users/{user_id} | 用户 ID 和 {active,version} | 200 UserInfo | 启用、停用 |
+| GET /api/v1/admin/audit | offset、limit、actor、action、start、end 均可选 | 200 {items,total,offset,warnings} | 工作台、操作记录 |
 
-| 方法與路徑 | 輸入 | 成功輸出 | 管理頁入口 |
-|---|---|---|---|---|
-| POST /api/v1/auth/login | {login,password} | 200 {user,csrf}＋Cookie | 登入 |
-| GET /api/v1/auth/session | 無 | 200 {user,csrf} | 恢復登入 |
-| POST /api/v1/auth/logout | 無body | 200 {ok:true} | 登出 |
-| POST /api/v1/auth/password | {currentPassword,newPassword} | 200 {ok:true,signInRequired:true} | 改密碼 |
-| GET /api/v1/admin/schema | 無 | 200 {assets,people,publications}，各值為JSON Schema | 內容表單 |
-| GET /api/v1/admin/references | 無 | 200 {assets,people,publications}，各值為[{id,label}] | 關聯選項／總覽 |
-| GET /api/v1/admin/content/{resource} | path resource | 200 {items:ContentRecord[]} | 內容列表 |
-| POST /api/v1/admin/content/{resource} | resource、{data,version:null} | 201 ContentRecord | 新增 |
-| PUT /api/v1/admin/content/{resource}/{record_id} | resource、record_id、{data,version} | 200 ContentRecord | 編輯 |
-| DELETE /api/v1/admin/content/{resource}/{record_id} | resource、record_id、query version | 200 {ok:true} | 刪除 |
-| GET /api/v1/admin/users | 無 | 200 {items:UserInfo[]} | 帳戶列表 |
-| POST /api/v1/admin/users | {displayName,login,password} | 201 UserInfo | 新增管理員 |
-| PATCH /api/v1/admin/users/{user_id} | user_id、{active,version} | 200 UserInfo | 啟用／停用 |
-| GET /api/v1/admin/audit | offset預設0、limit預設100（1–200） | 200 {items,total,offset,warnings} | 審計翻頁 |
+### 会话与账号
 
-### 登入、Header與帳戶模型
+除登录外均需要有效 Cookie。所有写操作，包括登录，要求 `Origin` 与部署协议及实际 Host 含端口完全一致。登录后的写操作还需 `X-CSRF-Token`，取自登录或会话响应的 `csrf`。忽略转发的 Host、协议和 IP。使用 `credentials: 'same-origin'`，由浏览器管理 Cookie。
 
-除登入外皆需Cookie。所有非GET請求（含登入）帶同源Origin：須等於部署模式的協定加請求Host（含端口），正式https、HTTP測試http；不信任X-Forwarded-Host／Proto；除登入外另帶`X-CSRF-Token`，取自login/session回應。正式Cookie為`__Host-lab_session`，HttpOnly／Secure／SameSite=Strict／Path=/；明確HTTP測試用`lab_session_http_test`、不設Secure，loopback開發用`lab_session_dev`。其他Cookie屬性及驗證不變，fetch使用同源credentials，由瀏覽器管理Cookie，不硬編碼其名稱。版本控制中的OpenAPI描述正式HTTPS Cookie，HTTP不改路由、輸入輸出或業務契約。
+正式 Cookie 为 `__Host-lab_session`，启用 Secure、HttpOnly、SameSite=Strict、Path=/。HTTP 测试用 `lab_session_http_test`，本地开发用 `lab_session_dev`，均无 Secure。会话固定八小时，`expiresIn` 是剩余秒数，读取不会延期。退出、到期或管理进程重启后需重新登录。修改密码、实际改变账号状态会撤销该账号的全部会话。重复设置相同状态不改版本，不撤销会话。最后一名有效管理员不可停用。
 
-Session固定八小時、重啟失效、不滑動延期。登出撤銷本次登入；改密碼或啟停帳戶撤銷該帳戶所有Session；無refresh token。首位管理員由離線CLI建立，無匿名註冊／使用者刪除API，最後一名啟用管理員不可停用。
+- `login` 为 3–80 个字符，小写英文字母或数字开头，其余可加点、下划线、连字符。`displayName` 为 1–500 个字符，不能全为空白。
+- 登录密码与当前密码允许 1–128 个字符。新密码要求 8–128 个字符，大写字母、小写字母、十进制数字、符号四类至少三类。拒绝已列出的常见弱密码及与账号相同的值。账号连续失败 6 次后，在本次 10 分钟窗口结束前返回 429。网关还按来源限制登录频率。
+- `UserInfo` 只含 `{id,displayName,login,role,active,version,createdAt}`，role 固定 admin。首位管理员由离线命令创建。网页新增账号初始启用，版本为 1，不能指定 ID 或角色。密码只保存 Argon2id 加盐哈希。
 
-| 請求模型 | 欄位與限制 |
+### 业务表单和并发修改
+
+`resource` 只接受 `people`、`publications`、`assets`。`ContentRecord` 包含 `{data,version,created,updated}`，两个时间戳均为 `{at,by}`。`ListedRecord` 另含 `fileSize`，以字节为单位，无可读本地文件时为 null。新增和修改成功后有本地文件时返回 `X-File-Size` 响应头。
+
+普通表单使用 `application/json`。新增时 version 可省略或为 null，ID 由管理页生成。编辑传完整业务数据和当前正整数 version，省略选填项会重置为默认值。删除只带查询参数 version。版本过期返回 409。数据库仅保留当前内容，成功修改后版本加一。ID、创建时间和论文入库顺序不变。
+
+```json
+{"data":{"id":"example","familyName":"Chen","givenName":"Alex","englishName":null,"memberships":[{"role":"masters_student","isCurrent":false}],"alumniSince":"2026-06"},"version":null}
+```
+
+成员响应里的 `name` 和 `publicationIds` 只读，不得写回。身份为七个固定值，旧 faculty 读取为 professor，保存后更新。旧自定义身份仅可原样保留。只有身份非空且全部为过去身份才可填写 `alumniSince`，格式 YYYY-MM。调整身份涉及清空日期时，管理页要求确认。作者署名独立保存，只有 `authors[].personId` 建立关联。删除被引用的成员或指定不存在的成员会返回 422。
+
+### 个人主页
+
+管理页 `#/profile` 通过 `GET /api/v1/admin/content/people` 选择成员，读取 `assets` 列表作为图片库。保存使用 `PUT /api/v1/admin/content/people/{id}`，提交所选成员的完整可写数据与原版本，仅替换 `bioMarkdown` 和 `portrait`。选用已有图片时去掉仅属于资产的 `metadata.purpose`。上传新照片使用下方的单文件表单。
+
+单人 JSON 文件只在浏览器中读取，不直接传到服务端。已有站内图片可在管理入口的 `/assets/` 路径预览，先验证会话。该静态路径和内部鉴权请求不增加 API 操作模板。
+
+### 上传、改名及恢复
+
+内容 POST、PUT 也接受 `multipart/form-data`，整体最多 11 MiB。用 FormData 让浏览器生成 boundary。每个字段最多出现一次，除 payload 外至少提供一个操作字段。
+
+| 字段 | 规则 |
 |---|---|
-| Credentials | login必填3–80字元，小寫英數開頭，其餘小寫英數或._-；password必填1–128字元 |
-| NewLocalUser | 同login規則；displayName必填1–500字元；password必填15–128字元；不可指定id／role／active |
-| ChangePassword | currentPassword必填1–128字元；newPassword必填15–128字元；確認密碼只在前端處理 |
-| Access | active必填boolean；version必填integer≥1；不可改login／displayName／role／密碼 |
+| payload | 必填，上述 JSON 的字符串。上传或恢复资产时可以省略 data.url |
+| file | 单个非空文件，原件最多 10 MiB。和 restoreId 互斥 |
+| restoreId | 回收站项目的 32 位小写十六进制 ID |
+| pdfName | 仅限论文，手动保存名。编辑时单独传入表示改名。支持省略 .pdf 后缀 |
 
-UserInfo固定七欄：`{id,displayName,login,role,active,version,createdAt}`；前三者字串、role固定admin、active布林、version正整數、createdAt含時區時間。無passwordHash／authVersion。新增id由系統生成，active=true、version=1；users列表包含停用帳戶。
-
-登入例子：`{"login":"demo-admin","password":"example-password-123"}`（非預設帳密），成功回：
-
-```json
-{"user":{"id":"admin-001","displayName":"Lab Admin","login":"demo-admin","role":"admin","active":true,"version":1,"createdAt":"2026-11-06T00:00:00Z"},"csrf":"opaque-session-csrf-value"}
+```js
+const form = new FormData()
+form.set('payload', JSON.stringify({
+  data: {id:'paper-1', title:'Example Paper', year:2026, venue:{shortName:'CCS'},
+         authors:[{name:'A. Chen', personId:'example'}, {name:'External', personId:null}]},
+  version:null
+}))
+form.set('file', selectedPdf)
+const response = await fetch('/api/v1/admin/content/publications', {
+  method:'POST', body:form, credentials:'same-origin', headers:{'X-CSRF-Token':csrf}
+})
 ```
 
-改密碼成功須重新登入，舊密碼錯誤400；帳戶PATCH成功版本加一，過期409、不存在404、最後管理員停用422。重複登出或使用已撤銷Session回401。
+- 成员只接受图片，论文只接受 PDF，资产可接受图片或非论文 PDF。首页合照必须是图片。批量图片由管理页逐项提交，最多 10 张，各自独立成功或重试。
+- JPG、JPEG、PNG、WebP 和受限静态 SVG 转为 WebP。单图最多 2500 万像素，头像最长边 1200，其他图片最长边 3200。管理媒体 API 只按 ID 读本地文件，不请求外链。
+- 论文上传省略 pdfName 时按 `年份_会议简称_标题前四个英文或数字词.pdf` 生成，缺简称用论文类型，无有效标题词用 Paper。重名顺延 `_1`、`_2`。手动名称主体限 1–190 个英文字母、数字、下划线、连字符或点，禁止首尾点及连续点。手动重名返回 409 和 suggestion，确认后重新提交。普通编辑请带回原有 pdfPath，设为 null 移除。成员照片同理使用 portrait。
+- `TrashItem` 包含 `{id,kind,name,size,expiresAt}`。其中 kind 是 portraits、groups、images、papers 或 documents。预览接口的路径参数 kind 则是 people、publications、assets 或 trash，ID 对应各自来源。PDF 与旧 SVG 以附件提供。回收站按到期时间倒序，只显示未过期的文件。恢复时提交至目标内容接口，成功后消耗该项目。回收站不恢复数据库记录。
 
-### 內容模型與版本
+### 操作记录和报错
 
-ContentRecord為`{data,version,created,updated}`，列表包裝為`{items:[...]}`。data是對應Asset／Person／Publication的完整業務欄位；**people回應額外含唯讀name、publicationIds，寫回必須移除**。created/updated各為`{at,by}`，只讀展示，不可提交於data或外層。people不再接受slug／sourceUrl／affiliation，publications不再接受slug；舊欄位回422。欄位及預設值逐項見[DATABASE](DATABASE.md)。
+`offset` 是非负整数。操作记录的 `limit` 默认 100，范围 1–200。actor 为操作者 ID，action 为操作代码，按值精确匹配。start 和 end 为带时区的 ISO 时间，包含起点、不含终点。按插入倒序返回 `{items:[{id,at,actor,action,target,result}],total,offset,warnings}`。total 为本次匹配数量，超出范围时 items 为空。没有网页修改或删除审计接口。
 
-POST的version可省略或null，成功初始1。PUT是完整替換，省略可選欄位會重設預設，須帶正整數version；缺版本422、過期409，成功加一並更新updated、保留created。DELETE須query version、無body。id建立後不可改。
+管理应用错误包括 `detail` 和稳定的 `code`，可附带字段路径数组 `fields` 或建议文件名 `suggestion`。例如 `{"detail":"当前文件名已被使用，请确认建议名称或自行修改","code":"pdf_name_taken","suggestion":"Example_1.pdf","fields":[["pdfName"]]}`。网关错误也可能返回纯文本或 HTML，须检查状态码及 Content-Type。技术详情只复制操作、时间、错误代码、HTTP 状态和 X-Request-ID。
 
-```json
-{"data":{"id":"amy","familyName":"Chen","givenName":"Amy","portrait":null},"version":null}
-```
-
-```json
-{"data":{"id":"paper-1","title":"Example Paper","year":2026,"authors":[{"personId":"amy","name":"A. Chen"},{"personId":null,"name":"External Author"}],"pdfPath":"/assets/papers/paper-1.pdf"},"version":null}
-```
-
-校友畢業年月沿用people新增／修改API，例如：
-
-```json
-{"data":{"id":"alumni-example","familyName":"Example","givenName":"Alex","memberships":[{"role":"masters_student","isCurrent":false}],"alumniSince":"2026-06"},"version":null}
-```
-
-alumniSince省略或null表示未提供；"2026-6"、"2026-13"、完整日期、空字串或非字串均回422，整筆不提交。PUT沿用完整替換規則，省略會清空此欄位；只有memberships非空且全部isCurrent=false的校友可填；空身份、任何現任身份或現任／歷任混合身份帶日期均回422。即使role文字寫alumni，也不能繞過isCurrent檢查。轉回現任時須在同次PUT將alumniSince設為null（或省略），否則整筆拒絕；不自動改身份或清除日期。欄位名稱與公開前端一致，不接受舊名稱graduationDate，使用舊名稱回422。
-
-資產最小data為`{"id":"logo","url":"/assets/logo.svg"}`。建立／修改回完整預設欄位。重複id409、缺失personId關聯或刪除被引用成員422；失敗不提交內容或成功審計。publicationIds即時反查，變動不提升people本身的version。
-
-/schema只含可寫欄位的properties、required、$defs、default；/references只作選項輔助，儲存時重驗。people標籤為完整姓名並按姓排序，publications用title，assets用metadata.alt或id。pdfPath只記同源靜態路徑，後端不提供上傳／下載代理。
-
-### 審計
-
-`GET /api/v1/admin/audit?offset=0&limit=100`：offset整數≥0，limit為1–200。最新插入在前，無filter；回`{items:Audit[],total:number,offset:number,warnings:string[]}`。Audit完整欄位為`{id,at,actor,action,target,result}`，型別見資料字典。
-
-超出尾頁items=[]；total為當次總數，不固定跨請求快照，新增事件可能使相鄰頁重複。warnings為可顯示維護警告，無警告時[]。沒有HTTP修改／刪除審計接口。
-
-## 錯誤處理
-
-應用錯誤通常為`{"detail":"訊息"}`；422可帶`fields`位置陣列，如`[["body","version"]]`，每段為字串或索引數字。聯集驗證可能有多組位置，不依賴訊息文字作業務判斷。入口可能回純文字／HTML，先檢查Content-Type。
-
-| 狀態 | 語義 |
+| 状态 | 处理 |
 |---|---|
-| 400 | JSON無效／重複鍵、修改ID、目前密碼錯誤 |
-| 401 | 未登入、過期、錯誤帳密、帳戶停用或憑證版本失效 |
-| 403 | Origin／CSRF／權限拒絕 |
-| 404／405 | 資料或路徑不存在／方法不支援 |
-| 409 | 版本、ID或登入名稱衝突；改密碼期間帳戶變更 |
-| 413／415 | body超過256KiB／管理body非application/json |
-| 422 | 欄位、型別、範圍、關聯、容量或最後管理員規則違反 |
-| 429 | 密碼運算忙碌或入口限流 |
-| 503 | 儲存／服務不可用、Session滿額或提交結果待確認 |
+| 400 / 405 | 检查 JSON、请求方法、当前密码和不可变 ID |
+| 401 / 403 | 检查登录状态、账号、Origin 和 CSRF。会话失效后清空工作区 |
+| 404 | 核对内容、文件或回收站项目是否存在 |
+| 409 | 版本或名称冲突、备份占锁、可用空间不足等，按 code 区分 |
+| 413 / 415 / 422 | 核对大小、格式、字段、关联、文件内容或最后管理员限制 |
+| 429 | 登录受限或处理繁忙，请稍后重试 |
+| 502 / 503 / 504 | 检查网关和存储。超时或结果不确定时先刷新核对，避免重复提交 |
 
-身分／Origin／CSRF先於body驗證。409保留輸入並重讀版本；503或網路中斷後先查結果，不盲目重送，沒有Idempotency-Key。應用錯誤帶no-store及X-Request-ID，不回密碼、Cookie、原始輸入或traceback；代理亦可能回502／504或逾時。
-
-線上/docs、/redoc、/openapi.json關閉。契約生成與核對指令見[架構：契約同步](../ARCHITECTURE.md#契約同步)，不需要啟動服務。
+线上关闭 `/docs`、`/redoc` 和 `/openapi.json`。[更新契约](../ARCHITECTURE.md#契約同步)无需启动服务。

@@ -38,16 +38,20 @@ public, admin = specs['public'], specs['admin']
 assert not any('/admin/' in p or '/auth/' in p for p in public['paths'])
 assert '/api/v1/public/home' in public['paths']
 assert '/api/v1/admin/content/{resource}' in admin['paths']
-for name, contract, count in [('public', public, 4), ('admin', admin, 14)]:
+for name, contract, count in [('public', public, 4), ('admin', admin, 16)]:
     assert sum(len(operations) for operations in contract['paths'].values()) == count
     for operations in contract['paths'].values():
         for operation in operations.values():
             # 不允許管理回應退回無型別的 {}，或誤用包含原始輸入的框架錯誤模型。
             for code, response in operation['responses'].items():
+                if operation.get('operationId','').startswith('media_file_') and code == '200':
+                    assert 'application/pdf' in response['content']
+                    assert all(m['schema'].get('format') == 'binary' for m in response['content'].values())
+                    continue
                 shape = response['content']['application/json']['schema']
                 assert shape, '每個回應都必須有明確 JSON schema'
                 if code == '422':
-                    assert shape == {'$ref': '#/components/schemas/ApiError'}
+                    assert shape == {'$ref': '#/components/schemas/' + ('AdminError' if name == 'admin' else 'ApiError')}
 expected_paths = {'/api/v1/public/' + name for name in ('home', 'people', 'people/{person_id}', 'publications')}
 assert set(public['paths']) == expected_paths, '公開僅保留四個頁面端點'
 for route in public['paths'].values():
@@ -69,6 +73,19 @@ assert set(admin['components']['schemas']['Access']['properties']) == {'active',
 assert not any('/umpass/' in path for path in admin['paths'])
 assert not any('enrollment' in path or 'reauthenticate' in path for path in admin['paths'])
 assert set(admin['components']['schemas']['Credentials']['properties']) == {'login', 'password'}
+assert set(admin['components']['schemas']['Identity']['properties']) == {'user', 'csrf', 'expiresIn'}
+for model, field in [('ChangePassword', 'newPassword'), ('NewLocalUser', 'password')]:
+    definition = admin['components']['schemas'][model]['properties'][field]
+    assert (definition['minLength'], definition['maxLength']) == (8, 128)
+for path, methods in admin['paths'].items():
+    for method, operation in methods.items():
+        if 'requestBody' not in operation:
+            continue
+        allowed = {'application/json'}
+        if '/content/' in path and method in ('post', 'put'):
+            allowed.add('multipart/form-data')
+            assert 'X-File-Size' in operation['responses']['201' if method == 'post' else '200']['headers']
+        assert set(operation['requestBody']['content']) == allowed
 resource_parameter = next(p for p in admin['paths']['/api/v1/admin/content/{resource}']['get']['parameters'] if p['name'] == 'resource')
 assert set(resource_parameter['schema']['enum']) == set(MODELS), '路徑資源白名單須與內容模型一致'
 assert set(admin['components']['schemas']['Edit']['required']) == {'data', 'version'}
@@ -135,7 +152,15 @@ nginx = (ROOT / 'deploy/nginx.conf.template').read_text()
 # 分別核對兩個server，公開入口不能因共用程序而取得管理路由或靜態檔。
 common, proxy, admin_proxy = nginx.split('    server {')
 assert 'admin-api' not in common + proxy and '/srv/admin' not in proxy
-assert 'lab-public-api' not in admin_proxy and '/srv/public' not in admin_proxy
+# 管理端访问公开目录的唯一例外是个人主页的受保护图片预览，不能扩大到 PDF、配置或官网路由。
+assert 'lab-public-api' not in admin_proxy and admin_proxy.count('/srv/public') == 1
+preview = admin_proxy.split(r'location ~* ^/assets/.+\.(svg|png|jpe?g|webp)$ {', 1)[1].split('\n        }', 1)[0]
+assert 'root /srv/public;' in preview and 'disable_symlinks on;' in preview and 'try_files $uri =404;' in preview
+assert 'auth_request /_profile_session;' in preview
+assert 'if ($request_method !~ ^(GET|HEAD)$) { return 405; }' in preview
+gate = admin_proxy.split('location = /_profile_session {', 1)[1].split('\n        }', 1)[0]
+assert 'internal;' in gate and 'proxy_pass http://$admin_upstream/api/v1/auth/session;' in gate
+assert 'proxy_set_header Cookie $http_cookie;' in gate and 'proxy_pass_request_body off;' in gate
 assert 'include /tmp/public-transport.conf;' in proxy
 assert 'include /tmp/admin-transport.conf;' in admin_proxy
 assert '${HTTPS_REDIRECT_INCLUDE}' in common
@@ -156,6 +181,8 @@ assert 'set_real_ip_from' not in nginx and 'real_ip_header' not in nginx
 assert not re.search(r'^\s*(allow|deny|satisfy)\s', nginx, re.M), '來源 IP 僅由 Cloud 防火牆管理'
 assert 'admin-allowlist' not in nginx and 'limit_req zone=login_rate' in nginx
 assert 'location ~ ^/api/v1/(auth|admin)/' in nginx and 'location /api/ { return 404; }' in nginx
+assert 'client_max_body_size 256k;' in admin_proxy and 'client_max_body_size 11m;' in admin_proxy
+assert 'proxy_request_buffering off;' in admin_proxy and '11m;' not in proxy
 assert services['gateway']['environment'] == {'LAB_HTTP_TEST': 'false'}
 assert services['gateway']['environment']['LAB_HTTP_TEST'] == 'false'
 stream = (ROOT / 'deploy/acme-stream.conf').read_text()
@@ -202,7 +229,9 @@ assert 'disable_symlinks on;' in proxy and 'location / { return 404; }' in proxy
 assert 'set_real_ip_from' not in proxy and 'real_ip_header' not in proxy
 assert 'proxy_set_header Cookie "";' in proxy and 'proxy_set_header Authorization "";' in proxy
 assert 'proxy_hide_header Set-Cookie;' in proxy
-assert 'proxy_set_header Cookie' not in admin_proxy and 'proxy_hide_header Set-Cookie' not in admin_proxy
+# 普通管理代理沿用浏览器 Cookie，只有不转发其他请求头的内部鉴权子请求需要显式带上 Cookie。
+assert 'proxy_set_header Cookie' not in admin_proxy.replace(gate, '') and 'proxy_hide_header Set-Cookie' not in admin_proxy
+assert 'proxy_pass_request_headers off;' in gate and 'proxy_method GET;' in gate
 assert 'proxy_set_header Host $http_host;' in admin_proxy
 assert '${PUBLIC_LISTEN_PORT} "default-src' in common
 assert 'client_max_body_size 1k;' in proxy and 'client_max_body_size 256k;' in admin_proxy
@@ -245,7 +274,7 @@ for config in (common,):
 build_ignore = [line for line in (ROOT / '.dockerignore').read_text().splitlines() if line and not line.startswith('#')]
 build_dirs = {'lab_backend', 'scripts', 'admin_frontend', 'admin_frontend/admin', 'deploy',
               'public_frontend', 'public_frontend/dist', 'public_frontend/deliverables', 'public_frontend/deliverables/logo'}
-build_files = {'public_frontend/deliverables/logo/casino-symbol.svg', 'requirements.lock', 'scripts/maintenance.py', 'scripts/prepare_initial_data.py', 'deploy/acme-stream.conf', 'deploy/https-redirect.conf',
+build_files = {'public_frontend/deliverables/logo/casino-symbol.svg', 'requirements.lock', 'scripts/convert_media.py', 'scripts/maintenance.py', 'scripts/prepare_initial_data.py', 'deploy/acme-stream.conf', 'deploy/https-redirect.conf',
                'deploy/Dockerfile', 'deploy/Dockerfile.gateway', 'deploy/nginx.conf.template', 'deploy/gateway-entrypoint.sh'}
 build_files.update(str(path.relative_to(ROOT)) for path in (ROOT / 'lab_backend').glob('*.py'))
 build_files.update('admin_frontend/admin/' + name for name in ('index.html', 'app.js', 'style.css'))
@@ -265,6 +294,7 @@ for directory in ('public_frontend', 'deploy', 'admin_frontend', 'lab_backend', 
     assert not (ROOT / directory / '.gitignore').exists(), 'Git排除規則統一放在根目錄'
     assert not list((ROOT / directory).glob('*.dockerignore')), '不能以子目錄或Dockerfile專用規則覆蓋根白名單'
 gateway_docker = (ROOT / 'deploy/Dockerfile.gateway').read_text()
+assert '--with-http_auth_request_module' in gateway_docker
 # 合併映像只複製兩個前端程式及入口設定，仍不能帶入Python、初始化來源或憑證。
 gateway_sources = {source for line in gateway_docker.splitlines() if line.startswith('COPY ') for source in line.split()[1:-1]}
 assert gateway_sources == {'public_frontend/deliverables/logo/casino-symbol.svg', 'admin_frontend/admin', 'deploy/nginx.conf.template', 'deploy/acme-stream.conf', 'deploy/https-redirect.conf', 'deploy/gateway-entrypoint.sh'} | {

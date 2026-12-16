@@ -147,12 +147,12 @@ def sync_dir(path):
 
 
 @contextmanager
-def exclusive_lock(path, *, create=False):
-    """管理服務與維運共用非阻塞檔案鎖；關閉即釋放，不刪鎖檔或跟隨符號連結。"""
+def exclusive_lock(path, *, create=False, wait=False):
+    """默认立即报告锁冲突。后台清理任务可等备份完成，不会阻塞 HTTP 事件循环。"""
     flags = os.O_NOFOLLOW | (os.O_CREAT | os.O_RDWR if create else os.O_RDONLY)
     fd = os.open(path, flags, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
     finally:
         os.close(fd)
@@ -321,13 +321,14 @@ class Store:
                 conn.execute(f'DELETE FROM {self.table(resource)} WHERE id=?', (record_id,))
             self.insert_rows(conn, resource, [r for ident, r in current.items() if r != previous.get(ident)], update=True)
 
-    def change(self, operation, *, resources=None):
+    def change(self, operation, *, resources=None, before_commit=None):
         """寫入前先取得 SQLite 寫鎖，再重查權限/版本/關聯，最後一起提交。"""
         wanted = tuple(resources) if resources is not None else tuple(k for k in ALL_MODELS if k != 'audit')
         if not set(wanted) <= set(ALL_MODELS) - {'audit'}:
             raise StoreError('無效交易資源')
         with self.connection(write=True) as conn:
             state = {key: self.read_rows(conn, key, suffix='ORDER BY rowid') for key in wanted}
+            # 事务只收集本次新增的审计事件。文件日志引用这里的事件 ID，无须加载全部历史。
             state['audit'] = []
             before = copy.deepcopy(state)
             result = operation(state)
@@ -336,6 +337,9 @@ class Store:
             validate_state(shadow)
             validate_capacity(state)
             self.save_changes(conn, state, before)
+            # 文件预写必须晚于全部验证、早于提交。异常让 SQLite 连同审计一起回滚。
+            if before_commit is not None:
+                before_commit(before, state)
             return result
 
     def replace(self, state):
@@ -347,17 +351,25 @@ class Store:
                 conn.execute(f'DELETE FROM {self.table(resource)}')
                 self.insert_rows(conn, resource, state[resource])
 
-    def read_audit(self, offset=0, limit=100):
+    def read_audit(self, offset=0, limit=100, actor=None, action=None, start=None, end=None):
         """資料庫只取所需審計頁；累積量是警示，不是停止登入的硬上限。"""
         if self.public or offset < 0 or not 1 <= limit <= 200:
             raise StoreError('不允許的審計查詢')
         with self.connection(content=False) as conn:
-            total = conn.execute('SELECT count(*) FROM main.audit').fetchone()[0]
-            rows = self.read_rows(conn, 'audit', suffix='ORDER BY rowid DESC LIMIT ? OFFSET ?', parameters=(limit, offset))
+            # 日期使用含时区的半开区间，确保和管理员看到的本地日期一致。
+            filters = [('actor=?', actor), ('action=?', action),
+                       ('julianday(at)>=julianday(?)', start.isoformat() if start else None),
+                       ('julianday(at)<julianday(?)', end.isoformat() if end else None)]
+            terms = [sql for sql, value in filters if value is not None]
+            values = [v for _, v in filters if v is not None]
+            where = 'WHERE ' + ' AND '.join(terms) if terms else ''
+            total = conn.execute('SELECT count(*) FROM main.audit ' + where, values).fetchone()[0]
+            rows = self.read_rows(conn, 'audit', suffix=where + ' ORDER BY rowid DESC LIMIT ? OFFSET ?',
+                                  parameters=(*values, limit, offset))
         free = min(shutil.disk_usage(path.parent).free for path in (self.content_path, self.admin_path))
         return {'items': rows, 'total': total, 'offset': offset,
-                'warnings': (['審計已累積 100,000 筆，請匯出封存'] if total >= 100000 else [])
-                            + (['剩餘空間低於 256 MiB'] if free < 256 * 1024 * 1024 else [])}
+                'warnings': (['操作记录已累积 100,000 条，请导出归档'] if total >= 100000 else [])
+                            + (['剩余空间低于 256 MiB'] if free < 256 * 1024 * 1024 else [])}
 
     def export_audit(self, output, *, cutoff=None):
         """串流匯出避免歷史量受記憶體限制；指定 cutoff 時先落盤再於交易內清理。"""

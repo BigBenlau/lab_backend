@@ -1,52 +1,56 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>管理员登录 · CASINO Lab 内容管理</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#00543C">
+  <title>管理员登录 · CASINO Lab</title>
+  <link rel="icon" href="/casino-symbol.svg">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <!-- 登入前只顯示此頁；管理介面待 Session 確認後才顯示。 -->
   <section id="login-page" class="login-page" aria-labelledby="login-title">
-    <div class="login-intro">
-      <img src="/casino-symbol.svg" width="96" height="83" alt="">
-      <p class="eyebrow">CASINO Lab</p>
-      <h1>实验室内容管理</h1>
-      <p>维护团队成员、研究成果与网站资讯。</p>
-      <p class="login-caption">内容保存后，即可在公开网站读取。</p>
+    <div class="intro">
+      <div class="brand"><img src="/casino-symbol.svg" width="84" height="72" alt="">CASINO Lab</div>
+      <div><p class="eyebrow">LAB ADMINISTRATION</p><h1>实验室内容管理</h1>
+        <p>管理团队成员、研究成果与网站资源。</p></div>
+      <p class="tip">内容保存后会立即在官网更新。</p>
     </div>
-    <form id="login-form" class="login-card" method="post" action="/api/v1/auth/login">
+    <form id="login-form" method="post" action="/api/v1/auth/login">
       <h2 id="login-title">管理员登录</h2>
-      <p class="muted">使用你的管理员账号登录。</p>
-      <label>账号<input name="login" required autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="80"></label>
-      <label>密码<input name="password" type="password" required autocomplete="current-password" maxlength="128"></label>
+      <p class="muted">请使用 CASINO Lab 管理员账号。</p>
+      <p id="test-mode" class="warning" hidden>HTTP 测试环境，连接未加密。</p>
+      <label>账号 <b class="required">*</b>
+        <input name="login" required autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="80" placeholder="请输入账号"></label>
+      <label for="login-password">密码 <b class="required">*</b></label>
+      <div class="secret"><input id="login-password" name="password" type="password" required autocomplete="current-password" maxlength="128" placeholder="请输入密码">
+        <button type="button" id="reveal" aria-controls="login-password" aria-pressed="false">显示</button></div>
       <p id="login-error" role="alert" class="error"></p>
-      <button type="submit">登录管理后台</button>
-      <p class="login-help">无法登录或需要新账号，请联络系统管理员。</p>
+      <button type="submit" class="primary" disabled>登录管理后台</button>
+      <p class="help">如需账号或重置密码，请联系系统管理员。</p>
     </form>
   </section>
-
-  <!-- 各功能使用 hash 路由，共用一份 HTML，重新整理仍回到同一頁。 -->
+  <!-- 验证通过后才生成导航和业务表单。退出时清理全部动态内容。 -->
   <div id="admin-shell" hidden>
-    <header class="app-header">
-      <h1>CASINO Lab 内容管理</h1>
-      <span id="identity"></span>
-      <button id="logout" type="button">登出</button>
-    </header>
-    <div class="app-layout">
-      <aside class="sidebar">
-        <p class="nav-label">管理工作台</p>
-        <nav id="navigation" aria-label="管理功能"></nav>
-      </aside>
-      <main class="main-content">
+    <aside class="sidebar">
+      <div class="brand"><img src="/casino-symbol.svg" width="43" height="38" alt="">CASINO Lab</div>
+      <nav id="navigation" aria-label="管理功能"></nav>
+    </aside>
+    <div class="surface">
+      <header class="topbar">
+        <strong>实验室内容管理</strong>
+        <span id="mode-label"></span>
+        <button id="identity" class="plain" type="button" title="账号与密码"></button>
+        <button id="logout" type="button">退出</button>
+      </header>
+      <main>
         <p id="notice" role="status" aria-live="polite"></p>
-        <section id="workspace" tabindex="-1" aria-label="目前管理页面"></section>
+        <section id="workspace" tabindex="-1" aria-label="当前管理页面"></section>
       </main>
     </div>
   </div>
-
-  <noscript>此管理介面需要启用 JavaScript。</noscript>
+  <dialog id="message" aria-labelledby="message-title"></dialog>
+  <noscript>使用管理后台需要启用 JavaScript。</noscript>
 </body>
 </html>

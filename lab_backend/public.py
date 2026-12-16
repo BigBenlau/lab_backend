@@ -44,7 +44,7 @@ def person_detail(person_id: Id, request: Request):
     state = request.app.state.store.read(('people', 'publications'))
     person = next((p for p in state['people'] if p['id'] == person_id), None)
     if person is None:
-        raise HTTPException(404, '找不到成員')
+        raise HTTPException(404, '找不到成员')
     papers = [page_fields(PublicPublication, p) for p in state['publications']
               if any(author['personId'] == person_id for author in p['authors'])]
     return {'person': page_fields(PublicPerson, person), 'publications': papers}

@@ -1,300 +1,674 @@
-// 原生 DOM 表單；不使用 innerHTML、localStorage 或第三方腳本。
-// schema 只決定欄位；真正的授權、容量與關聯驗證全部由 API 執行。
-const $ = (selector) => document.querySelector(selector);
-const state = { user: null, csrf: '', schemas: {}, refs: {}, dirty: false, page: 'dashboard', nextPage: 'dashboard', view: 0, epoch: 0 };
-const titles = { people: '成员与校友', publications: '论文', assets: '资产链接' };
-const pages = { dashboard: '总览', profile: '个人主页', ...titles, users: '管理员账户', audit: '操作纪录', account: '修改密码' };
-const labels = { metadata: '资产描述', purpose: '用途（group_photo＝首页合照，other＝其他）', mimeType: '媒体类型', alt: '替代文字', caption: '说明', credit: '来源／作者', pdfPath: 'PDF 路径（/assets/...pdf，无档案时选择 null）', id: 'ID（稳定识别码）', name: '名称', title: '标题／职衔', authors: '作者（依显示顺序）', personId: '关联成员', year: '年份', venue: '出版会议／期刊', sourceUrl: '来源网址', familyName: '姓氏', givenName: '名字', englishName: '英文名（可留空）', portrait: '个人照片', bioMarkdown: '个人介绍（Markdown）', links: '链接', memberships: '身份／成员类别', alumniSince: '毕业年月（仅校友，YYYY-MM，可留空）', isCurrent: '目前身份', publicEmail: '公开 Email', role: '角色', displayName: '显示名称' };
-const relations = { personId: 'people' };
+// CASINO Lab 后台。所有表单都只提交可写字段，版本号和关联标识由程序维护。
+const $ = selector => document.querySelector(selector);
+const work = $('#workspace'), notice = $('#notice'), loginForm = $('#login-form');
+const pages = {dashboard:'工作台', people:'成员与校友', profile:'个人主页', publications:'论文管理', assets:'资产管理',
+  users:'管理员账号', audit:'操作记录', trash:'回收站', account:'账号与密码'};
+const roles = {professor:'教授', phd_student:'博士研究生', masters_student:'硕士研究生',
+  undergraduate:'本科生', postdoc:'博士后', research_assistant:'研究助理', visiting_researcher:'访问学者'};
+const types = {conference:'会议', journal:'期刊', workshop:'研讨会'};
+const actions = {'auth.login':'登录后台','auth.password':'修改密码','content.created':'新增内容',
+  'content.updated':'编辑内容','content.deleted':'删除内容','user.created':'新增管理员',
+  'user.access_changed':'变更账号状态','user.recovered':'恢复账号','file.restored':'恢复文件',
+  'file.renamed':'文件改名','audit.archived':'归档操作记录','storage.restored':'恢复数据'};
+const kinds = {portraits:'成员照片', groups:'首页合照', images:'一般图片', papers:'论文 PDF', documents:'其他 PDF'};
+// epoch 隔离不同登录会话，view 区分同一会话中的页面和表单。异步返回时按所属范围检查。
+const state = {user:null, csrf:'', epoch:0, view:0, page:'', nextPage:'dashboard', dirty:false,
+  saving:false, urls:new Set(), filters:{}, assetTab:'images', controller:null};
+const apiRoot = '/api/v1/';
+const iconPaths = {
+  profile:'M3 4h18v16H3zM7 9a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 16a3 3 0 0 1 6 0M15 9h3M15 14h3',
+  dashboard:'M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z',
+  people:'M15 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M3 21v-2a6 5 0 0 1 6-5h4a6 5 0 0 1 6 5v2M18 4a4 4 0 0 1 0 8M19 15q3 1 3 5',
+  publications:'M5 2h10l5 5v15H5zM14 2v6h6M9 12h7M9 16h5',
+  assets:'M3 4h18v16H3zM3 17l5-5 4 4 4-5 5 5M10 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0',
+  audit:'M4 6a10 10 0 1 1-1 10M4 2v5h5M12 7v5l4 2',
+  users:'M12 2l8 3v7q0 6-8 10-8-4-8-10V5zM9 12l2 2 4-5',
+  trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
+  account:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21v-2a8 5 0 0 1 16 0v2',
+  upload:'M12 16V3M6 9l6-6 6 6M3 15v5h18v-5', plus:'M12 4v16M4 12h16'
+};
 
-// ── 共用 DOM 與 API 操作 ──
-// 建立純文字 DOM 節點，避免內容被當作 HTML 執行。
-function element(tag, text, attrs = {}) {
-  const el = document.createElement(tag);
-  if (text !== undefined && text !== null) el.textContent = text;
-  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
-  return el;
+// 统一使用文本节点显示管理员输入，避免把上传文件名或介绍当作 HTML。
+function el(tag, text='', attrs={}) {
+  const node = document.createElement(tag);
+  if (text !== '') node.textContent = text;
+  for (const [key,value] of Object.entries(attrs)) if (value != null) node.setAttribute(key, value);
+  return node;
 }
-// 建立不會意外提交表單的按鈕，綁定操作事件。
-function button(text, action, attrs = {}) {
-  const el = element('button', text, { type: 'button', ...attrs });
-  el.addEventListener('click', action);
-  return el;
+function icon(id) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns,'svg'), path = document.createElementNS(ns,'path');
+  svg.setAttribute('viewBox','0 0 24 24'); svg.setAttribute('aria-hidden','true');
+  path.setAttribute('d',iconPaths[id]); svg.append(path); return svg;
 }
-// 以純文字顯示操作結果或錯誤。
-function notice(message, error = false) {
-  $('#notice').textContent = message;
-  $('#notice').className = error ? 'error' : '';
+function group(cls, ...children) {
+  const box = el('div','',{class:cls}); box.append(...children.filter(Boolean)); return box;
 }
-// 僅允許已知頁面；網址不能決定任意 API 路徑。
+function button(label, fn, cls='', symbol) {
+  const node = el('button',label,{type:'button',class:cls});
+  if (symbol) node.prepend(icon(symbol));
+  node.addEventListener('click',fn); return node;
+}
+const muted = text => el('p', text, {class:'muted'});
+const badge = (text, cls='') => el('span',text,{class:'badge '+cls});
+const heading = (title,...buttons) => group('heading',el('h1',title),group('buttons',...buttons));
+function card(title,...body) {
+  const label=el('h2',title.replace(/ \*$/,''));
+  if(title.endsWith(' *')) label.append(el('b',' *',{class:'required'}));
+  return group('card',label,...body);
+}
+const urlFor = (resource,id) => apiRoot+'admin/media/'+resource+'/'+encodeURIComponent(id);
+const contentPath = key => 'admin/content/'+key;
+const records = key => api(contentPath(key)).then(r=>r.items);
+const uniqueId = () => 'r'+Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+const localDate = iso => iso ? new Date(iso).toLocaleString('zh-CN',{hour12:false}) : '—';
+const sizeText = size => size == null ? '—' : size < 1048576 ? (size/1024).toFixed(1)+' KiB' : (size/1048576).toFixed(2)+' MiB';
+const alumni = ms => !!ms?.length && ms.every(m=>!m.isCurrent);
+const memberName = p => p.name || [p.givenName,p.familyName].filter(Boolean).join(' ');
+const assetName = a => a.metadata?.alt || a.metadata?.caption || (a.url.startsWith('http') ? '外部链接' : '未命名资源');
+const nameOf = (key,d) => key==='people' ? memberName(d) : key==='assets' ? assetName(d) : d.title;
+const filename = path => (path || '').split('/').pop();
+const picture = (key,id,alt='',cls='thumb') => el('img','',{src:urlFor(key,id),class:cls,alt,loading:'lazy'});
+const download = (key,id) => el('a','下载',{href:urlFor(key,id),download:'',class:'link'});
+const message = $('#message');
+
+// 弹窗只显示已筛选的信息，供 IT 对照网关请求编号，不复制用户输入。
+function popup(title, detail, error=null, accept='', onAccept=null) {
+  message.replaceChildren(el('h2',title,{id:'message-title'}),el('p',detail));
+  if (error?.diagnostic) {
+    const info=el('details'), copied=el('span','',{'aria-live':'polite'});
+    const copy=button('复制详情',async()=>{
+      try { await navigator.clipboard.writeText(error.diagnostic); copied.textContent='已复制'; }
+      catch { copied.textContent='请选中上方内容手动复制'; }
+    });
+    info.append(el('summary','技术详情'),el('pre',error.diagnostic),group('buttons',copy,copied)); message.append(info);
+  }
+  const buttons = group('buttons end',button(accept?'返回修改':'知道了',()=>message.close()));
+  if (accept) buttons.append(button(accept,()=>{message.close(); return onAccept();},'primary'));
+  message.append(buttons);
+  if (!message.open) message.showModal();
+}
+function report(error, title='无法完成操作', form=null) {
+  if (error.stale) return;
+  // 作者、身份和链接可以有多行，保留错误路径中的数组下标才能定位到实际出错的控件。
+  const path = error.fields?.[0] || [];
+  const key=path.at(-1), index=path.find(Number.isInteger)??0;
+  const names={memberships:'role',authors:'name',links:'label',interests:'interest'};
+  const fieldName=path.includes('venue')&&key==='name'?'venueName':Object.hasOwn(names,key)?names[key]:key;
+  const target = form && Array.from(form.querySelectorAll('[name]')).filter(n=>n.getAttribute('name')===fieldName)[index];
+  if (target) {
+    target.setAttribute('aria-invalid','true');
+    const note=el('small',error.message,{class:'error field-error'});
+    target.after(note); target.focus();
+    target.addEventListener('input',()=>{note.remove(); target.removeAttribute('aria-invalid');},{once:true});
+  }
+  popup(title,error.message,error);
+}
+function issue(detail, field) {
+  return Object.assign(new Error(detail),{fields:field ? [[field]] : []});
+}
+const fallbackErrors={400:'提交内容不完整，请核对输入',401:'登录已过期，请重新登录',403:'没有权限，请从管理入口重新登录',
+  404:'所选内容不存在，请刷新',409:'内容已变更，请刷新后核对',413:'文件过大，单个文件上限为 10 MiB',
+  415:'文件格式不受支持',422:'请核对必填项和输入格式',429:'操作过于频繁，请稍后再试',
+  502:'管理服务连接失败，请稍后重试',503:'服务暂时不可用，请稍后重试',504:'处理超时，请刷新确认操作结果'};
+
+// 同一登录周期内发出的请求共享取消信号。成功状态码还需核对响应形状。
+async function api(path, method='GET', body) {
+  const epoch=state.epoch, write=method!=='GET', headers={Accept:'application/json'};
+  const options={method,headers,credentials:'same-origin',cache:'no-store',signal:state.controller?.signal};
+  if (write && state.csrf) headers['X-CSRF-Token']=state.csrf;
+  // 让浏览器为 FormData 同时生成请求头和分隔符，手填 Content-Type 会丢失 boundary。
+  if (body instanceof FormData) options.body=body;
+  else if (body!==undefined) { headers['Content-Type']='application/json'; options.body=JSON.stringify(body); }
+  let response, data;
+  try {
+    response=await fetch(apiRoot+path,options);
+    if (response.headers?.get('Content-Type')?.includes('application/json')) data=await response.json();
+  } catch { /* 网络中断或响应不完整，禁止误报成功。 */ }
+  if (epoch!==state.epoch) throw {stale:true};
+  const status=response?.status || 0;
+  if (response?.ok && data && typeof data==='object') {
+    const valid=path==='auth/login'||path==='auth/session' ? data.user?.role==='admin' && data.csrf && data.expiresIn>0 :
+      path==='admin/schema' ? data.people && data.assets && data.publications :
+      path==='admin/references' ? ['assets','people','publications'].every(k=>Array.isArray(data[k])) :
+      !write ? Array.isArray(data.items) : method==='DELETE'||path.startsWith('auth/') ? data.ok===true :
+      path.startsWith('admin/users') ? data.id && data.version : data.data?.id && data.version;
+    if (valid) {
+      const bytes=response.headers.get('X-File-Size');
+      if (bytes) data.fileSize=Number(bytes);
+      return data;
+    }
+  }
+  const detail=typeof data?.detail==='string' && !response.ok ? data.detail :
+    fallbackErrors[status] || (status?'服务器响应异常，请刷新确认保存结果':'网络连接失败，请检查网络后重试');
+  const err=issue(detail);
+  err.fields=data?.fields; err.code=data?.code; err.suggestion=data?.suggestion;
+  const action=path.startsWith('admin/content/')?pages[path.split('/')[2]]:pages[state.page];
+  err.diagnostic=['操作  '+(action||'登录')+' · '+method,'时间  '+localDate(Date.now()),
+    '错误代码  '+(err.code||(status?'invalid_response':'network_error')),'HTTP  '+(status||'无响应'),
+    '请求编号  '+(response?.headers.get('X-Request-ID')||'无')].join('\n');
+  if ((status===401 || err.code==='csrf_invalid') && state.user) {
+    showLogin('登录已失效，请重新登录'); err.stale=true;
+  }
+  throw err;
+}
+
+function releaseFiles() {
+  for (const url of state.urls) URL.revokeObjectURL(url);
+  state.urls.clear();
+}
+function beginView() {
+  releaseFiles(); state.dirty=false; notice.textContent='';
+  if (message.open) message.close();
+  message.replaceChildren();
+  return ++state.view;
+}
+const current = view => view===state.view && !!state.user;
+function showLogin(text='') {
+  state.controller?.abort(); state.epoch++; clearTimeout(state.timer); clearTimeout(state.recheck); beginView();
+  Object.assign(state,{csrf:'',user:null,schemas:null,saving:false,page:'',filters:{},controller:null});
+  work.replaceChildren(); $('#navigation').replaceChildren(); $('#identity').textContent='';
+  $('#admin-shell').hidden=true; $('#login-page').hidden=false;
+  loginForm.querySelector('[name=password]').value=''; setSecret(false);
+  $('#login-error').textContent=text; document.title='管理员登录 · CASINO Lab';
+}
+function scheduleExpiry(identity) {
+  clearTimeout(state.timer);
+  state.timer=setTimeout(()=>showLogin('登录已过期，请重新登录'), identity.expiresIn*1000);
+  // 账号在其他窗口被停用或修改密码时，也要清空闲置页面和临时文件。
+  clearTimeout(state.recheck);
+  if(identity.expiresIn>60) state.recheck=setTimeout(checkSession,60000);
+}
+async function enter(identity) {
+  const epoch=++state.epoch;
+  state.controller=new AbortController(); state.csrf=identity.csrf;
+  const schemas=await api('admin/schema');
+  if(epoch!==state.epoch) return;
+  state.schemas=schemas; state.user=identity.user; scheduleExpiry(identity);
+  $('#login-page').hidden=true; $('#admin-shell').hidden=false;
+  $('#identity').textContent=identity.user.displayName+'  ▾';
+  const nav=$('#navigation'); nav.replaceChildren();
+  for (const [page,label] of Object.entries(pages)) {
+    if (page==='people' || page==='users') nav.append(el('p',page==='people'?'内容管理':'系统管理'));
+    const link=el('a',label,{href:'#/'+page});
+    link.prepend(icon(page)); link.addEventListener('click',event=>{ event.preventDefault(); return navigate(page); });
+    nav.append(link);
+  }
+  await navigate(state.nextPage,true);
+}
+function setSecret(visible) {
+  loginForm.querySelector('[name=password]').type=visible?'text':'password';
+  $('#reveal').textContent=visible?'隐藏':'显示';
+  $('#reveal').setAttribute('aria-pressed',String(visible));
+}
+$('#reveal').addEventListener('click',()=>setSecret(loginForm.querySelector('[name=password]').type==='password'));
+const loginButton=loginForm.querySelector('[type=submit]');
+localizeValidation(loginForm);
+loginForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if (loginButton.disabled) return;
+  loginButton.disabled=true;
+  const form=new FormData(loginForm);
+  try {
+    const result=await api('auth/login','POST',{login:form.get('login').trim(),password:form.get('password')});
+    loginForm.querySelector('[name=password]').value=''; setSecret(false);
+    await enter(result);
+  } catch (e) {
+    if (!e.stale) {showLogin(e.message); report(e,'登录失败');}
+  } finally {loginButton.disabled=false;}
+});
+$('#identity').addEventListener('click',()=>navigate('account'));
+$('#logout').addEventListener('click',async()=>{
+  if (state.dirty && !confirm('将丢弃尚未保存的内容，确认退出？')) return;
+  try { await api('auth/logout','POST'); showLogin(); }
+  catch(e) {if (!e.stale) {showLogin('退出请求未确认，请关闭浏览器后重试'); report(e,'退出未确认');}}
+});
+
+// 切换页面、返回和编辑均递增 view，迟到的旧请求不能覆盖当前输入。
 function pageFromHash() {
-  const page = location.hash.replace(/^#\//, '');
-  return Object.hasOwn(pages, page) ? page : 'dashboard';
+  const page=location.hash.slice(2);
+  return Object.hasOwn(pages,page)?page:'dashboard';
 }
-// pushState 不額外觸發 hashchange，避免同一頁重複讀取。
-function pageURL(page, replace = false) {
-  if (location.hash !== `#/${page}`) history[replace ? 'replaceState' : 'pushState'](null, '', `#/${page}`);
-}
-// 過期或登出時移除私人表單與憑證；epoch 使尚未完成的舊請求失效。
-function showLogin(message = '') {
-  if (state.user) state.nextPage = state.page;
-  state.epoch += 1; state.view += 1;
-  state.user = null; state.csrf = ''; state.schemas = {}; state.refs = {}; state.dirty = false;
-  $('#admin-shell').hidden = true; $('#login-page').hidden = false;
-  $('#workspace').replaceChildren(); $('#navigation').replaceChildren(); $('#identity').textContent = '';
-  $('#login-form').reset(); $('#login-error').textContent = message;
-  notice(''); pageURL('login', true); document.title = '管理员登录 · CASINO Lab 内容管理';
-  $('#login-form').querySelector('[name=login]').focus();
-}
-// 頁面切換或登入身份改變後，舊的非同步結果不得覆蓋目前畫面。
-function currentView(view) {
-  return Boolean(state.user) && view === state.view;
-}
-// 統一同源 Cookie、CSRF、no-store 及錯誤訊息處理。
-async function api(path, options = {}) {
-  const epoch = state.epoch;
-  const response = await fetch(path, {
-    method: options.method || 'GET', credentials: 'same-origin', cache: 'no-store',
-    headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(state.csrf ? { 'X-CSRF-Token': state.csrf } : {}) },
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
-  const data = await response.json().catch(() => ({ detail: '服务回应格式不正确' }));
-  if (epoch !== state.epoch) throw new Error('先前工作阶段的请求已取消');
-  if (!response.ok) {
-    if (response.status === 401 && !path.endsWith('/login') && !path.endsWith('/session')) showLogin('登录已失效，请重新登录；未保存内容已清除。');
-    const fields = data.fields ? `：${data.fields.map((p) => p.join('.')).join('、')}` : '';
-    const detail = ({ '帳號或密碼無效': '账号或密码无效', '請重新登入': '请重新登录', '資料已被修改；請另開頁面核對，本頁輸入仍保留': '资料已被修改，请重新核对版本；当前输入已保留' })[data.detail] || data.detail || '操作失败';
-    throw Object.assign(new Error(`${detail}${fields}`), { status: response.status });
+async function navigate(page,replace=false) {
+  if (!state.user) return;
+  if (state.saving || (state.dirty && !confirm('尚有未保存的更改，确认离开？'))) {
+    history.replaceState(null,'','#/'+state.page); return;
   }
-  return data;
+  const view=beginView(); state.page=state.nextPage=page;
+  history[replace?'replaceState':'pushState'](null,'','#/'+page);
+  document.title=pages[page]+' · CASINO Lab';
+  for (const link of $('#navigation').querySelectorAll('a')) {
+    if(link.getAttribute('href')==='#/'+page) link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
+  work.replaceChildren(muted('正在读取…'));
+  try {
+    const body=await ({dashboard,people:()=>listing('people'),profile:()=>profilePage(view),publications:()=>listing('publications'),
+      assets,users,account:()=>accountForm(false),audit:()=>auditPage(view),trash:()=>trashPage(view)})[page]();
+    if (current(view)) {work.replaceChildren(body); work.focus();}
+  } catch(e) {
+    if (current(view)) {
+      work.replaceChildren(heading(pages[page]),muted(e.message),button('重新读取',()=>navigate(page,true)));
+      report(e,'读取失败');
+    }
+  }
 }
-// ── JSON Schema 表單 ──
-// 將 JSON Schema 的 $ref 展開為同一份規格中的定義。
-function resolve(schema, root) {
-  if (schema.$ref) return root.$defs[schema.$ref.split('/').at(-1)];
-  return schema;
+window.addEventListener('hashchange',()=>navigate(pageFromHash(),true));
+window.addEventListener('beforeunload',e=>{if(state.dirty){e.preventDefault();e.returnValue='';}});
+async function checkSession() {
+  if (!state.user) return;
+  const epoch=state.epoch;
+  try {
+    const info=await api('auth/session');
+    if(epoch!==state.epoch) return;
+    if (info.csrf!==state.csrf || info.user.id!==state.user.id) showLogin('登录状态已改变，请重新登录');
+    else scheduleExpiry(info);
+  } catch(e) {
+    // 明确失效由 api 立即退出。短暂断网保留输入，原来的到期计时器仍生效。
+    if(e.stale || epoch!==state.epoch) return;
+    clearTimeout(state.recheck);
+    state.recheck=setTimeout(checkSession,30000);
+  }
 }
-// 取得可空欄位的非 null 型別，供表單選擇元件。
-function nonnull(schema, root) {
-  schema = resolve(schema, root);
-  return resolve(schema.anyOf?.find((s) => s.type !== 'null') || schema, root);
-}
-// 依規格建立空表單值；不使用 lab.json 範例內容。
-function initial(schema, root, key = '') {
-  schema = resolve(schema, root);
-  if ('default' in schema) return structuredClone(schema.default);
-  if (schema.anyOf?.some((s) => s.type === 'null')) return null;
-  if (schema.enum) return schema.enum[0];
-  if (schema.type === 'object') return Object.fromEntries(Object.entries(schema.properties).filter(([, s]) => !s.readOnly).map(([k, s]) => [k, initial(s, root, k)]));
-  if (schema.type === 'array') return [];
-  if (schema.type === 'boolean') return false;
-  if (schema.type === 'integer' || schema.type === 'number') return key === 'year' ? new Date().getFullYear() : (schema.minimum || 0);
-  return '';
+window.addEventListener('focus',checkSession);
+window.addEventListener('pageshow',e=>{if(e.persisted) checkSession();});
+
+async function start() {
+  state.nextPage=pageFromHash();
+  const test=location.protocol==='http:';
+  $('#test-mode').hidden=!test; $('#mode-label').textContent=test?'HTTP 测试环境':'';
+  loginButton.disabled=true;
+  try {await enter(await api('auth/session'));}
+  catch (e) {if(!e.stale) showLogin(e.code==='session_invalid'?'':e.message);}
+  finally {loginButton.disabled=false;}
 }
 
-// 每個欄位回傳 read()，讓巢狀陣列保持順序，不需框架或隱藏的狀態同步。
-function field(key, spec, value, root, context = {}) {
-  spec = resolve(spec, root);
-  const schema = nonnull(spec, root);
-  const nullable = spec.anyOf?.some((s) => s.type === 'null');
-  const box = element('div', null, { class: 'field' });
-  if (spec.readOnly) {
-    return { box: document.createDocumentFragment(), read: () => value };
+// 通用表单和列表控件。必填标记与浏览器校验由同一属性决定。
+function localizeValidation(form) {
+  // 原生校验文案可能跟随操作系统语言。仅为当前错误设置消息，编辑后立即重验。
+  form.addEventListener('invalid',event=>{
+    const node=event.target, validity=node.validity;
+    const text=validity.valueMissing?'请填写此必填项':validity.tooShort?'输入内容太短':
+      validity.rangeOverflow||validity.rangeUnderflow?'请填写指定范围内的值':
+      node.type==='email'?'请输入有效的邮箱地址':node.type==='url'?'请输入完整的网址':
+      node.name==='pdfName'?'文件名只能使用英文字母、数字、下划线、连字符或点':'请检查输入格式';
+    node.setCustomValidity(text);
+  },true);
+  for(const type of ['input','change']) form.addEventListener(type,event=>event.target?.setCustomValidity?.(''));
+}
+function input(name, value='', type='text', attrs={}) {
+  const node=el('input','',{name,type,...attrs}); node.value=value??''; return node;
+}
+function select(name, values, value='', label='') {
+  const node=el('select','',{name,'aria-label':label||null});
+  for (const [key,text] of Object.entries(values)) node.append(el('option',text,{value:key}));
+  node.value=value; return node;
+}
+function field(label, node, required=false, help='') {
+  const title=el('span',label,{class:'label'});
+  title.append(required?el('b',' *',{class:'required'}):el('small',' 选填'));
+  node.required=required;
+  const box=el('label','',{class:'field'}); box.append(title,node);
+  if(help) box.append(el('small',help)); return box;
+}
+function table(labels,rows,cls='') {
+  if (!rows.length) return group('empty',muted('没有符合条件的记录'));
+  const grid=el('table','',{class:cls}), head=el('thead'), line=el('tr'), body=el('tbody');
+  for (const title of labels) line.append(el('th',title,{scope:'col'}));
+  head.append(line);
+  for (const row of rows) {
+    const tr=el('tr');
+    row.forEach((value,i)=>{
+      const cell=el('td','',{'data-label':labels[i]});
+      if (typeof value==='object' && value) cell.append(value); else cell.textContent=value??'—';
+      tr.append(cell);
+    });
+    body.append(tr);
   }
-  if (schema.type === 'object') {
-    const group = element('fieldset');
-    group.append(element('legend', labels[key] || key));
-    const children = Object.entries(schema.properties).map(([k, s]) => [k, field(k, s, value?.[k] ?? initial(s, root, k), root, context)]);
-    children.forEach(([, child]) => group.append(child.box));
-    box.append(group);
-    let absent;
-    if (nullable) {
-      const option = element('label', '不设置照片');
-      absent = element('input', null, { type: 'checkbox' }); absent.checked = value === null;
-      group.disabled = absent.checked;
-      absent.addEventListener('change', () => { group.disabled = absent.checked; });
-      option.prepend(absent); box.prepend(option);
-    }
-    return { box, read: () => absent?.checked ? null : Object.fromEntries(children.map(([k, child]) => [k, child.read()]).filter(([, v]) => v !== undefined)) };
+  grid.append(head,body); return group('table-wrap',grid);
+}
+function pager(count, page, change) {
+  const pages=Math.max(1,Math.ceil(count/25));
+  const prev=button('上一页',()=>change(page-1)), next=button('下一页',()=>change(page+1));
+  prev.disabled=page<=1; next.disabled=page>=pages;
+  return group('pager',muted(`共 ${count} 条 · 第 ${page} / ${pages} 页`),prev,next);
+}
+function logRows(rows, accounts, refs) {
+  const names=new Map(accounts.map(a=>[a.id,a.displayName]));
+  return table(['时间','管理员','操作','对象'],rows.map(r=>{
+    const [key,ident]=r.target.split('/');
+    const target=refs[key]?.find(item=>item.id===ident);
+    const name=target?.label===ident?'未命名资源':target?.label;
+    return [localDate(r.at),names.get(r.actor)||'系统维护',actions[r.action]||'系统操作',
+      name||names.get(r.target)||pages[key]||'—'];
+  }));
+}
+async function dashboard() {
+  const [people,papers,items,logs,accounts,refs]=await Promise.all([records('people'),records('publications'),
+    records('assets'),api('admin/audit?limit=5'),api('admin/users'),api('admin/references')]);
+  const stats=group('stats');
+  const images=items.filter(r=>isImage(r.data)).length+people.filter(r=>r.data.portrait).length;
+  for(const [name,value,key,filter] of [
+    ['在组成员',people.filter(r=>r.data.memberships?.some(m=>m.isCurrent)).length,'people','current'],
+    ['校友',people.filter(r=>alumni(r.data.memberships)).length,'people','alumni'],
+    ['论文',papers.length,'publications'],['图片',images,'assets']]) {
+    const node=button('',()=>{
+      state.filters[key]={status:filter||'',page:1}; state.assetTab='images'; return navigate(key);
+    },'stat');
+    node.append(group('symbol',icon(key)),group('stat-text',el('span',name),el('strong',value)));
+    stats.append(node);
   }
-  if (schema.type === 'array') {
-    const group = element('fieldset');
-    group.append(element('legend', labels[key] || key));
-    const rowsBox = element('div');
-    const rows = [];
-    // DOM 順序始終跟隨 rows；論文作者順序不可排序丟失。
-    function reorder() { rowsBox.replaceChildren(...rows.map((row) => row.el)); }
-    // 新增一個可排序的陣列項目，所有變更同步標記未儲存狀態。
-    function add(item) {
-      const row = { el: element('div', null, { class: 'array-row' }) };
-      row.field = field('项目', schema.items, item, root, context);
-      row.el.append(row.field.box);
-      const controls = element('div', null, { class: 'row-actions' });
-      for (const [label, delta] of [['上移', -1], ['下移', 1]]) {
-        controls.append(button(label, () => {
-          const index = rows.indexOf(row), next = index + delta;
-          if (next >= 0 && next < rows.length) {
-            [rows[index], rows[next]] = [rows[next], rows[index]];
-            state.dirty = true; reorder();
-          }
-        }));
-      }
-      controls.append(button('移除', () => { rows.splice(rows.indexOf(row), 1); state.dirty = true; reorder(); }));
-      row.el.append(controls); rows.push(row); reorder();
-    }
-    (value || []).forEach(add);
-    group.append(rowsBox, button('新增一项', () => {
-      if (rows.length >= (schema.maxItems || 1000)) return notice('已达此字段上限', true);
-      add(initial(schema.items, root)); state.dirty = true;
-    }));
-    box.append(group);
-    return { box, read: () => rows.map((row) => row.field.read()) };
+  return group('stack',heading('工作台',button('个人主页',()=>navigate('profile'),'','profile'),
+    button('新增成员',()=>openEditor('people'),'','plus'),
+    button('新增论文',()=>openEditor('publications'),'primary','plus')),stats,
+    group('card',group('heading',el('h2','最近操作'),button('全部记录',()=>navigate('audit'),'plain')),
+      logRows(logs.items,accounts.items,refs.items)),muted('内容保存后即在官网公开。'));
+}
+function statusText(role, active) {
+  return ['phd_student','masters_student','undergraduate'].includes(role) ?
+    (active?'在读学生':'已毕业') : (active?'在组':'已离组');
+}
+function roleName(role) {return role==='faculty'?roles.professor:Object.hasOwn(roles,role)?roles[role]:'历史身份';}
+function shortTitle(title) {return el('strong',title,{title,class:'ellipsis'});}
+async function removeRow(key,row) {
+  const view=state.view, data=row.data;
+  if (key==='people' && data.publicationIds?.length) {
+    popup('无法删除成员','该成员仍关联 '+data.publicationIds.length+' 篇论文，请先解除作者关联。'); return;
   }
-  const label = element('label', `${labels[key] || key} (${key})`);
-  let input;
-  if (relations[key] || schema.enum) {
-    input = element('select');
-    if (relations[key]) {
-      input.append(element('option', '未指定', { value: '' }));
-      for (const item of state.refs[relations[key]] || []) input.append(element('option', item.label, { value: item.id }));
-      if (value && ![...input.options].some((o) => o.value === value)) input.append(element('option', `${value}（目前不可读）`, { value }));
-    } else {
-      schema.enum.forEach((v) => input.append(element('option', v, { value: v })));
-    }
-    input.value = value ?? '';
-  } else if (schema.type === 'boolean') {
-    input = element('input', null, { type: 'checkbox' }); input.checked = Boolean(value);
-  } else if (schema.type === 'integer' || schema.type === 'number') {
-    input = element('input', null, { type: 'number', step: schema.type === 'integer' ? '1' : 'any' });
-    input.value = value ?? '';
-    if (schema.minimum !== undefined) input.min = schema.minimum;
-    if (schema.exclusiveMinimum !== undefined) input.min = schema.exclusiveMinimum + 1;
-    if (schema.maximum !== undefined) input.max = schema.maximum;
+  if(state.saving || !confirm('确定删除“'+nameOf(key,data)+'”？记录将立即从官网移除。')) return;
+  state.saving=true;
+  try {
+    await api(`${contentPath(key)}/${data.id}?version=${row.version}`,'DELETE');
+    if(current(view)) await finish('已删除');
+  } catch(e) {if(current(view)) report(e,'删除失败');}
+  finally {if(current(view)) state.saving=false;}
+}
+function rowActions(key,row,extra) {
+  return group('buttons nowrap',extra,button('编辑',()=>openEditor(key,row)),button('删除',()=>removeRow(key,row),'danger'));
+}
+async function listing(key) {
+  const rows=await records(key), people=key==='people', output=group('results');
+  const filters=state.filters[key]??={page:1};
+  const search=input('search',filters.q,'search',{placeholder:people?'搜索姓名、英文名或职衔':'搜索论文、作者或会议','aria-label':'搜索'});
+  const bar=group('toolbar',search);
+  function filter(name,label,values) {
+    const node=select(name,{'':label,...values},filters[name]||'',label);
+    node.addEventListener('change',()=>{filters[name]=node.value; render(1);}); bar.append(node);
+  }
+  search.addEventListener('input',()=>{filters.q=search.value; render(1);});
+  if(people) {
+    filter('role','全部身份',roles); filter('status','全部状态',{current:'在组成员',alumni:'校友',other:'未分类'});
   } else {
-    input = element(/Markdown|caption/.test(key) ? 'textarea' : 'input');
-    // 年月欄位直接回傳YYYY-MM，不轉成Date或補日期，避免時區造成月份偏移。
-    if (key === 'alumniSince') {
-      input.setAttribute('type', 'month');
-      input.setAttribute('min', '0001-01');
-      input.setAttribute('max', '9999-12');
-      input.setAttribute('placeholder', 'YYYY-MM');
-    }
-    input.value = value ?? '';
-    input.maxLength = schema.maxLength || 50000;
-    if (schema.minLength) input.minLength = schema.minLength;
-    if (schema.pattern) input.pattern = schema.pattern;
+    const years=[...new Set(rows.map(r=>r.data.year))].sort((a,b)=>b-a);
+    filter('year','全部年份',Object.fromEntries(years.map(y=>[y,y]))); filter('type','全部类型',types);
+    filter('pdf','全部文件',{yes:'有 PDF',no:'无 PDF'});
   }
-  input.disabled = key === 'id' && context.existing;
-  label.append(input); box.append(label);
-  let nullInput;
-  if (nullable && !relations[key]) {
-    const nullLabel = element('label', '保持 null（未提供）', { class: 'null-option' });
-    nullInput = element('input', null, { type: 'checkbox' }); nullInput.checked = value === null;
-    input.disabled ||= nullInput.checked;
-    nullInput.addEventListener('change', () => { input.disabled = nullInput.checked; });
-    nullLabel.prepend(nullInput); box.append(nullLabel);
+  function render(page) {
+    const q=(filters.q||'').trim().toLowerCase();
+    const matched=rows.filter(({data:d})=>{
+      const ms=d.memberships||[], status=ms.some(m=>m.isCurrent)?'current':ms.length?'alumni':'other';
+      const text=people?[d.givenName,d.familyName,d.name,d.englishName,d.title]:
+        [d.title,d.venue.name,d.venue.shortName,...d.authors.map(a=>a.name)];
+      return text.join(' ').toLowerCase().includes(q) && (!filters.status||status===filters.status) &&
+        (!filters.role||ms.some(m=>m.role===filters.role)) && (!filters.year||String(d.year)===filters.year) &&
+        (!filters.type||d.type===filters.type) && (!filters.pdf||!!d.pdfPath===(filters.pdf==='yes'));
+    });
+    filters.page=Math.min(page,Math.max(1,Math.ceil(matched.length/25)));
+    const start=(filters.page-1)*25;
+    const values=matched.slice(start,start+25).map(row=>{
+      const d=row.data;
+      if (!people) return [d.year,shortTitle(d.title),d.venue.shortName||d.venue.name||'—',
+        d.pdfPath?download(key,d.id):'—',rowActions(key,row)];
+      const ms=d.memberships||[];
+      return [group('person',d.portrait&&!external(d.portrait.url)&&row.fileSize!==null?picture(key,d.id):group('avatar',icon('account')),
+        group('name',el('strong',memberName(d)),el('small',d.englishName||''))),
+        ms.map(m=>roleName(m.role)).join('、')||'未分类',
+        group('chips',...ms.map(m=>badge(statusText(m.role,m.isCurrent),m.isCurrent?'':'dim'))),
+        d.publicationIds?.length||0,rowActions(key,row)];
+    });
+    output.replaceChildren(table(people?['姓名','身份','状态','论文','操作']:['年份','标题','会议 / 期刊','PDF','操作'],values,key),
+      pager(matched.length,filters.page,render));
   }
-  return { box, read: () => {
-    if (nullInput?.checked || (nullable && relations[key] && !input.value)) return null;
-    if (schema.type === 'boolean') return input.checked;
-    if (schema.type === 'integer' || schema.type === 'number') {
-      if (input.value === '') throw new Error(`${key} 需要数值，或明确选择 null`);
-      return Number(input.value);
-    }
-    return input.value;
-  } };
+  render(filters.page||1);
+  return group('stack',heading(pages[key],button(people?'新增成员':'新增论文',()=>openEditor(key),'primary','plus')),
+    group('card',bar,output));
 }
 
-// ── 內容管理 ──
-// 組合欄位元件與 read()，儲存時才讀取目前輸入。
-function formFields(schema, data, existing, autoId) {
-  const fields = Object.entries(schema.properties).filter(([key]) => !autoId || key !== 'id').map(([key, spec]) => [key, field(key, spec, data[key], schema, { existing })]);
-  return { nodes: fields.map(([, item]) => item.box), read: () => Object.fromEntries(fields.map(([key, item]) => [key, item.read()]).filter(([, v]) => v !== undefined)) };
+// 表单只在保存请求期间锁定；无效响应、冲突和网络错误不会销毁输入。
+async function finish(text,page=state.page) {
+  state.dirty=state.saving=false;
+  const epoch=state.epoch;
+  await navigate(page,true);
+  if (state.user && state.epoch===epoch && state.page===page) notice.textContent=text;
 }
-// 新增/編輯完整記錄，帶版本提交；錯誤時保留使用者輸入。
-function editContent(resource, record = null) {
-  const view = state.view;
-  const schema = state.schemas[resource], data = record?.data || initial(schema, schema);
-  const workspace = $('#workspace'); workspace.replaceChildren(element('h2', `${record ? '编辑' : '新增'}：${titles[resource]}`));
-  workspace.append(element('p', '保存后立即更新公开网站内容。'));
-  if (resource === 'people') workspace.append(element('p', '毕业年月仅供校友：至少一项身份，且所有「目前身份」均取消勾选；其他成员请保持 null。转回现任身份时须先清空毕业年月。'));
-  // 建立／修改資訊是伺服器維護的整體，只展示、不加入可編輯表單。
-  if (record?.created && record?.updated) {
-    workspace.append(element('p', `建立：${record.created.at} · ${record.created.by}`),
-      element('p', `更新：${record.updated.at} · ${record.updated.by}`));
-  }
-  // 關聯只讀展示；編輯論文 authors.personId 才會變更來源，不另存反向清單。
-  if (resource === 'people' && record) {
-    const related = element('section'); related.append(element('h3', '关联论文'));
-    for (const id of data.publicationIds || []) {
-      const paper = (state.refs.publications || []).find((item) => item.id === id);
-      related.append(element('p', paper?.label || '论文名称未载入'));
-    }
-    if (!data.publicationIds?.length) related.append(element('p', '目前没有关联论文。请在论文作者中选择此成员。'));
-    workspace.append(related);
-  }
-  const autoId = resource === 'people' || resource === 'publications';
-  // HTTP 測試也支援 getRandomValues，新增時建立一次，重試沿用同一識別碼。
-  const id = autoId ? (record?.data.id || Array.from(crypto.getRandomValues(new Uint8Array(16)),
-    byte => byte.toString(16).padStart(2, '0')).join('')) : null;
-  const form = element('form'), controls = formFields(schema, data, Boolean(record), autoId);
-  // 整組鎖定避免等待回應時繼續輸入，被成功回應覆蓋；不改動子欄位原本的disabled狀態。
-  const fields = element('fieldset'); fields.append(...controls.nodes); form.append(fields);
-  form.addEventListener('input', () => { state.dirty = true; });
-  form.addEventListener('change', () => { state.dirty = true; });
-  const error = element('p', '', { role: 'alert', class: 'error' });
-  const save = element('button', '保存', { type: 'submit' });
-  form.append(error, save, button('返回列表', () => navigate(resource)));
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault(); error.textContent = ''; save.disabled = true; fields.disabled = true;
+function editor(title,back,saveLabel,submit) {
+  const form=el('form','',{method:'post',class:'editor'}), fields=el('fieldset'), error=el('p','',{class:'error',role:'alert'});
+  localizeValidation(form);
+  const view=state.view;
+  const save=el('button',saveLabel,{type:'submit',class:'primary'});
+  const cancel=()=>navigate(back,true);
+  const footer=group('sticky',error,group('buttons',button('取消',cancel),save));
+  const sections=group('stack'); fields.append(sections,footer); form.append(fields);
+  form.addEventListener('input',()=>state.dirty=true);
+  form.addEventListener('change',()=>state.dirty=true);
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(!current(view)||state.saving) return;
+    for (const item of form.querySelectorAll('small')) if (item.getAttribute('class')==='error field-error') item.remove();
+    for (const item of form.querySelectorAll('[name]')) item.removeAttribute('aria-invalid');
+    error.textContent='';
     try {
-      const changed = controls.read();
-      if (autoId) changed.id = id;
-      // 提早提示跨欄位衝突並保留輸入；真正的限制仍由API及離線資料驗證執行。
-      if (resource === 'people' && changed.alumniSince != null &&
-          (!changed.memberships?.length || changed.memberships.some(member => member.isCurrent))) {
-        throw new Error('只有已填身份且全部非现任的校友可填毕业年月，其他成员请保持 null');
-      }
-      const path = `/api/v1/admin/content/${resource}` + (record ? `/${encodeURIComponent(data.id)}` : '');
-      const result = await api(path, { method: record ? 'PUT' : 'POST', body: { data: changed, version: record?.version ?? null } });
-      if (!currentView(view)) return;
-      state.dirty = false; notice('已保存'); editContent(resource, result);
-    } catch (e) { error.textContent = `${e.message}。目前输入已保留。`; }
-    finally { save.disabled = false; fields.disabled = false; }
+      state.saving=true; fields.disabled=true;
+      // 只有全部成功才返回提示并离开。取消确认或批量上传部分失败时保留表单供用户继续操作。
+      const result=await submit();
+      if(current(view)&&result) await finish(result,back);
+    } catch(e) {
+      if(!current(view)) return;
+      error.textContent=e.message; fields.disabled=false;
+      if(e.code==='pdf_name_taken'&&e.suggestion) {
+        popup('文件名称已存在',e.message+'。建议改为 '+e.suggestion,e,'使用建议名称',()=>{
+          const input=form.querySelector('[name=pdfName]');
+          input.value=e.suggestion.replace(/\.pdf$/i,'');
+          input.dispatchEvent(new Event('input',{bubbles:true})); form.requestSubmit();
+        });
+      } else report(e,'保存失败',form);
+    } finally { if(current(view)) {fields.disabled=false;state.saving=false;} }
   });
-  workspace.append(form);
+  return {sections,box:group('stack',heading(title,button('返回',cancel)),form)};
 }
-// 重新讀取關聯與內容清單；刪除同樣帶版本避免覆寫。
-async function contentList(resource, view = state.view) {
-  const [refs, result] = await Promise.all([api('/api/v1/admin/references'), api(`/api/v1/admin/content/${resource}`)]);
-  if (!currentView(view)) return;
-  state.refs = refs;
-  const workspace = $('#workspace'); workspace.replaceChildren(element('h2', titles[resource]));
-  // 30 人／300 篇僅用於性能規劃；畫面顯示實際數量，不當作新增限制。
-  workspace.append(element('p', `${result.items.length} 笔记录`), button('新增', () => editContent(resource)));
-  if (!result.items.length) {
-    workspace.append(element('p', '目前没有记录，点选「新增」建立第一笔内容。', { class: 'empty-state' }));
-    return;
-  }
-  const table = element('table', '', { class: 'content-list' });
-  const header = element('tr'); ['名称', '操作'].forEach((s) => header.append(element('th', s))); table.append(header);
-  for (const record of result.items) {
-    const row = element('tr'), data = record.data, actions = element('td');
-    const name = data.name || data.title || data.metadata?.alt || data.id;
-    row.append(element('td', name, { title: name }));
-    actions.append(button('开启', () => editContent(resource, record)));
-    actions.append(button('删除', async () => {
-      if (!confirm(`确定删除 ${name}？有关联的记录将拒绝删除。`)) return;
-      try {
-        await api(`/api/v1/admin/content/${resource}/${encodeURIComponent(data.id)}?version=${record.version}`, { method: 'DELETE' });
-        if (currentView(view)) { await contentList(resource, view); if (currentView(view)) notice('已删除'); }
-      } catch (e) { if (currentView(view)) notice(e.message, true); }
+function dirty(){state.dirty=true;}
+
+// 弹性行的顺序同时决定提交顺序，删除或上下移动不会重建已输入的控件。
+function repeated(items, make, label, sortable=false, changed=()=>{}) {
+  const entries=[], list=group('stack compact');
+  function render() {
+    list.replaceChildren(...entries.map((entry,i)=>{
+      const controls=group('buttons nowrap');
+      if(sortable) {
+        for(const [step,title] of [[-1,'上移'],[1,'下移']]) {
+          const move=button(title,()=>{entries.splice(i,1); entries.splice(i+step,0,entry); dirty();render();},'mini');
+          move.disabled=!entries[i+step];controls.append(move);
+        }
+      }
+      controls.append(button('移除',()=>{entries.splice(i,1);render();dirty();changed();},'mini danger'));
+      return group('repeat-row',entry.box,controls);
     }));
-    row.append(actions); table.append(row);
   }
-  workspace.append(table);
+  const add=item=>{entries.push(make(item));render();dirty();changed();};
+  for (const item of items) entries.push(make(item));
+  render();
+  return {box:group('stack compact',list,group('buttons',button(label,()=>add({}),'','plus'))),
+    read:()=>entries.map(e=>e.read()),add};
 }
-// 仅允许完整的网页或邮件链接；原始 HTML 永远不作为标记执行。
+function tagEditor(initial) {
+  let tags=[...initial];
+  const tag=input('interest','','text',{placeholder:'输入研究方向后按回车',maxlength:500}), chips=group('chips');
+  function refresh(){chips.replaceChildren(...tags.map((text,i)=>button(text+'  ×',()=>{tags.splice(i,1);refresh();dirty();},'tag')));}
+  function add(){const value=tag.value.trim();if(value&&!tags.includes(value)) tags.push(value);tag.value='';refresh();dirty();}
+  tag.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault(); add();}});
+  refresh();
+  return {box:group('stack compact',group('inline',tag,button('添加',add)),chips),read:()=>{if(tag.value.trim()) add();return tags;}};
+}
+function description(text) {
+  const area=el('textarea','',{name:'bioMarkdown',rows:6,placeholder:'输入个人介绍，使用空行分段，使用 “- ” 开始列表'});
+  area.value=text||'';
+  const preview=group('preview'); preview.hidden=true;
+  // 成员表单和个人主页编辑同一份简介，两个预览应与官网支持的 Markdown 子集一致。
+  function render() { if (!preview.hidden) renderProfileMarkdown(area.value,preview); }
+  const toggle=button('预览',()=>{preview.hidden=!preview.hidden;toggle.textContent=preview.hidden?'预览':'收起预览';render();});
+  area.addEventListener('input',render);
+  return {box:group('stack compact',field('个人介绍',area),group('buttons',toggle),preview),read:()=>area.value};
+}
+
+// 文件只在浏览器中排队，点击保存后才创建 multipart 请求。清理预览时一并释放内存。
+const maxFile=10*1024*1024;
+function dropzone(pdf,onPick,multiple=false) {
+  const accept=pdf?'.pdf':'.jpg,.jpeg,.png,.webp,.svg';
+  const picker=el('input','',{type:'file',name:'file',accept,'aria-label':pdf?'选择 PDF':'选择图片'});
+  picker.multiple=multiple;
+  const title=pdf?'拖放 PDF 到这里，或点击选择文件':'拖放图片到这里，或点击选择图片';
+  const hint=(pdf?'支持 PDF':'支持 JPG、JPEG、PNG、WebP、SVG')+' · 每个文件不超过 10 MiB'+
+    (multiple?' · 最多选择 10 张':' · 单个文件');
+  const zone=el('label','',{class:'dropzone'});
+  zone.append(icon('upload'),el('strong',title),el('small',hint),picker);
+  function pick(files) {
+    if(state.saving||!files.length) return;
+    const selection=Array.from(files);
+    if(selection.length>(multiple?10:1)) return popup('选择数量超限',multiple?'每次最多选择 10 张图片':'请只选择一个文件');
+    for(const file of selection) {
+      const ext=file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+      if(!accept.split(',').includes(ext)) return popup('格式不支持',file.name+'。'+hint);
+      if(!file.size||file.size>maxFile) return popup('文件大小不符合要求',file.name+' 为空或超过 10 MiB，请重新选择。');
+    }
+    onPick(selection);
+  }
+  picker.addEventListener('change',()=>{pick(picker.files);picker.value='';});
+  for(const name of ['dragover','dragleave','drop']) zone.addEventListener(name,e=>{
+    e.preventDefault();zone.setAttribute('data-drag',String(name==='dragover'));
+    if(name==='drop') pick(e.dataTransfer.files);
+  });
+  return zone;
+}
+function previewFile(file) {
+  const url=URL.createObjectURL(file); state.urls.add(url);
+  return el('img','',{src:url,alt:'本地预览',class:'thumb'});
+}
+function attachPicker(key,row,restore,pdf,onChange=()=>{}) {
+  const data=row?.data||{};
+  const old=key==='publications'?data.pdfPath:key==='people'?data.portrait?.url:data.url;
+  // 取消本次选择会回到旧文件。只有明确点击“移除文件”才用 clear 表示保存时解除关联。
+  const item=group('selection'), selection={file:null,restore,clear:false};
+  let preview;
+  function redraw() {
+    if(preview) {URL.revokeObjectURL(preview.src);state.urls.delete(preview.src);preview=null;}
+    const file=selection.file, saved=selection.restore;
+    item.replaceChildren();
+    if(selection.clear) {
+      item.append(muted('保存后移除原文件'),button('撤销',()=>{selection.clear=false;dirty();redraw();}));
+    } else if(file||saved||old) {
+      const name=file?.name||saved?.name||(pdf?filename(old):'当前图片');
+      if(file&&!pdf) preview=previewFile(file);
+      const missing=!file&&!saved&&row?.fileSize===null&&!external(old);
+      const image=pdf?icon('publications'):preview||(saved?picture('trash',saved.id):
+        missing||external(old)?icon('assets'):picture(key,data.id));
+      const status=file?'已选择，等待保存':saved?'已选择，等待恢复':missing?'未找到原文件，请重新选择':external(old)?'外部图片':'已保存';
+      item.append(image,group('file-info',el('strong',name),el('small',status+' · '+sizeText(file?.size??saved?.size??row?.fileSize))));
+      if(!file&&!saved&&!missing&&pdf) item.append(download(key,data.id));
+      if(file||saved||key!=='assets') item.append(button(file||saved?'取消选择':'移除文件',()=>{
+        selection.clear=!(file||saved);selection.file=selection.restore=null;dirty();redraw();
+      },'danger'));
+    }
+    onChange(selection);
+  }
+  const zone=dropzone(pdf,([file])=>{Object.assign(selection,{file,restore:null,clear:false});dirty();redraw();});
+  redraw();
+  return {box:group('stack compact',zone,item),selection};
+}
+function bodyFor(data,row,selection={},pdfName='') {
+  // 普通编辑沿用 JSON。上传、恢复和改名把同一份数据连同版本放进表单，一次提交。
+  const payload={data,version:row?.version??null};
+  if(!selection.file&&!selection.restore&&!pdfName) return payload;
+  const form=new FormData();
+  form.set('payload',JSON.stringify(payload));
+  if(selection.file) form.set('file',selection.file);
+  if(selection.restore) form.set('restoreId',selection.restore.id);
+  if(pdfName) form.set('pdfName',pdfName);
+  return form;
+}
+async function submitContent(key,data,row,selection,pdfName) {
+  const result=await api(contentPath(key)+(row?'/'+row.data.id:''),row?'PUT':'POST',bodyFor(data,row,selection,pdfName));
+  const file=selection?.file;
+  if(file&&result.fileSize!=null) {
+    const reduction=Math.max(0,100*(1-result.fileSize/file.size)).toFixed(1);
+    const name=key==='publications'?filename(result.data.pdfPath):file.name;
+    return `${name} 上传成功 · ${sizeText(file.size)} → ${sizeText(result.fileSize)}${file.name.toLowerCase().endsWith('.pdf')?' · 节省 '+reduction+'%':''}`;
+  }
+  return selection?.restore?'文件已恢复并关联':'已保存';
+}
+
+// 成员表单独立处理历史身份和毕业日期，不让隐藏控件静默删除已有资料。
+function personEditor(section,row,refs,restore) {
+  const d=row?.data||{};
+  const family=input('familyName',d.familyName), given=input('givenName',d.givenName);
+  const english=input('englishName',d.englishName,'text',{placeholder:'可留空'}), title=input('title',d.title);
+  const email=input('publicEmail',d.publicEmail,'email');
+  const month=input('alumniSince',d.alumniSince,'month',{min:'0001-01',max:'9999-12',
+    pattern:state.schemas.people.properties?.alumniSince?.anyOf?.[0]?.pattern||'^[0-9]{4}-(0[1-9]|1[0-2])$'});
+  const monthBox=field('毕业年月',month);
+  function showDate() {
+    // 切换身份时保留已填月份，允许用户改回原身份。提交时再确认是否清空毕业年月。
+    const active=alumni(memberships.read());
+    monthBox.hidden=!active&&!month.value; month.disabled=!active;
+  }
+  function membership(m) {
+    const role=m.role==='faculty'?'professor':m.role;
+    const legacy=role&&!Object.hasOwn(roles,role);
+    const options=legacy?{[role]:'历史身份（保留原值）',...roles}:roles;
+    const choice=select('role',options,role||'phd_student');
+    const status=select('isCurrent',{'true':'','false':''},String(m.isCurrent??true));
+    function labels() {
+      const value=status.value;
+      status.replaceChildren(...[true,false].map(v=>el('option',statusText(choice.value,v),{value:String(v)})));
+      status.value=value;
+    }
+    labels();
+    choice.addEventListener('change',()=>{labels();showDate();});
+    status.addEventListener('change',showDate);
+    return {box:group('grid two',field('身份',choice,true),field('状态',status,true)),
+      read:()=>({role:choice.value,isCurrent:status.value==='true'})};
+  }
+  const memberships=repeated(d.memberships||[],membership,'添加身份',false,showDate);
+  showDate();
+  const photo=attachPicker('people',row,restore,false);
+  const bio=description(d.bioMarkdown), interests=tagEditor(d.interests||[]);
+  const links=repeated(d.links||[],item=>{
+    const text=input('label',item.label), url=input('url',item.url,'text',{placeholder:'https://'});
+    return {box:group('grid two',field('链接名称',text,true),field('网址',url,true)),
+      read:()=>({label:text.value.trim(),url:url.value.trim()})};
+  },'添加链接');
+  section.append(card('基本信息',group('grid two',field('姓氏',family,true),field('名字',given,true),
+    field('英文名',english),field('职衔',title),field('公开邮箱',email))),
+    card('个人照片 · 选填',photo.box),card('成员身份 · 选填',memberships.box,monthBox),
+    card('个人资料',bio.box,el('h3','研究方向 · 选填'),interests.box,el('h3','个人链接 · 选填'),links.box));
+  if(row) {
+    const lookup=new Map(refs.publications.map(p=>[p.id,p.label]));
+    section.append(card('关联论文',muted('由论文中的作者关联自动生成。'),
+      ...(d.publicationIds||[]).map(id=>el('p',lookup.get(id)||'未找到论文'))));
+  }
+  return id=>{
+    const ms=memberships.read();
+    if(month.value&&!alumni(ms)) {
+      if(!confirm('调整身份后不能保留毕业年月。确认清空毕业年月并保存？')) return;
+    }
+    const data={id,familyName:family.value.trim(),givenName:given.value.trim(),
+      englishName:english.value.trim()||null,title:title.value.trim(),memberships:ms,
+      alumniSince:alumni(ms)?month.value||null:null,publicEmail:email.value.trim()||null,
+      portrait:photo.selection.clear?null:d.portrait??null,bioMarkdown:bio.read(),links:links.read(),interests:interests.read()};
+    return submitContent('people',data,row,photo.selection);
+  };
+}
+
+// 个人主页和官网的 inlineMarkdown 使用同一组链接规则。展示时只构建文本和已知标签。
 function safeProfileLink(value) {
   const raw = String(value || '').trim();
   if (!raw || /[\u0000-\u0020\u007f]/.test(raw)) return '';
@@ -361,6 +735,17 @@ function renderProfileMarkdown(markdown, target) {
   const paragraphs = String(markdown || '').replace(/\r\n?/g, '\n').split(/\n[\t ]*\n/).filter(part => part.trim());
   target.replaceChildren();
   for (const text of paragraphs) {
+    const lines = text.split('\n');
+    if (lines.every(line=>line.startsWith('- '))) {
+      const list = doc.createElement('ul');
+      for (const line of lines) {
+        const item = doc.createElement('li');
+        inline(line.slice(2),item);
+        list.append(item);
+      }
+      target.append(list);
+      continue;
+    }
     const paragraph = doc.createElement('p'); inline(text, paragraph); target.append(paragraph);
   }
   if (!paragraphs.length) {
@@ -368,12 +753,13 @@ function renderProfileMarkdown(markdown, target) {
   }
 }
 
+// 浏览器生成的可编辑 DOM 结构并不固定。只序列化允许的格式，绝不把 innerHTML 存入简介。
 function profileMarkdownFromEditor(root) {
   const escape = text => String(text).replace(/\u00a0/g, ' ').replace(/[\\*_[\]`<>~#]/g, '\\$&');
   function children(node) {
     let output = '';
     for (const child of node.childNodes) {
-      const block = child.nodeType === 1 && ['p', 'div'].includes(child.tagName.toLowerCase());
+      const block = child.nodeType === 1 && ['p', 'div', 'ul'].includes(child.tagName.toLowerCase());
       if (block && output && !output.endsWith('\n\n')) output += output.endsWith('\n') ? '\n' : '\n\n';
       output += read(child);
     }
@@ -385,6 +771,7 @@ function profileMarkdownFromEditor(root) {
     const tag = node.tagName.toLowerCase();
     if (['script', 'style', 'img', 'iframe', 'object', 'embed', 'svg'].includes(tag)) return '';
     if (tag === 'br') return '\n';
+    if (tag === 'ul') return Array.from(node.children, item=>'- '+children(item).trim()).join('\n')+'\n\n';
     const content = children(node);
     if (tag === 'strong' || tag === 'b') {
       const match = content.match(/^(\s*)([\s\S]*?)(\s*)$/);
@@ -397,337 +784,624 @@ function profileMarkdownFromEditor(root) {
     if (tag === 'p' || tag === 'div') return content.replace(/\n+$/, '') + '\n\n';
     return content;
   }
-  return children(root).replace(/\n{3,}/g, '\n\n').trim()
-    .replace(/(^|\n)([\t ]*)([-+])(?=\s)/g, '$1$2\\$3')
-    .replace(/(^|\n)([\t ]*)(\d+)\.(?=\s)/g, '$1$2$3\\.');
+  return children(root).replace(/\n{3,}/g, '\n\n').trim();
 }
 
 // 个人主页只更新简介及照片，保留姓名、身份、作者关联与其他既有资料。
-function profileUpdate(record, bioMarkdown, portrait) {
+function profileUpdate(record, bioMarkdown, portrait, selection) {
   const data = { ...record.data, bioMarkdown, portrait };
   delete data.name; delete data.publicationIds;
-  return { data, version: record.version };
+  return bodyFor(data,record,selection);
 }
 // 图片预览只读同一个公开 assets 目录，不把管理凭证传给外站。
 function profilePhotoURL(value) {
   try {
     const url = new URL(value, location.href);
-    return url.hostname === location.hostname && url.pathname.startsWith('/assets/') ? url.pathname : '';
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
+    return url.hostname === location.hostname && /^\/assets\/.+\.(svg|png|jpe?g|webp)$/i.test(url.pathname) ? url.pathname : '';
   } catch { return ''; }
 }
-// 沿用管理登录、CSRF 与版本更新；没有另建个人主页资料库或登录方式。
+
+// 个人主页是成员资料的另一种编辑方式。管理员账号与成员没有一一对应关系，需显式选择成员。
 async function profilePage(view) {
-  const [people, assets] = await Promise.all([api('/api/v1/admin/content/people'), api('/api/v1/admin/content/assets')]);
-  if (!currentView(view)) return;
-  const workspace = $('#workspace');
-  workspace.replaceChildren(element('h2', '个人主页'), element('p', '直接修改文字、链接和照片，右侧即时预览。', { class: 'profile-intro' }));
-  const picker = element('label', '选择要编辑的成员资料', { class: 'profile-picker' });
-  const select = element('select', null, { 'aria-label': '选择成员资料' });
-  select.append(element('option', '请选择成员', { value: '' }));
-  people.items.forEach(record => select.append(element('option', record.data.name, { value: record.data.id })));
-  picker.append(select); workspace.append(picker);
-  workspace.append(element('p', '此处共用所选成员的公开资料；保存后，实验室成员页也会使用同一份简介及照片。', { class: 'muted' }));
-  const body = element('div'); workspace.append(body);
-  if (!people.items.length) body.append(element('p', '请先在「成员与校友」建立成员资料。'));
-  let selected = '';
-  select.addEventListener('change', () => {
-    if (state.dirty && !confirm('目前有未保存内容，确定切换成员？')) { select.value = selected; return; }
-    selected = select.value; state.dirty = false; body.replaceChildren();
-    const record = people.items.find(item => item.data.id === selected);
-    if (record) profileEditor(body, record, assets.items, select, view);
+  const [people,assets]=await Promise.all([records('people'),records('assets')]);
+  const container=group('stack');
+  const page=group('stack',heading('个人主页'),muted('这里与成员页共用简介和照片。保存后立即在官网显示。'));
+  if (!people.length) {
+    page.append(card('尚无成员',muted('请先在「成员与校友」建立成员资料。'),button('新增成员',()=>openEditor('people'))));
+    return page;
+  }
+  const picker=select('member',{'':'请选择成员'},'','选择成员资料');
+  for (const {data} of people) picker.append(el('option',memberName(data),{value:data.id}));
+  page.append(group('profile-picker',field('选择要编辑的成员资料',picker,true)),container);
+  let selected='';
+  function draw() {
+    releaseFiles();
+    state.dirty=false;
+    container.replaceChildren();
+    const row=people.find(entry=>entry.data.id===selected);
+    if (row) profileEditor(container,row,assets,picker,view,draw);
+  }
+  picker.addEventListener('change',()=>{
+    if (state.saving || (state.dirty&&!confirm('尚有未保存的修改，确认切换成员？'))) {
+      picker.value=selected;
+      return;
+    }
+    selected=picker.value;
+    notice.textContent='';
+    draw();
   });
+  return page;
 }
-// 表单以可视化文字编辑为主；Markdown 只在读取和保存时转换。
-function profileEditor(container, record, assets, picker, view) {
-  const form = element('form'), fields = element('fieldset'), grid = element('div', null, { class: 'profile-grid' });
-  const panel = element('section', null, { class: 'profile-editor-panel' });
-  const editor = element('div', null, { class: 'profile-richtext', contenteditable: 'true', role: 'textbox', 'aria-label': '个人简介', 'aria-multiline': 'true', spellcheck: 'true' });
-  renderProfileMarkdown(record.data.bioMarkdown, editor);
-  let bioDirty = false;
-  const toolbar = element('div', null, { class: 'profile-toolbar', role: 'toolbar', 'aria-label': '简介格式' });
-  const bold = button('加粗', () => { editor.focus(); document.execCommand('bold'); changed(true); });
-  bold.addEventListener('mousedown', event => event.preventDefault());
-  const addLink = button('插入或修改链接', () => {
-    const selection = window.getSelection();
-    const selectedRange = selection.rangeCount ? selection.getRangeAt(0) : null;
-    const range = selectedRange && editor.contains(selectedRange.startContainer) && editor.contains(selectedRange.endContainer) ? selectedRange.cloneRange() : null;
-    const node = range?.commonAncestorContainer;
-    const anchor = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('a');
-    const dialog = element('dialog', null, { class: 'profile-dialog', 'aria-label': '编辑链接' });
-    const linkForm = element('form'), textLabel = element('label', '链接文字'), urlLabel = element('label', '链接地址');
-    const text = element('input', null, { required: '', 'aria-label': '链接文字' });
-    const url = element('input', null, { required: '', type: 'url', 'aria-label': '链接地址', placeholder: 'https://example.com/' });
-    text.value = anchor?.textContent || (range ? selection.toString() : ''); url.value = anchor?.getAttribute('href') || '';
-    textLabel.append(text); urlLabel.append(url);
-    const error = element('p', '', { class: 'error', role: 'alert' });
-    linkForm.append(element('h3', '编辑链接'), textLabel, urlLabel, error, element('button', '套用链接', { type: 'submit' }), button('取消', () => dialog.close()));
-    linkForm.addEventListener('submit', event => {
-      event.preventDefault(); const href = safeProfileLink(url.value);
-      if (!href) { error.textContent = '请输入有效的 HTTP、HTTPS 或邮件链接。'; return; }
-      if (anchor && editor.contains(anchor)) { anchor.textContent = text.value; anchor.setAttribute('href', href); }
-      else {
-        const target = range || document.createRange();
-        if (!range) { target.selectNodeContents(editor); target.collapse(false); }
-        target.deleteContents(); target.insertNode(element('a', text.value, { href }));
+
+// 弹窗会改变焦点，先把选区限制在简介内部并复制。不能把弹窗输入写入别的表单或预览区域。
+function editProfileLink(container,editor,onChange) {
+  const selection=window.getSelection();
+  const selected=selection?.rangeCount?selection.getRangeAt(0):null;
+  const range=selected&&editor.contains(selected.startContainer)&&editor.contains(selected.endContainer)?
+    selected.cloneRange():null;
+  const node=range?.commonAncestorContainer;
+  const anchor=(node?.nodeType===1?node:node?.parentElement)?.closest('a');
+  const dialog=el('dialog','',{class:'profile-dialog','aria-label':'编辑链接'});
+  const form=el('form','',{method:'post',class:'stack compact'});
+  localizeValidation(form);
+  const text=input('linkText',anchor?.textContent||(range?selection.toString():''),'text',{'aria-label':'链接文字'});
+  const url=input('linkUrl',anchor?.getAttribute('href'),'url',{'aria-label':'链接地址',placeholder:'https://example.com/'});
+  const error=el('p','',{class:'error',role:'alert'});
+  form.append(el('h2','编辑链接'),field('链接文字',text,true),field('链接地址',url,true),error,
+    group('buttons',button('取消',()=>dialog.close()),el('button','应用链接',{type:'submit',class:'primary'})));
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    const href=safeProfileLink(url.value);
+    if (!text.value.trim()) {error.textContent='请填写链接文字。';return;}
+    if (!href) {error.textContent='请输入有效的 HTTP、HTTPS 或邮件链接。';return;}
+    if (anchor&&editor.contains(anchor)) {
+      anchor.textContent=text.value;
+      anchor.setAttribute('href',href);
+    } else {
+      const target=range||document.createRange();
+      if (!range) {target.selectNodeContents(editor);target.collapse(false);}
+      target.deleteContents();
+      target.insertNode(el('a',text.value,{href,rel:'noopener noreferrer'}));
+    }
+    onChange();
+    dialog.close();
+    editor.focus();
+  });
+  dialog.append(form);
+  dialog.addEventListener('close',()=>dialog.remove());
+  container.append(dialog);
+  dialog.showModal();
+  text.focus();
+}
+
+// 资产的 purpose 只控制合照分类，成员照片不接受该字段。显式选取图片描述，保留署名和说明。
+function profilePortrait(photo,alt=photo?.metadata?.alt??'') {
+  if (!photo) return null;
+  const {url,metadata={}}=photo;
+  const ext=url.split(/[?#]/)[0].split('.').at(-1).toLowerCase();
+  const types={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',svg:'image/svg+xml'};
+  return {url,metadata:{mimeType:metadata.mimeType||types[ext]||'image/jpeg',alt,
+    caption:metadata.caption??null,credit:metadata.credit??''}};
+}
+
+function profileEditor(container,record,assets,picker,view,draw) {
+  const form=el('form','',{method:'post',class:'editor'}), fields=el('fieldset');
+  const active=()=>current(view)&&container.contains(form);
+  localizeValidation(form);
+  const editor=el('div','',{class:'profile-richtext',contenteditable:'true',role:'textbox',
+    'aria-label':'个人简介','aria-multiline':'true',spellcheck:'true'});
+  const previewText=el('div'), previewImage=el('img','',{alt:''});
+  const preview=group('profile-preview',el('h3','About Me'),previewImage,previewText);
+  let source=record.data.bioMarkdown;
+  let revision=0;
+  function changed() {revision++;dirty();notice.textContent='';}
+  // 不跑无意义的 Markdown 往返转换。只更换照片也要原样保留旧简介中的空行、转义和特殊格式。
+  function loadText(markdown) {
+    source=markdown;
+    renderProfileMarkdown(source,editor);
+    renderProfileMarkdown(source,previewText);
+  }
+  function textChanged() {
+    changed();
+    source=profileMarkdownFromEditor(editor);
+    renderProfileMarkdown(source,previewText);
+  }
+  loadText(source);
+  const bold=button('加粗',()=>{editor.focus();document.execCommand('bold');textChanged();});
+  const link=button('插入或修改链接',()=>editProfileLink(container,editor,textChanged));
+  for (const control of [bold,link]) control.addEventListener('mousedown',event=>event.preventDefault());
+  const toolbar=group('buttons',bold,link);
+  toolbar.setAttribute('role','toolbar');
+  toolbar.setAttribute('aria-label','简介格式');
+  editor.addEventListener('input',textChanged);
+  editor.addEventListener('paste',event=>{
+    event.preventDefault();
+    document.execCommand('insertText',false,event.clipboardData.getData('text/plain'));
+    textChanged();
+  });
+  editor.addEventListener('drop',event=>event.preventDefault());
+  editor.addEventListener('click',event=>{if(event.target.closest('a')) event.preventDefault();});
+
+  const library=select('library',{'':'选择已存在的图片'},'','资源库照片');
+  const images=assets.filter(({data})=>data.metadata.mimeType.startsWith('image/'));
+  for (const {data} of images) library.append(el('option',assetName(data),{value:data.id}));
+  const address=input('photoURL','','text',{maxlength:2048,'aria-label':'照片地址'});
+  const alt=input('alt','','text',{maxlength:500,'aria-label':'照片说明'});
+  const more=el('details');
+  more.append(el('summary','使用已有照片地址'),field('照片地址',address,false,'可填写已有图片链接，外站图片不在后台预览。'));
+  const status=muted(''), remove=button('移除照片',()=>{setPhoto(null);changed();},'danger');
+  const undo=button('恢复原照片',()=>{setPhoto(record.data.portrait);changed();});
+  let photo, file, blob;
+  function showPhoto() {
+    const url=blob||profilePhotoURL(photo?.url);
+    previewImage.hidden=!url;
+    if (url) previewImage.setAttribute('src',url);
+    else previewImage.removeAttribute('src');
+    previewImage.alt=alt.value;
+    status.textContent=file?file.name+' · '+sizeText(file.size)+' · 已选择，等待保存':
+      !photo?'暂无照片':url?'已选用站内图片':'此地址不支持后台预览';
+    remove.disabled=!file&&!photo;
+  }
+  // 文件、资源库和已有地址三选一。切换来源时立即释放旧预览，提交前始终不会上传。
+  function setPhoto(value,selectedFile=null,assetId='') {
+    if (blob) {URL.revokeObjectURL(blob);state.urls.delete(blob);}
+    file=selectedFile;
+    blob=file?URL.createObjectURL(file):null;
+    if (blob) state.urls.add(blob);
+    photo=profilePortrait(value);
+    library.value=assetId;
+    address.value=photo?.url||'';
+    address.disabled=!!file;
+    alt.value=photo?.metadata.alt??(file?memberName(record.data):'');
+    showPhoto();
+  }
+  setPhoto(record.data.portrait);
+  const upload=dropzone(false,([image])=>{setPhoto(null,image);changed();});
+  library.addEventListener('change',()=>{
+    const row=images.find(entry=>entry.data.id===library.value);
+    setPhoto(row?.data||record.data.portrait,null,library.value);
+    changed();
+  });
+  address.addEventListener('input',()=>{
+    library.value='';
+    const url=address.value.trim();
+    photo=url?profilePortrait({url},alt.value):null;
+    showPhoto();changed();
+  });
+  alt.addEventListener('input',()=>{previewImage.alt=alt.value;changed();});
+
+  // 兼容既有的单人资料文件。只在浏览器读取简介和可选照片，不接收账号、成员 ID 或版本。
+  const load=input('profileFile','','file',{accept:'.json,application/json','aria-label':'导入已提取的主页内容'});
+  load.addEventListener('change',async()=>{
+    const local=load.files?.[0];
+    if (!local) return;
+    load.value='';
+    const tick=++revision;
+    const applicable=()=>active()&&!state.saving&&tick===revision;
+    try {
+      if (local.size>252*1024) throw issue('主页资料超过 252 KiB。');
+      const data=JSON.parse(await local.text());
+      // 文件读取期间切换了成员、离开页面或继续输入时，旧结果不得覆盖当前编辑区。
+      if (!applicable()) return;
+      if (typeof data?.bioMarkdown!=='string'||data.bioMarkdown.length>50000)
+        throw issue('请提供有效的个人简介，最多 50000 个字符。');
+      if (Object.hasOwn(data,'portrait')) {
+        const p=data.portrait;
+        if (p!==null&&(!p?.url||typeof p.url!=='string'||!p.metadata||typeof p.metadata!=='object'||Array.isArray(p.metadata)))
+          throw issue('请检查照片地址和描述。');
+        setPhoto(p);
       }
-      changed(true); dialog.close(); editor.focus();
+      loadText(data.bioMarkdown);
+      changed();
+      notice.textContent='已载入编辑区，点击保存修改后才会更新官网。';
+    } catch (e) {
+      if (applicable()) popup('无法导入个人资料',e.fields?e.message:'请选择有效的单人资料 JSON 文件。');
+    }
+  });
+  const panel=group('stack',
+    card('简介与链接 · 选填',toolbar,editor),
+    card('照片 · 选填',upload,status,group('buttons',remove,undo),field('从资源库选择照片',library),
+      field('照片说明',alt),more),
+    card('已有资料',field('导入已提取的主页内容',load,false,'单人 JSON 文件，最大 252 KiB。仅在本机读取。')));
+  fields.append(group('profile-grid',panel,group('profile-preview-panel',el('h2','即时预览'),preview)));
+
+  const error=el('p','',{class:'error',role:'alert'});
+  const discard=button('放弃修改',()=>{
+    if (!state.dirty||confirm('确定放弃尚未保存的修改？')) {notice.textContent='';draw();}
+  });
+  fields.append(group('sticky',error,group('buttons',discard,el('button','保存修改',{type:'submit',class:'primary'}))));
+  form.append(fields);
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if (!active()||state.saving) return;
+    state.saving=fields.disabled=true;
+    picker.disabled=true;
+    editor.contentEditable='false';
+    revision++;
+    error.textContent='';
+    notice.textContent='';
+    try {
+      // 上传时仅用占位值传递图片说明，assign_file 在事务内以最终 WebP 路径替换它。
+      const portrait=file?profilePortrait({url:'/assets/pending',metadata:{mimeType:'image/webp'}},alt.value):
+        profilePortrait(photo,alt.value);
+      const body=profileUpdate(record,source,portrait,{file});
+      const saved=await api(contentPath('people')+'/'+encodeURIComponent(record.data.id),'PUT',body);
+      if (!active()) return;
+      // 服务器返回的新路径、规范化身份和版本是下一次编辑的起点。冲突时保留原版本和全部输入。
+      Object.assign(record,saved);
+      draw();
+      notice.textContent=file?'照片上传成功，个人主页已更新。':'个人主页已保存。';
+    } catch (e) {
+      if (active()) {error.textContent=e.message;report(e,'个人主页保存失败',form);}
+    } finally {
+      if (current(view)) {
+        state.saving=fields.disabled=picker.disabled=false;
+        editor.contentEditable='true';
+      }
+    }
+  });
+  container.append(form);
+}
+
+// 对应后端 content.auto_name 的预览。并发保存可能发生重名，最终可用名称由服务端在锁内确定。
+function suggestedName(year,venue,type,title) {
+  const short=venue.replace(/[^A-Za-z0-9_-]/g,'').slice(0,40)||type;
+  return [year,short,...(title.match(/[A-Za-z0-9]+/g)||['Paper']).slice(0,4)].join('_').slice(0,180);
+}
+function paperEditor(section,row,refs,restore) {
+  const d=row?.data||{}, title=input('title',d.title), year=input('year',d.year||new Date().getFullYear(),'number',{min:1800,max:2200});
+  const type=select('type',types,d.type||'conference'), venue=input('venueName',d.venue?.name);
+  const short=input('shortName',d.venue?.shortName), source=input('sourceUrl',d.sourceUrl,'url',{placeholder:'https://'});
+  // 搜索仅过滤备选项；同名不会自动建立关联。实际署名可以独立编辑。
+  function author(a) {
+    const name=input('name',a.name), search=input('memberSearch','','search',{placeholder:'搜索成员'});
+    const person=select('personId',{},'');
+    function update(id) {
+      const q=search.value.trim().toLowerCase();
+      person.replaceChildren(el('option','外部作者',{value:''}),...refs.people.filter(p=>p.id===id||p.label.toLowerCase().includes(q))
+        .map(p=>el('option',p.label,{value:p.id})));
+      person.value=id||'';
+    }
+    update(a.personId);
+    search.addEventListener('input',()=>update(person.value));
+    person.addEventListener('change',()=>{
+      if(!name.value.trim()) name.value=refs.people.find(p=>p.id===person.value)?.label||'';
     });
-    dialog.append(linkForm); dialog.addEventListener('close', () => dialog.remove());
-    container.append(dialog); dialog.showModal(); text.focus();
-  });
-  addLink.addEventListener('mousedown', event => event.preventDefault());
-  toolbar.append(bold, addLink);
-  panel.append(element('h3', '简介与链接'), toolbar, editor);
-  let portrait = record.data.portrait ? structuredClone(record.data.portrait) : null;
-  const photoLabel = element('label', '照片地址'), photoURL = element('input', null, { 'aria-label': '照片地址', placeholder: '/assets/photo.jpg', maxlength: '2048' });
-  photoURL.value = portrait?.url || ''; photoLabel.append(photoURL);
-  const altLabel = element('label', '照片说明'), alt = element('input', null, { 'aria-label': '照片说明', maxlength: '500' });
-  alt.value = portrait?.metadata.alt || record.data.name; altLabel.append(alt);
-  const libraryLabel = element('label', '从资源库选择照片'), library = element('select', null, { 'aria-label': '资源库照片' });
-  library.append(element('option', '选择已存在的图片', { value: '' }));
-  assets.filter(item => item.data.metadata.mimeType.startsWith('image/')).forEach(item => library.append(element('option', item.data.metadata.alt || item.data.id, { value: item.data.id })));
-  libraryLabel.append(library);
-  panel.append(element('h3', '照片'), libraryLabel, photoLabel, altLabel, element('p', '可选择资源库中已有的照片。新图片需先由维护人员放入公开资源目录。', { class: 'muted' }));
-  const previewPanel = element('section', null, { class: 'profile-preview-panel' }), preview = element('div', null, { class: 'profile-preview' });
-  const previewBody = element('div'), previewImage = element('img', null, { alt: '' }), previewText = element('div');
-  preview.append(element('h3', 'About Me')); previewBody.append(previewImage, previewText); preview.append(previewBody);
-  previewPanel.append(element('h3', '即时预览'), preview);
-  function readPortrait() {
-    if (!photoURL.value.trim()) return null;
-    const extension = photoURL.value.split(/[?#]/)[0].split('.').at(-1).toLowerCase();
-    return { url: photoURL.value.trim(), metadata: { mimeType: ({ png: 'image/png', webp: 'image/webp', svg: 'image/svg+xml', jpg: 'image/jpeg', jpeg: 'image/jpeg' })[extension] || portrait?.metadata.mimeType || 'image/jpeg', caption: portrait?.metadata.caption ?? null, credit: portrait?.metadata.credit || '', alt: alt.value } };
+    return {box:group('grid author',field('论文署名',name,true),field('搜索',search),field('关联成员',person)),
+      read:()=>({name:name.value.trim(),personId:person.value||null})};
   }
-  function refresh() {
-    renderProfileMarkdown(profileMarkdownFromEditor(editor), previewText);
-    const url = profilePhotoURL(photoURL.value); previewImage.hidden = !url;
-    if (url) previewImage.src = url; else previewImage.removeAttribute('src');
-    previewImage.alt = alt.value;
-  }
-  function changed(textChanged = false) { if (textChanged === true) bioDirty = true; state.dirty = true; refresh(); }
-  editor.addEventListener('input', () => changed(true));
-  editor.addEventListener('paste', event => { event.preventDefault(); document.execCommand('insertText', false, event.clipboardData.getData('text/plain')); changed(true); });
-  editor.addEventListener('drop', event => event.preventDefault());
-  photoURL.addEventListener('input', changed); alt.addEventListener('input', changed);
-  library.addEventListener('change', () => {
-    const item = assets.find(entry => entry.data.id === library.value);
-    if (item) { portrait = { url: item.data.url, metadata: item.data.metadata }; photoURL.value = portrait.url; alt.value = portrait.metadata.alt; changed(); }
+  const authors=repeated(d.authors||[{}],author,'添加作者',true);
+  const paste=el('textarea','',{rows:2,placeholder:'每行一个作者，保持署名顺序'});
+  const pasteButton=button('批量添加',()=>{
+    const names=paste.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    if(!names.length) return;
+    if(authors.read().length===1&&!authors.read()[0].name&&!authors.read()[0].personId) {
+      authors.box.querySelector('[name=name]').value=names.shift();dirty();
+    }
+    names.forEach(name=>authors.add({name}));paste.value='';
   });
-  const upload = element('input', null, { type: 'file', accept: '.json,application/json', 'aria-label': '汇入已提取的主页内容' });
-  const importLabel = element('label', '汇入已提取的主页内容（选填）'); importLabel.append(upload);
-  upload.addEventListener('change', async () => {
-    const file = upload.files?.[0]; if (!file) return;
-    try {
-      if (file.size > 252 * 1024) throw new Error('内容档案过大');
-      const data = JSON.parse(await file.text());
-      if (!currentView(view) || !container.contains(form) || fields.disabled) return;
-      if (typeof data.bioMarkdown !== 'string' || data.bioMarkdown.length > 50000) throw new Error('缺少有效的简介内容');
-      if (data.portrait && (typeof data.portrait.url !== 'string' || !data.portrait.metadata)) throw new Error('照片资料格式不正确');
-      renderProfileMarkdown(data.bioMarkdown, editor);
-      if (Object.hasOwn(data, 'portrait')) { portrait = data.portrait; photoURL.value = portrait?.url || ''; alt.value = portrait?.metadata.alt || ''; }
-      changed(true); notice('已载入到编辑区，按「保存修改」后才会更新后台。');
-    } catch (error) { notice(error.message, true); }
-  });
-  panel.append(importLabel); grid.append(panel, previewPanel); fields.append(grid); form.append(fields);
-  const error = element('p', '', { class: 'error', role: 'alert' }), save = element('button', '保存修改', { type: 'submit' });
-  const actions = element('div', null, { class: 'profile-actions' }); actions.append(save, button('放弃修改', () => { if (!state.dirty || confirm('确定放弃尚未保存的修改？')) { state.dirty = false; container.replaceChildren(); profileEditor(container, record, assets, picker, view); } }));
-  form.append(error, actions);
-  form.addEventListener('submit', async event => {
-    event.preventDefault(); fields.disabled = true; picker.disabled = true; editor.contentEditable = 'false'; error.textContent = '';
-    actions.querySelectorAll('button').forEach(control => { control.disabled = true; });
-    try {
-      const result = await api(`/api/v1/admin/content/people/${encodeURIComponent(record.data.id)}`, { method: 'PUT', body: profileUpdate(record, bioDirty ? profileMarkdownFromEditor(editor) : record.data.bioMarkdown, readPortrait()) });
-      if (!currentView(view) || !container.contains(form)) return;
-      Object.assign(record, result); state.dirty = false; bioDirty = false; notice('已保存到后台。');
-    } catch (e) { if (currentView(view) && container.contains(form)) error.textContent = `${e.status === 409 ? '资料已被修改，请重新核对版本' : e.message}。目前输入已保留。`; }
-    finally { fields.disabled = false; picker.disabled = false; editor.contentEditable = 'true'; actions.querySelectorAll('button').forEach(control => { control.disabled = false; }); }
-  });
-  container.append(form); refresh();
-}
-// ── 總覽、帳戶與操作紀錄 ──
-// 總覽只查管理 API 的關聯摘要；數量每次進入頁面重新取得。
-async function dashboard(view) {
-  const refs = await api('/api/v1/admin/references');
-  if (!currentView(view)) return;
-  const workspace = $('#workspace');
-  workspace.replaceChildren(element('h2', '管理总览'), element('p', '选择一个功能开始管理内容。保存成功后，公开网站即可读取最新资料。', { class: 'muted' }));
-  const stats = element('div', null, { class: 'stats-grid' });
-  for (const key of ['people', 'publications', 'assets']) {
-    const card = element('div', null, { class: 'stat-card' });
-    card.append(element('span', titles[key]), element('strong', refs[key].length), button('前往管理', () => navigate(key)));
-    stats.append(card);
+  const stem=input('pdfName','','text',{maxlength:190,pattern:'[A-Za-z0-9_\\-][A-Za-z0-9_.\\-]*'});
+  const oldName=filename(d.pdfPath).replace(/\.pdf$/i,'');
+  let manual=false, regenerate=false, pending=false, chosen;
+  function auto(){return suggestedName(year.value,short.value,type.value,title.value);}
+  function updateName() {
+    if (manual) return;
+    stem.value=chosen?.file||chosen?.restore||regenerate?auto():oldName;
   }
-  const links = element('div', null, { class: 'quick-links' });
-  for (const key of ['profile', 'users', 'audit', 'account']) links.append(button(pages[key], () => navigate(key)));
-  workspace.append(stats, element('h3', '其他功能'), links);
-}
-// 帳戶頁只管理本機帳密，角色固定為 admin。
-async function users(view = state.view) {
-  const { items } = await api('/api/v1/admin/users');
-  if (!currentView(view)) return;
-  const workspace = $('#workspace');
-  workspace.replaceChildren(element('h2', '管理员账户'), element('p', '新增账户后即可用账号密码登录；可在此启用或停用账户。'), button('新增管理员', () => newUser()));
-  for (const user of items) {
-    const row = element('div', null, { class: 'user-row' });
-    row.append(element('span', `${user.displayName} · ${user.login}`));
-    const active = element('input', null, { type: 'checkbox' }); active.checked = user.active;
-    const activeLabel = element('label', '启用', { class: 'inline-label' }); activeLabel.prepend(active);
-    const save = button('保存状态', async () => {
-      save.disabled = true; active.disabled = true;
-      try {
-        await api(`/api/v1/admin/users/${encodeURIComponent(user.id)}`, { method: 'PATCH', body: { active: active.checked, version: user.version } });
-        if (!currentView(view)) return;
-        // 修改自己的帳戶會撤銷目前 Session，不能繼續使用舊憑證。
-        if (user.id === state.user.id) return showLogin('账户已更新，请重新登录。');
-        state.dirty = false; await users(view); if (currentView(view)) notice('账户状态已更新');
-      } catch (e) { if (currentView(view)) notice(e.message, true); }
-      finally { save.disabled = false; active.disabled = false; }
-    });
-    active.addEventListener('change', () => { state.dirty = true; });
-    row.append(activeLabel, save); workspace.append(row);
-  }
-}
-// 帳戶新增與密碼變更共用原生表單，欄位、確認密碼及送出狀態只實作一次。
-function accountForm(title, description, fields, saveLabel, onSave) {
-  const view = ++state.view, workspace = $('#workspace');
-  workspace.replaceChildren(element('h2', title), element('p', description));
-  const form = element('form', null, { method: 'post' });
-  const group = element('fieldset'); form.append(group);
-  for (const [name, text, attrs] of fields) {
-    const label = element('label', text);
-    label.append(element('input', null, { name, required: '', ...attrs })); group.append(label);
-  }
-  const error = element('p', '', { role: 'alert', class: 'error' });
-  const submit = element('button', saveLabel, { type: 'submit' });
-  form.append(error, submit, button('返回', () => navigate(state.page)));
-  form.addEventListener('input', () => { state.dirty = true; });
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault(); error.textContent = '';
-    const data = Object.fromEntries(new FormData(form));
-    submit.disabled = true; group.disabled = true;
-    try {
-      if (data.confirmPassword !== (data.newPassword ?? data.password)) throw new Error('两次密码不一致');
-      delete data.confirmPassword;
-      await onSave(data, view);
-    } catch (e) { if (currentView(view)) error.textContent = e.message; }
-    finally { submit.disabled = false; group.disabled = false; }
+  const reset=button('使用自动生成名称',()=>{manual=false;regenerate=true;updateName();dirty();});
+  const nameBox=group('stack compact',group('inline',field('保存名称',stem,true),el('strong','.pdf'),reset),
+    el('small','使用英文字母、数字、下划线、连字符或点。改名后原下载链接可能失效。'));
+  stem.addEventListener('input',()=>{manual=true;});
+  for(const node of [title,year,type,short]) node.addEventListener('input',updateName);
+  const pdf=attachPicker('publications',row,restore,true,selection=>{
+    // 取消替换也要撤销本次为新文件所作的改名，避免意外修改旧下载链接。
+    if(pending&&!selection.file&&!selection.restore) manual=regenerate=false;
+    pending=!!(selection.file||selection.restore);
+    chosen=selection; nameBox.hidden=!((d.pdfPath&&!selection.clear)||selection.file||selection.restore);
+    stem.disabled=nameBox.hidden;
+    if (nameBox.hidden) manual=regenerate=false;
+    updateName();
   });
-  workspace.append(form);
+  section.append(card('论文信息',field('论文标题',title,true),group('grid two',field('发表年份',year,true),
+    field('类型',type,true),field('会议 / 期刊名称',venue),field('会议 / 期刊简称',short)),field('来源网址',source)),
+    card('作者 *',authors.box,group('inline',paste,pasteButton)),
+    card('论文 PDF · 选填',pdf.box,nameBox));
+  return id=>{
+    const values=authors.read();
+    if(!values.length) throw issue('至少需要一位作者','name');
+    if(paste.value.trim()) throw issue('请先点击批量添加，或清空尚未添加的作者');
+    const linked=values.map(a=>a.personId).filter(Boolean);
+    if(new Set(linked).size!==linked.length&&!confirm('有成员被重复关联，仍然保存？')) return;
+    const current=stem.value.trim().replace(/\.pdf$/i,'');
+    const rename=!chosen.file&&!chosen.restore&&!chosen.clear&&oldName&&current!==oldName;
+    if(rename&&!confirm('修改文件名会改变下载链接，原链接可能失效。确认修改？')) return;
+    // 自动命名时省略 pdfName，让服务端自动追加序号。显式传值表示管理员指定了名称，重名需确认。
+    const pdfName=rename || (manual&&(chosen.file||chosen.restore)) ? current : '';
+    if(!nameBox.hidden&&!current) throw issue('请填写文件名','pdfName');
+    const data={id,title:title.value.trim(),year:Number(year.value),type:type.value,authors:values,
+      venue:{name:venue.value.trim(),shortName:short.value.trim()},sourceUrl:source.value.trim(),
+      pdfPath:chosen.clear?null:d.pdfPath??null};
+    return submitContent('publications',data,row,chosen,pdfName);
+  };
 }
-// 新密碼欄位沿用同一組限制；目前密碼只檢查是否正確，不套新密碼下限。
-const newPasswordAttrs = { type: 'password', minlength: '15', maxlength: '128', autocomplete: 'new-password' };
-// 帳戶直接提交，不需要 TOTP 設定或暫存註冊狀態。
-function newUser() {
-  accountForm('新增管理员', '填写账号密码即可建立管理员；所有账户均有内容修改权限。', [
-    ['displayName', '显示名称', { maxlength: '500' }],
-    ['login', '登录名称（3–80 字符，小写英数、点、底线或连字号；首字为英数）', { pattern: '[a-z0-9][a-z0-9._-]{2,79}', maxlength: '80', autocomplete: 'off' }],
-    ['password', '密码（15–128 字符）', newPasswordAttrs],
-    ['confirmPassword', '再次输入密码', newPasswordAttrs],
-  ], '建立账户', async (data, view) => {
-    await api('/api/v1/admin/users', { method: 'POST', body: data });
-    if (currentView(view)) { state.dirty = false; await navigate('users'); notice('管理员已建立'); }
-  });
+
+// 资产页汇总三个来源，对头像和论文直接打开所属记录，不额外创建资产副本。
+const external = url=>/^https?:\/\//i.test(url||'');
+const isImage = a=>a.metadata?.mimeType?.startsWith('image/') && !/\.pdf$/i.test(a.url) &&
+  (!external(a.url)||a.metadata.purpose==='group_photo');
+function metadataFields(meta={},image=true) {
+  const alt=input('alt',meta.alt,'text',{maxlength:500}), credit=input('credit',meta.credit,'text',{maxlength:500});
+  const caption=input('caption',meta.caption);
+  return {box:group('grid two',field(image?'替代文字':'显示名称',alt),field('来源 / 作者',credit),field('说明',caption)),
+    read:()=>({...meta,alt:alt.value.trim(),credit:credit.value.trim(),caption:caption.value.trim()||null})};
 }
-// 分頁查操作紀錄，不把全部歷史讀入瀏覽器；切頁時仍核對目前畫面版本。
-async function audit(offset = 0, view = state.view) {
-  const result = await api(`/api/v1/admin/audit?offset=${offset}`);
-  if (!currentView(view)) return;
-  if (result.warnings?.length) notice(result.warnings.join('；'), true);
-  const workspace = $('#workspace'); workspace.replaceChildren(element('h2', '操作纪录'), element('p', `共 ${result.total} 笔纪录`));
-  const table = element('table'), header = element('tr');
-  ['时间', '操作者', '操作', '对象', '结果'].forEach((title) => header.append(element('th', title)));
-  table.append(header);
-  for (const row of result.items) {
-    const tr = element('tr'); ['at', 'actor', 'action', 'target', 'result'].forEach((key) => tr.append(element('td', row[key]))); table.append(tr);
-  }
-  workspace.append(result.items.length ? table : element('p', '目前没有操作纪录。', { class: 'empty-state' }));
-  const paging = element('div', null, { class: 'row-actions' });
-  // 每次翻頁更新 view，避免快速點擊造成較舊的頁面回應蓋過新頁。
-  const changePage = (next) => audit(next, ++state.view).catch((e) => notice(e.message, true));
-  if (offset) paging.append(button('上一页', () => changePage(Math.max(0, offset - 100))));
-  if (offset + 100 < result.total) paging.append(button('下一页', () => changePage(offset + 100)));
-  workspace.append(paging);
+function assetEditor(section,row,restore,mode) {
+  const d=row?.data||{}, link=mode==='link'||external(d.url);
+  const pdf=mode==='document'||d.metadata?.mimeType==='application/pdf'||/\.pdf$/i.test(d.url)||restore?.name.endsWith('.pdf');
+  const metadata=metadataFields(d.metadata,!pdf&&!link);
+  const purpose=select('purpose',{group_photo:'首页合照',other:'一般图片'},
+    d.metadata?.purpose||(restore?.kind==='groups'?'group_photo':'other'));
+  const url=input('url',d.url,'url',{placeholder:'https://'});
+  const picker=link?null:attachPicker('assets',row,restore,pdf);
+  section.append(card(link?'外部链接':pdf?'文件':'图片',link?field('网址',url,true):picker.box),
+    card('资源信息',...(!pdf&&!link?[field('用途',purpose,true)]:[]),metadata.box));
+  return id=>{
+    const selection=picker?.selection;
+    if(!link&&!selection.file&&!selection.restore&&!d.url) throw issue('请先选择文件','file');
+    const data={id,metadata:{...metadata.read(),purpose:link?d.metadata?.purpose||'other':pdf?'other':purpose.value}};
+    if (link) {
+      if(!external(url.value)) throw issue('请输入完整的网址','url');
+      data.url=url.value.trim();
+    } else if(d.url) data.url=d.url;
+    return submitContent('assets',data,row,selection);
+  };
 }
-// 密碼變更只要求目前密碼，成功後後端撤銷舊 Session，畫面回到登入頁。
-function account() {
-  accountForm('修改密码', '输入目前及新密码。变更成功后请重新登录。', [
-    ['currentPassword', '目前密码', { type: 'password', maxlength: '128', autocomplete: 'current-password' }],
-    ['newPassword', '新密码（15–128 字符）', newPasswordAttrs],
-    ['confirmPassword', '再次输入新密码', newPasswordAttrs],
-  ], '变更密码', async (data) => {
-    await api('/api/v1/auth/password', { method: 'POST', body: data });
-    showLogin('密码已变更，请重新登录。');
-  });
-}
-// ── 導覽與登入狀態 ──
-// hash 表示功能頁；切頁前確認未儲存變更，非同步回應只可更新原頁面。
-async function navigate(page, replace = false) {
-  if (!Object.hasOwn(pages, page)) page = 'dashboard';
-  if (!state.user) { state.nextPage = page; showLogin(); return; }
-  if (state.dirty && !confirm('目前有未保存输入，确定离开？')) { pageURL(state.page, true); return; }
-  state.page = page; state.dirty = false;
-  const view = ++state.view;
-  pageURL(page, replace); notice(''); document.title = `${pages[page]} · CASINO Lab 内容管理`;
-  for (const link of $('#navigation').querySelectorAll('a')) {
-    if (link.getAttribute('href') === `#/${page}`) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
-  }
-  $('#workspace').replaceChildren(element('p', '正在读取…', { role: 'status' }));
+async function openEditor(key,row=null,restore=null,mode='') {
+  if (state.saving) return;
+  const view=beginView(), back=restore?'trash':state.page==='dashboard'?key:state.page;
+  work.replaceChildren(muted('正在读取…'));
   try {
-    if (page === 'dashboard') await dashboard(view);
-    else if (page === 'profile') await profilePage(view);
-    else if (page === 'users') await users(view);
-    else if (page === 'audit') await audit(0, view);
-    else if (page === 'account') account();
-    else await contentList(page, view);
-  } catch (e) {
-    if (currentView(view)) $('#workspace').replaceChildren(element('h2', pages[page]), element('p', e.message, { class: 'error', role: 'alert' }), button('重新读取', () => navigate(page, true)));
+    const refs=key==='assets'?null:await api('admin/references');
+    if (!current(view)) return;
+    const id=row?.data.id||uniqueId();
+    const title=(restore?'恢复文件 · ':row?'编辑':'新增')+({people:'成员',publications:'论文',assets:'资产'})[key];
+    let save;
+    const editorView=editor(title,back,'保存',()=>save(id));
+    save=key==='people'?personEditor(editorView.sections,row,refs,restore):
+      key==='publications'?paperEditor(editorView.sections,row,refs,restore):assetEditor(editorView.sections,row,restore,mode);
+    if(row?.updated) editorView.sections.append(muted('创建于 '+localDate(row.created.at)+' · 上次更新 '+localDate(row.updated.at)));
+    work.replaceChildren(editorView.box); state.dirty=!!restore; work.focus();
+  } catch(e) {
+    if(current(view)) {work.replaceChildren(button('返回',()=>navigate(back,true)));report(e,'无法打开编辑页');}
   }
-  if (currentView(view)) $('#workspace').focus();
 }
-// 先確認身份及取得表單規格，才顯示登入後的側欄與操作頁。
-async function signedIn(data) {
-  if (data.user.role !== 'admin') throw new Error('后台仅限管理员使用');
-  state.user = data.user; state.csrf = data.csrf;
-  state.schemas = await api('/api/v1/admin/schema');
-  $('#identity').textContent = state.user.displayName;
-  const nav = $('#navigation'); nav.replaceChildren();
-  for (const [key, title] of Object.entries(pages)) {
-    const link = element('a', title, { href: `#/${key}` });
-    link.addEventListener('click', (event) => { event.preventDefault(); navigate(key); });
-    nav.append(link);
+
+// 每张图片使用独立且稳定的记录 ID，逐一提交。重试跳过已成功的条目，避免重复新增。
+function batchImages(purpose) {
+  if (state.saving) return;
+  const view=beginView(), items=[], queue=group('stack'), progress=el('p','',{role:'status'});
+  const bar=el('progress','',{'aria-label':'图片保存进度'});
+  const panel=editor(purpose==='group_photo'?'新增首页合照':'新增一般图片','assets','保存所选图片',async()=>{
+    if(!items.length) throw issue('请先选择图片');
+    await send(items.filter(i=>!i.done));
+    if(current(view)&&items.every(i=>i.done)) return items.length+' 张图片已上传成功';
+  });
+  function draw() {
+    queue.replaceChildren(...items.map(item=>{
+      const remove=button('移除',()=>{
+        URL.revokeObjectURL(item.preview.src);state.urls.delete(item.preview.src);
+        items.splice(items.indexOf(item),1);dirty();draw();
+      },'danger');
+      const tools=item.done?null:group('buttons',item.error?button('重试',async()=>{
+        if(state.saving) return;
+        const fields=panel.box.querySelector('fieldset');
+        state.saving=fields.disabled=true;
+        try { await send([item]); }
+        finally {if(current(view)) state.saving=fields.disabled=false;}
+      }):null,remove);
+      const status=el('small',item.done?'上传成功':item.error?.message||'已选择，等待保存',{class:item.error?'error':'status'});
+      return group('card',group('selection',item.preview,group('file-info',el('strong',item.file.name),
+        el('small',sizeText(item.file.size)),status),tools),item.done?null:item.metadata.box);
+    }));
+    const success=items.filter(i=>i.done).length;
+    bar.hidden=!items.length;bar.max=items.length||1;bar.value=success;
+    progress.textContent=`已选择 ${items.length} / 10 张 · 已保存 ${success} 张`;
+    state.dirty=items.some(i=>!i.done);
   }
-  $('#login-form').reset(); $('#login-error').textContent = '';
-  $('#login-page').hidden = true; $('#admin-shell').hidden = false;
-  await navigate(state.nextPage, true);
+  async function send(list) {
+    let failure;
+    for(const item of list) {
+      if(!current(view)) return;
+      progress.textContent='正在保存 '+item.file.name;
+      try {
+        await submitContent('assets',{id:item.id,metadata:{...item.metadata.read(),purpose}},null,{file:item.file});
+        item.done=true;item.error=null;
+      } catch(e) {if(!current(view)) return;item.error=e;failure??=e;}
+      if(current(view)) draw();
+    }
+    if(failure&&current(view)) report(failure,'部分图片未保存，已成功的图片无需重传');
+  }
+  const zone=dropzone(false,files=>{
+    if(items.length+files.length>10) return popup('选择数量超限','本次最多选择 10 张图片，请移除多余项目。');
+    for(const file of files) items.push({id:uniqueId(),file,preview:previewFile(file),metadata:metadataFields()});
+    draw();
+  },true);
+  panel.sections.append(card('选择图片',zone,progress,bar),queue);
+  draw();work.replaceChildren(panel.box);work.focus();
 }
-// 載入時恢復 Cookie Session；正常未登入不顯示錯誤，服務故障則提示。
-async function bootstrap() {
-  state.nextPage = pageFromHash();
-  const epoch = state.epoch;
-  try { await signedIn(await api('/api/v1/auth/session')); }
-  catch (e) { if (epoch === state.epoch) showLogin(e.status === 401 ? '' : e.message); }
+
+async function assets() {
+  const [people,papers,items]=await Promise.all([records('people'),records('publications'),records('assets')]);
+  const tabs=group('tabs'), area=group('stack');
+  function section(label,rows,groupPhoto) {
+    const cards=group('gallery');
+    for(const row of rows) {
+      const d=row.data, key=groupPhoto==null?'people':'assets';
+      const name=nameOf(key,d);
+      const photo=external(d.url||d.portrait?.url)?muted('外部图片'):row.fileSize===null?muted('找不到图片'):picture(key,d.id,name,'tile-image');
+      const show=button('',()=>openEditor(key,row),'tile-open');
+      show.append(photo,shortTitle(name));
+      cards.append(group('tile',show,group('tile-tools',el('small',sizeText(row.fileSize)),key==='assets'?
+        rowActions(key,row):button('编辑成员',()=>openEditor(key,row),'mini'))));
+    }
+    return group('stack compact',group('heading',el('h2',label+' · '+rows.length),
+      groupPhoto==null?null:button('添加图片',()=>batchImages(groupPhoto?'group_photo':'other'),'','plus')),
+      rows.length?cards:muted('暂无图片'));
+  }
+  function draw(tab) {
+    state.assetTab=tab; tabs.replaceChildren();
+    for(const [id,label] of Object.entries({images:'图片',papers:'论文 PDF',other:'其他'})) {
+      tabs.append(button(label,()=>draw(id),id===tab?'selected':'plain'));
+    }
+    if(tab==='images') {
+      const images=items.filter(r=>isImage(r.data));
+      area.replaceChildren(section('成员照片',people.filter(r=>r.data.portrait),null),
+        section('首页合照',images.filter(r=>r.data.metadata.purpose==='group_photo'),true),
+        section('一般图片',images.filter(r=>r.data.metadata.purpose!=='group_photo'),false));
+    } else if(tab==='papers') {
+      const rows=papers.filter(r=>r.data.pdfPath);
+      area.replaceChildren(card('论文 PDF · '+rows.length,muted('可在论文编辑页替换、移除或重命名文件。'),
+        table(['关联论文','文件名','大小','操作'],rows.map(r=>[shortTitle(r.data.title),filename(r.data.pdfPath),sizeText(r.fileSize),
+          group('buttons nowrap',download('publications',r.data.id),button('编辑论文',()=>openEditor('publications',r)))]),'files')));
+    } else {
+      area.replaceChildren(group('buttons',button('添加文件',()=>openEditor('assets',null,null,'document'),'primary','plus'),
+        button('添加外部链接',()=>openEditor('assets',null,null,'link'),'','plus')),
+        group('card',table(['名称','类型','大小','操作'],items.filter(r=>!isImage(r.data)).map(r=>{
+          const link=external(r.data.url);
+          return [assetName(r.data),link?'外部链接':'PDF',sizeText(r.fileSize),rowActions('assets',r,
+            link?el('a','打开',{href:r.data.url,target:'_blank',rel:'noopener noreferrer'}):download('assets',r.data.id))];
+        }))));
+    }
+  }
+  draw(state.assetTab); return group('stack',heading('资产管理'),tabs,area);
 }
-// ── 頁面事件：表單與導覽只呼叫 API，不把憑證存入瀏覽器儲存。 ──
-$('#login-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const form = event.currentTarget, submit = form.querySelector('[type=submit]'); submit.disabled = true;
-  const epoch = ++state.epoch; // 明確登入優先於稍後回來的初始 Session 查詢。
-  $('#login-error').textContent = '';
-  try { await signedIn(await api('/api/v1/auth/login', { method: 'POST', body: Object.fromEntries(new FormData(form)) })); }
-  catch (e) {
-    if (epoch === state.epoch) showLogin(e.message);
-  } finally { submit.disabled = false; }
-});
-$('#logout').addEventListener('click', async () => {
-  if (state.dirty && !confirm('未保存输入将清除，确定登出？')) return;
-  $('#logout').disabled = true;
-  try { await api('/api/v1/auth/logout', { method: 'POST' }); showLogin('已登出。'); state.nextPage = 'dashboard'; }
-  catch (e) { notice(e.message, true); }
-  finally { $('#logout').disabled = false; }
-});
-window.addEventListener('hashchange', () => {
-  if (state.user) navigate(pageFromHash(), true);
-  else if (location.hash !== '#/login') { state.nextPage = pageFromHash(); pageURL('login', true); }
-});
-window.addEventListener('beforeunload', (event) => { if (state.dirty) { event.preventDefault(); event.returnValue = ''; } });
-bootstrap();
+
+// 恢复需要选择关联目标，沿用内容编辑的版本检查，避免覆盖其他管理员刚更新的记录。
+async function trashPage(view) {
+  const panel=group('stack');
+  let serial=0;
+  async function restore(item) {
+    const [people,papers,items]=await Promise.all([records('people'),records('publications'),records('assets')]);
+    if(!current(view)) return;
+    const pdf=item.name.endsWith('.pdf'), primary=pdf?'publications':'people';
+    const available=items.filter(r=>!external(r.data.url)&&pdf===(r.data.metadata.mimeType==='application/pdf'));
+    const rows=[...(pdf?papers:people).map(r=>[primary,r]),...available.map(r=>['assets',r])];
+    const target=select('target',{'new':pdf?'新增其他 PDF':'新增图片资产'},'new','恢复到');
+    rows.forEach(([key,row],i)=>target.append(el('option',pages[key]+' · '+nameOf(key,row.data),{value:'r'+i})));
+    popup('恢复文件','选择要关联的内容，核对后点击保存。已有的文件将被替换。',null,'继续',()=>{
+      const [key,row]=target.value==='new'?['assets',null]:rows[Number(target.value.slice(1))];
+      return openEditor(key,row,item);
+    });
+    message.querySelector('p').after(field('恢复到',target,true));
+  }
+  async function load(page) {
+    const tick=++serial;
+    try {
+      const data=await api('admin/trash?limit=25&offset='+(page-1)*25);
+      if(!current(view)||tick!==serial) return;
+      panel.replaceChildren(table(['文件','分类','大小','保留至','操作'],data.items.map(item=>[
+        group('person',item.name.endsWith('.pdf')?download('trash',item.id):picture('trash',item.id),shortTitle(item.name)),
+        kinds[item.kind],sizeText(item.size),localDate(item.expiresAt),
+        button('恢复',()=>restore(item).catch(e=>{if(current(view))report(e);}))])),
+        pager(data.total,page,load));
+    } catch(e) {if(current(view))report(e);}
+  }
+  await load(1);
+  return group('stack',heading('回收站'),card('最近移除的文件',muted('后台上传的文件在最后一次移除后保留 30 天。这里仅恢复文件，不恢复已删除的记录。'),panel));
+}
+
+// 客户端即时说明规则，服务端独立校验。只把新密码发送给对应的账号接口。
+function passwordChecks(value) {
+  const groups=[/\p{Lu}/u,/\p{Ll}/u,/\p{Nd}/u,/[\p{P}\p{S}]/u].map(re=>re.test(value));
+  return {groups,length:[...value].length>=8&&[...value].length<=128, enough:groups.filter(Boolean).length>=3};
+}
+function accountForm(create) {
+  const view=state.view, login=input('login','','text',{autocomplete:'off',minlength:3,maxlength:80,pattern:'[a-z0-9][a-z0-9._\\-]{2,79}'}),
+    name=input('displayName'), old=input('currentPassword','','password',{autocomplete:'current-password',maxlength:128}),
+    password=input(create?'password':'newPassword','','password',{autocomplete:'new-password',minlength:8,maxlength:128}),
+    confirmPassword=input('confirmPassword','','password',{autocomplete:'new-password',maxlength:128});
+  const hints=group('chips');
+  function rules(){
+    const {groups,length}=passwordChecks(password.value);
+    hints.replaceChildren(...['8–128 位','大写字母','小写字母','数字','符号'].map((label,i)=>{
+      const ok=i===0?length:groups[i-1];return badge((ok?'✓ ':'')+label,ok?'':'dim');
+    }));
+  }
+  password.addEventListener('input',rules);rules();
+  const panel=editor(create?'新增管理员':'账号与密码',create?'users':'dashboard',create?'创建账号':'修改密码',async()=>{
+    if(password.value!==confirmPassword.value) throw issue('两次密码不一致','confirmPassword');
+    const checks=passwordChecks(password.value);
+    if(!checks.length||!checks.enough) throw issue('请按提示设置符合要求的密码',create?'password':'newPassword');
+    const account=create?login.value.trim():state.user.login;
+    if(account&&account.toLowerCase()===password.value.toLowerCase())
+      throw issue('密码不能与账号相同',create?'password':'newPassword');
+    if(create) {
+      await api('admin/users','POST',{displayName:name.value.trim(),login:login.value.trim(),password:password.value});
+      return '管理员已创建';
+    }
+    await api('auth/password','POST',{currentPassword:old.value,newPassword:password.value});
+    if(current(view)) showLogin('密码已修改，请重新登录');
+  });
+  panel.sections.append(card(create?'账号信息':'修改密码',
+    create?group('grid two',field('显示名称',name,true),field('账号',login,true,'3–80 位小写字母、数字、点、下划线或连字符')) :
+      group('stack',muted(state.user.displayName+' · '+state.user.login),field('当前密码',old,true)),
+    field('新密码',password,true,'至少包含下面四类字符中的三类，避免常见密码和账号名。'),hints,
+    field('确认新密码',confirmPassword,true)));
+  return panel.box;
+}
+async function users() {
+  const view=state.view, {items}=await api('admin/users'), enabled=items.filter(u=>u.active).length;
+  async function toggle(user) {
+    const label=user.active?'停用':'启用';
+    if(state.saving||!confirm('确定'+label+'账号“'+user.login+'”？')) return;
+    state.saving=true;
+    try {
+      await api('admin/users/'+user.id,'PATCH',{active:!user.active,version:user.version});
+      if(current(view)) {
+        if(user.id===state.user.id) showLogin('当前账号已停用');
+        else await finish('账号已'+label);
+      }
+    }catch(e){if(current(view)) report(e);}
+    finally{if(current(view)) state.saving=false;}
+  }
+  return group('stack',heading('管理员账号',button('新增管理员',()=>{
+    if(!state.saving){beginView();work.replaceChildren(accountForm(true));}
+  },'primary','plus')),group('card',table(['管理员','状态','创建时间','操作'],items.map(user=>{
+    const action=button(user.active?'停用':'启用',()=>toggle(user),user.active?'danger':'');
+    action.disabled=user.active&&enabled===1;
+    if(action.disabled) action.title='必须保留至少一位启用的管理员';
+    return [group('buttons',el('strong',user.displayName+' · '+user.login),user.id===state.user.id?badge('当前账号'):null),
+      badge(user.active?'已启用':'已停用',user.active?'':'dim'),localDate(user.createdAt),action];
+  }))));
+}
+async function auditPage(view) {
+  const [accounts,refs]=await Promise.all([api('admin/users'),api('admin/references')]);
+  const actor=select('actor',{'':'全部人员',...Object.fromEntries(accounts.items.map(u=>[u.id,u.displayName+' · '+u.login]))},'','操作人');
+  const action=select('action',{'':'全部操作',...actions},'','操作类型');
+  const from=input('start','','date',{'aria-label':'开始日期'}),to=input('end','','date',{'aria-label':'结束日期'});
+  const result=group('results');
+  let serial=0;
+  async function load(page) {
+    // 同一页面可能连续切换筛选条件，只有最后一次查询可以更新列表或弹出错误。
+    const tick=++serial;
+    try {
+      const params=new URLSearchParams({offset:(page-1)*25,limit:25});
+      if(actor.value) params.set('actor',actor.value);
+      if(action.value) params.set('action',action.value);
+      // 按用户本地日历选取整天，结束边界取次日零点（不含），再转换为 API 接受的 UTC。
+      if(from.value) params.set('start',new Date(from.value+'T00:00:00').toISOString());
+      if(to.value) {
+        const date=new Date(to.value+'T00:00:00');date.setDate(date.getDate()+1);params.set('end',date.toISOString());
+      }
+      const data=await api('admin/audit?'+params);
+      if(!current(view)||tick!==serial) return;
+      result.replaceChildren(...(data.warnings||[]).map(text=>el('p',text,{class:'warning'})),
+        logRows(data.items,accounts.items,refs.items),pager(data.total,page,load));
+    }catch(e){if(current(view)&&tick===serial) report(e,'读取记录失败');}
+  }
+  const bar=group('toolbar',actor,action,from,el('span','至'),to,button('查询',()=>load(1),'primary'));
+  await load(1);
+  return group('stack',heading('操作记录'),group('card',bar,result));
+}
+start();

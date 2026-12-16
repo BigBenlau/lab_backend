@@ -1,34 +1,33 @@
-# Lab Website Backend Demo
+# CASINO Lab 网站管理系统
 
-小型研究團隊的內容管理後端，採用Python 3.14、FastAPI、Pydantic與SQLite，配備原生HTML／CSS／JavaScript管理介面。
+CASINO Lab 使用 Python 3.14、FastAPI、Pydantic 和 SQLite 管理实验室成员、校友、论文及网站资源。管理后台使用原生 HTML、CSS 和 JavaScript。管理员保存内容后，官网下次请求即可读取更新。
 
-## 功能
+## 主要功能
 
-- 管理成員、校友、論文與資產連結，儲存成功即公開。
-- 简体中文管理界面，个人主页支持直接编辑正文、加粗和链接、选择已有照片，并即时预览；沿用现有成员记录和登录权限。
-- 成員按姓氏排序；論文作者以成員ID關聯，個人頁自動取得相關論文。
-- 論文按新增順序倒序，首頁顯示前三篇；支援同源PDF下載路徑。
-- 管理員帳密登入、帳戶啟停、版本衝突檢查及操作審計。
-- 離線CSV批量新增、缺檔檢查、資料庫與靜態檔配對備份、可用性告警。
+- **成员与校友**　管理照片、职衔、多重身份、毕业年月和个人介绍。成员按姓氏排序，个人页面自动列出与该成员关联的论文。
+- **个人主页**　在简体中文后台选择成员，直接编辑简介、加粗文字、插入链接并即时预览。可选用资源库图片或上传新照片，保存后同步更新官网成员页。
+- **论文**　维护作者顺序和实际署名，上传、无损压缩或重命名 PDF。论文列表按入库时间倒序，首页接口还提供最新三篇的摘要。
+- **资产**　分类查看成员照片、首页合照、一般图片、论文 PDF 和其他文件。图片可批量上传。后台上传的文件失去最后一处引用后，在私有回收站保留 30 天。
+- **账号与运维**　支持管理员登录、账号启停、编辑冲突检测、操作记录查询、离线 CSV 导入、缺档检查、可用性告警和每月配套备份。
 
-每次內容請求均讀SQLite。30位成員／300篇論文是性能規劃基準，並非筆數上限。資產只管理網址與描述，實體檔案保存在後端管理的 volume，由官網 Nginx 唯讀提供。
+## 项目结构
 
-## 結構
+| 目录 | 用途 |
+|---|---|
+| `lab_backend/` | 八个 Python 功能模块，提供只读的公开 API 和需登录的管理 API |
+| `admin_frontend/admin/` | 后台登录、工作台和各项管理表单 |
+| `public_frontend/` | 本仓库内的英文官网 |
+| `deploy/` | Docker Compose、Nginx、证书和每月备份命令 |
+| `scripts/` | 媒体转换、内容初始化、契约同步和维护工具 |
 
-`lab_backend/`包含八個Python功能模組，`admin_frontend/admin/`為管理頁，`public_frontend/`為官網程式。`deploy/`提供gateway、public-api、admin-api三個常駐容器。共用Nginx將官網HTTP 80轉至HTTPS 443，並在27182提供管理頁。兩個API各自使用獨立內網與資料權限。管理來源由雲端防火牆限制，後台以帳密登入。部署採固定預設值，不需.env或指定ADMIN_HOST。
+三个常驻容器分别为 `gateway`、`public-api` 和 `admin-api`。共用 Nginx 将官网 HTTP 80 转到 HTTPS 443，在 27182 提供管理入口。管理来源由云防火墙限制。两个 API 使用独立内网和数据权限，均不发布主机端口。Python 和媒体工具运行于容器内。
 
-SQLite保存在一個Docker named volume中：內容庫content.db保存assets、people、publications；管理庫admin.db保存users、audit，共5表47欄。公開API為4個GET，管理／登入為14個操作模板，按資源展開22個操作。
+同一 Docker 数据卷保存两份 SQLite 数据库和网站文件。`content.db` 管理三张内容表，`admin.db` 管理账号与操作记录。公开 API 提供 4 个 GET，管理和登录共有 16 个操作模板。30 位成员和 300 篇论文是性能规划基准，实际记录数可以超过该规模。
 
-Python與維護工具全部在容器內，VPS只需已有Docker、Compose及可用維護控制台，SSH不必公開。`sh deploy/lab.sh`統一建置、初始化與啟動；tools維護容器按需執行，亦可選擇常駐監測，不需主機Python或systemd。
+初始化只建立空库，首位管理员由离线命令创建。首次内容可用 `seed` 预览后导入，原始数据和图片不打包进镜像。运行时固定设置位于 `public/site.json`，图片和 PDF 位于 `public/assets/`。网关只读挂载公开目录，重建网站不会覆盖已录入内容。
 
-初始化只建立空庫，首位管理員由CLI建立，內容由管理介面或CSV匯入。可明確執行seed，將`public_frontend/dist/data`轉成CSV、將`dist/assets`複製為首次資產，再預覽匯入。根目錄`lab.json`只作私人參考；兩份原始JSON均不進Git或映像，也不在服務啟動時讀取。登入採Argon2與基本Session保護，完整正式登入安全另階段完善。
+## 文档
 
-公開網站程式碼位於`public_frontend/`，是本倉庫的普通資料夾，可直接修改並與後端一起提交。gateway映像只加入官網五個頁面程式檔及管理頁程式；固定設定放volume的`public/site.json`，圖片／PDF放`public/assets/`，由後端維護工具管理。重建前端不會覆寫資料，gateway僅掛公開資料子目錄唯讀。
-
-## 文件
-
-- [架構、安全及閱讀程式](ARCHITECTURE.md)
-- [API清單與管理對接](docs/API.md) · [公開前端對接](docs/PUBLIC_API.md)
-- [SQLite欄位與關聯](docs/DATABASE.md)
-- [阿里雲香港 SAS 正式 HTTPS 部署與維護](docs/OPERATIONS.md)
+- [架构与安全](ARCHITECTURE.md) · [部署与维护](docs/OPERATIONS.md)
+- [管理接口](docs/API.md) · [官网对接](docs/PUBLIC_API.md) · [SQLite 字段与关联](docs/DATABASE.md)
 - [Public OpenAPI](docs/public-openapi.json) · [Admin OpenAPI](docs/admin-openapi.json)
