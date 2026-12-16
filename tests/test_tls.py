@@ -25,6 +25,7 @@ class CertificateTests(unittest.TestCase):
         for name, value in {'ip': self.ip, 'email': 'ops@example.org', 'project': str(self.root)}.items():
             (self.state / name).write_text(value + '\n')
         self.trace = self.root / 'trace'
+        self.journal = self.root / 'journal'
         self.env = {**os.environ, 'TEST_ROOT': str(self.root), 'PATH': str(self.bin) + ':' + os.environ['PATH']}
         self.openssl = shutil.which('openssl')
         if not self.openssl or 'OpenSSL 3.' not in subprocess.check_output([self.openssl, 'version'], text=True):
@@ -48,6 +49,11 @@ esac
 ''')
         self.command('flock', 'exit 0')
         self.command('sleep', 'exit 0')
+        # 拦截所有日志参数，既不写主机日志，也能发现泄漏在消息以外的参数。
+        self.command('logger', '''
+echo "$*" >> "$TEST_ROOT/journal"
+[ "${FAIL_LOGGER:-0}" = 0 ]
+''')
         self.command('timeout', 'if [ "$1" = -k ]; then shift 3; else shift; fi\nexec "$@"')
         self.command('docker', '''
 echo "docker $*" >> "$TEST_ROOT/trace"
@@ -55,12 +61,20 @@ case "$1" in
   image) exit 0 ;;
   inspect) exit 1 ;;
   run)
+    echo 'ops@example.org /state/accounts/fixture.key'
+    echo 'sensitive-output-from-lego' >&2
+    [ "${FAIL_ISSUE:-0}" = 0 ] || exit 91
     while [ "$1" != --cert.name ]; do shift; done
     for ext in key crt; do cp "$TEST_ROOT/candidate.$ext" "$TEST_ROOT/state/lego/certificates/$2.$ext"; done ;;
   *) exit 91 ;;
 esac
 ''')
         self.command('openssl', '''
+if [ "${BAD_DATE:-0}" = 1 ] && [ "$1" = x509 ]; then
+  case "$*" in
+    *-enddate*) echo 'notAfter=2026-01-01 00:00:00Z ops@example.org'; exit 0 ;;
+  esac
+fi
 if [ "$1" = s_client ]; then
   echo "$*" >> "$TEST_ROOT/trace"
   case "$*" in
@@ -90,12 +104,31 @@ exec ''' + shlex.quote(self.openssl) + ' "$@"')
 
     def invoke(self, *args, success=True, **env):
         self.trace.write_text('')
+        self.journal.write_text('')
         result = subprocess.run(['bash', str(self.script), *args], cwd=self.root, env={**self.env, **env},
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode == 0, success, result.stderr)
+        journal = self.journal.read_text()
+        for secret in ('ops@example.org', '/state/accounts/', 'sensitive-output-from-lego', 'PRIVATE KEY'):
+            self.assertNotIn(secret, journal + result.stdout + result.stderr)
+        for secret in (str(self.root), self.ip, *self.domains, 'Fingerprint', '.key', '.pem'):
+            self.assertNotIn(secret, journal)
         calls = self.trace.read_text()
         self.assertNotRegex(calls, r'lab (stop|restart|up|start) ')
         return calls
+
+    def assert_events(self, *events):
+        """只允许固定事件与证书的 UTC 到期时间。检查顺序、优先级及是否重记。"""
+        expected = []
+        for event in events:
+            priority = 'daemon.err' if event.startswith('FAILED ') else 'daemon.info'
+            if event in ('CHECK_OK', 'INSTALL_SUCCESS', 'REPAIR_SUCCESS', 'RENEW_SUCCESS'):
+                expiry = subprocess.check_output(
+                    [self.openssl, 'x509', '-in', self.mounts[0] / 'cert.pem', '-noout',
+                     '-enddate', '-dateopt', 'iso_8601'], text=True)
+                event += ' expires=' + expiry.strip().removeprefix('notAfter=').replace(' ', 'T')
+            expected.append(f'-t lab-tls -p {priority} -- {event}')
+        self.assertEqual(self.journal.read_text().splitlines(), expected)
 
     def test_migration_renewal_and_rollback(self):
         # 遺留模式檔與有效的舊掛載不應讓新排程繼續只簽兩個名稱。
@@ -107,7 +140,9 @@ exec ''' + shlex.quote(self.openssl) + ' "$@"')
         leaf = self.candidate(self.sans[::-1])
         key = (self.root / 'candidate.key').read_bytes()
         calls = self.invoke('renew')
+        self.assert_events('RENEW_STARTED', 'CERTIFICATE_ISSUED', 'NGINX_RELOADED', 'RENEW_SUCCESS')
         order = shlex.split(next(line for line in calls.splitlines() if line.startswith('docker run ')))
+        self.assertEqual(order[order.index('--log-driver') + 1], 'none')
         self.assertEqual([order[i + 1] for i, flag in enumerate(order) if flag == '--domains'], [*self.domains, self.ip])
         self.assertEqual(order[order.index('--profile') + 1], 'shortlived')
         self.assertEqual(order[order.index('--network') + 1], 'lab-backend_edge')
@@ -118,6 +153,7 @@ exec ''' + shlex.quote(self.openssl) + ' "$@"')
                 self.assertIn(f'127.0.0.1:{port} -servername {name} -verify_hostname {name}', calls)
             self.assertIn(f'127.0.0.1:{port} -noservername -verify_ip {self.ip}', calls)
         fresh = self.invoke('renew')
+        self.assert_events('CHECK_OK')
         self.assertNotIn('docker run', fresh)
         self.assertNotIn('nginx -s reload', fresh)
 
@@ -126,11 +162,58 @@ exec ''' + shlex.quote(self.openssl) + ' "$@"')
         shutil.copyfile(self.root / 'candidate.crt', next(self.cache.glob('*.crt')))
         self.candidate(self.sans)
         calls = self.invoke('renew', success=False, FAIL_ADMIN='1')
+        self.assert_events('RENEW_STARTED', 'CERTIFICATE_ISSUED', 'FAILED stage=handshake')
         self.assertIn('docker run', calls)
         self.assertEqual(calls.count('nginx -s reload'), 2)
         for directory in self.mounts:
             self.assertEqual((directory / 'cert.pem').read_bytes(), leaf)
             self.assertEqual((directory / 'key.pem').read_bytes(), key)
+
+        # 从缓存重新部署已签发的证书，只在本次真正提交后计一次成功。
+        self.assertNotIn('docker run', self.invoke('renew'))
+        self.assert_events('NGINX_RELOADED', 'RENEW_SUCCESS')
+        self.invoke('renew')
+        self.assert_events('CHECK_OK')
+
+    def test_repair_and_logging_failures_do_not_count_as_renewals(self):
+        self.candidate(self.sans)
+        self.invoke('issue', OFFLINE='1')
+        self.assert_events('ISSUE_STARTED', 'CERTIFICATE_ISSUED', 'INSTALL_SUCCESS')
+        # 只改 PEM 的空白，重载的叶证书指纹仍与原来相同。
+        for directory in self.mounts:
+            with (directory / 'cert.pem').open('ab') as cert:
+                cert.write(b'\\n')
+        self.assertIn('nginx -s reload', self.invoke('renew', FAIL_LOGGER='1'))
+        self.assert_events('NGINX_RELOADED', 'REPAIR_SUCCESS')
+        self.invoke('renew', BAD_DATE='1')
+        self.assertEqual(self.journal.read_text().splitlines(), ['-t lab-tls -p daemon.info -- CHECK_OK'])
+
+    def test_success_requires_commit_even_after_all_handshakes(self):
+        old = self.candidate(self.sans, days=2)
+        for ext, name in [('crt', 'cert.pem'), ('key', 'key.pem')]:
+            source = self.root / f'candidate.{ext}'
+            shutil.copyfile(source, self.cache / f'lab-web-{self.ip}.{ext}')
+            for directory in self.mounts:
+                shutil.copyfile(source, directory / name)
+        self.candidate(self.sans)
+        # 只让最后一步 pending -> previous 失败，保留实际的恢复流程。
+        self.command('mv', '''
+if [ "$1" = "$TEST_ROOT/state/pending" ] && [ "$2" = "$TEST_ROOT/state/previous" ]; then exit 1; fi
+exec ''' + shlex.quote(shutil.which('mv')) + ' "$@"')
+        calls = self.invoke('renew', success=False)
+        self.assertEqual(calls.count('s_client '), 8)
+        self.assert_events('RENEW_STARTED', 'CERTIFICATE_ISSUED', 'NGINX_RELOADED', 'FAILED stage=commit')
+        for directory in self.mounts:
+            self.assertEqual((directory / 'cert.pem').read_bytes(), old)
+
+    def test_issuance_and_early_errors_are_sanitized(self):
+        self.invoke('renew', success=False, FAIL_ISSUE='1')
+        self.assert_events('RENEW_STARTED', 'FAILED stage=issuance')
+        self.assertFalse((self.state / 'pending').exists())
+        self.invoke('renew', success=False, OFFLINE='1', FAIL_LOGGER='1')
+        self.assert_events('FAILED stage=gateway')
+        self.invoke('ops@example.org', success=False)
+        self.assert_events('FAILED stage=configuration')
 
     def test_fresh_certificate_recovers_missing_key_from_live_mount(self):
         self.candidate(self.sans)

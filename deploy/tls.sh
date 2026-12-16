@@ -1,16 +1,40 @@
 #!/bin/bash
 # 在 SAS 主機協調 Docker 與兩個唯讀 TLS 掛載。ACME 帳戶和站點私鑰只存私人目錄。
+set +x  # 即使从调试终端启动，也不回显带邮箱的命令参数。
 set -euo pipefail
 umask 077
 stage=configuration
-# 排程日誌只含固定階段名；lego 的原始輸出可能包含電子信箱。
-log_status() {
-  if [[ ${LAB_TLS_CRON:-0} == 1 ]]; then
-    if [[ $1 == 0 ]]; then logger -t lab-tls OK
-    else logger -p daemon.err -t lab-tls "FAILED stage=$stage"; fi
+tmp=''
+
+# 手动执行和 cron 共用同一日志入口。只传固定事件、阶段和校验过的到期时间。
+# 日志服务故障不能触发证书回滚，也不能把原有的失败退出码改为成功。
+log_event() {
+  logger -t lab-tls -p "${2:-daemon.info}" -- "$1" || echo '无法写入 TLS 状态日志' >&2
+}
+log_result() {
+  local expiry pattern='^notAfter=([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}:[0-9]{2})Z$'
+  # 只提取 UTC 时间。OpenSSL 不支持该格式时仍记录事件，绝不转发原始输出。
+  if expiry=$(openssl x509 -in "$cert" -noout -enddate -dateopt iso_8601 2>/dev/null) &&
+     [[ $expiry =~ $pattern ]]; then
+    log_event "$1 expires=${BASH_REMATCH[1]}T${BASH_REMATCH[2]}Z"
+  else
+    log_event "$1"
   fi
 }
-trap 'log_status "$?"' EXIT
+
+finish() {
+  local rc=$?
+  trap - EXIT HUP INT TERM
+  # 回滚也可能失败。先记录最初的失败阶段，再按原有规则恢复挂载。
+  if (( rc != 0 )); then log_event "FAILED stage=$stage" daemon.err; fi
+  # 取得锁并完成上一次恢复后才会创建 tmp，提前退出时不能碰其他任务的 pending。
+  if [[ -n $tmp ]]; then
+    rm -rf -- "$tmp"
+    if [[ -d $pending ]]; then recover; fi
+  fi
+  exit "$rc"
+}
+trap finish EXIT
 state=/var/lib/lab-tls
 image=goacme/lego:v5.6.0
 validator=lab-tls-validation
@@ -89,8 +113,10 @@ recover() (
   mv "$pending" "$state/restored"
 )
 if [[ -d $pending ]]; then
+  stage=recovery
   echo '恢復上一次中斷的 TLS 操作' >&2
   recover
+  stage=configuration
 fi
 # 首次與續期共用同一份識別清單。IP 由 SAS 的私人設定提供，地址變更時使用新的快取。
 domains=(casino.ye.wang crab.ye.wang ye.wang)
@@ -112,6 +138,16 @@ install -d -m 0700 -o 10001 -g 10001 "$state/lego"
 
 # 核對實際送出的葉憑證、身份、信任鏈。連到本機映射，公網防火牆另從外部核對。
 fingerprint() { openssl x509 "$@" -noout -fingerprint -sha256; }
+# 对比安装前的叶证书，指纹仅用于判断，不写入日志。重装同一张证书或修复
+# 单个挂载不重复统计。上次签发后回滚，本次从缓存真正换证仍算一次成功。
+replaces_both_certs() {
+  local current previous dir
+  current=$(fingerprint -in "$cert") || return 1
+  for dir in "${dirs[@]}"; do
+    previous=$(fingerprint -in "$state/previous/${dir##*/}-cert.pem") || return 1
+    [[ $previous != "$current" ]] || return 1
+  done
+} 2>/dev/null
 served_identity() {
   local port=$1 expected=$2 seen
   shift 2
@@ -157,12 +193,13 @@ fresh() {
 verify_pair() {
   local candidate=${1:-$key}
   [[ -f $cert && ! -L $cert && -f $candidate && ! -L $candidate ]] || return 1
-  verify_identities || return 1
+  verify_identities >/dev/null 2>&1 || return 1
   openssl x509 -in "$cert" -noout -pubkey > "$tmp/cert.pub" || return 1
   openssl pkey -in "$candidate" -passin pass: -pubout > "$tmp/key.pub" || return 1
   cmp -s "$tmp/cert.pub" "$tmp/key.pub"
 }
 
+stage=gateway
 running=$(lab ps --status running -q gateway)
 if [[ -n $running ]]; then
   lab exec -T gateway sh -c 'test "$LAB_HTTP_TEST" = false' || die '先完成 HTTP 測試入口切換'
@@ -175,22 +212,10 @@ else
   done
 fi
 
+stage=cache
 tmp=$(mktemp -d "$state/work.XXXXXXXX")
-finish() {
-  rc=$?
-  trap - HUP INT TERM
-  trap 'log_status "$?"' EXIT
-  rm -rf -- "$tmp"
-  if [[ -d $pending ]]; then
-    # 還原失敗會以非零狀態退出，保留 pending 供人工或下次重試。
-    recover
-  fi
-  exit "$rc"
-}
-trap finish EXIT
 trap 'exit 1' HUP INT TERM
 
-stage=cache
 issue=true
 if fresh && ! verify_pair >/dev/null 2>&1; then
   # 有效葉憑證可能遺失快取私鑰。先嘗試已安裝且公鑰吻合的副本。
@@ -215,12 +240,14 @@ if fresh && verify_pair; then
      cmp -s "$cert" secrets/public-tls/cert.pem && cmp -s "$key" secrets/public-tls/key.pem &&
      cmp -s "$cert" secrets/tls/cert.pem && cmp -s "$key" secrets/tls/key.pem && serving; then
     echo '兩個端口已使用有效版本'
+    log_result CHECK_OK
     exit 0
   fi
 else
   docker image inspect "$image" >/dev/null || die '請先下載手冊指定的 lego 映像'
 fi
 
+stage=backup
 mkdir "$tmp/backup"
 for dir in "${dirs[@]}"; do
   install -d -o 10001 -g 10001 -m 0700 "$dir"
@@ -236,19 +263,24 @@ if "$issue"; then
   stage=issuance
   # 網站上線後由 gateway 分流。首次上線前才由 lego 直接綁定公網 443。
   if [[ -n $running ]]; then
+    log_event RENEW_STARTED
     network=(--network lab-backend_edge)
   else
+    log_event ISSUE_STARTED
     network=(-p 0.0.0.0:443:8443)
   fi
-  timeout -k 15s 5m docker run --rm --name "$validator" --label lab.tls=validation \
+  # lego 可能输出邮箱、站点标识和密钥路径，同时关闭临时容器日志和终端回显。
+  timeout -k 15s 5m docker run --rm --log-driver none --name "$validator" --label lab.tls=validation \
     --pull=never --read-only --cap-drop ALL --security-opt no-new-privileges \
     --user 10001:10001 --tmpfs /tmp:rw,nosuid,nodev,size=16m \
     "${network[@]}" --mount "type=bind,src=$state/lego,dst=/state" \
     "$image" run --accept-tos --email "$email" --path /state "${request[@]}" \
     --cert.name "$cert_name" --force-cert-domains --profile shortlived \
-    --tls --tls.address :8443 --ari-disable --renew-days "$((renew_days + 1))" --no-random-sleep
+    --tls --tls.address :8443 --ari-disable --renew-days "$((renew_days + 1))" --no-random-sleep \
+    >/dev/null 2>&1 || die '证书签发失败，请检查 DNS、443 验证入口及 lego 运行环境'
   fresh || die '未取得新的有效期，保留上次部署'
-  verify_pair
+  verify_pair >/dev/null 2>&1 || die '新证书的身份、信任链或密钥校验失败'
+  log_event CERTIFICATE_ISSUED
 fi
 
 stage=installation
@@ -266,8 +298,17 @@ if [[ -n $running ]]; then
     (( attempt < 10 )) || die '兩個端口的握手或憑證指紋檢查失敗'
     sleep 1
   done
+  log_event NGINX_RELOADED
 fi
-# 先保留上一套，最後一次 rename 表示本次提交成功。
+# 在线换证必须通过八组握手且提交成功。仅签发、发出重载信号或回滚都不算成功。
+stage=commit
 rm -rf -- "$state/previous"
 mv "$pending" "$state/previous"
+if [[ -z $running ]]; then
+  log_result INSTALL_SUCCESS
+elif replaces_both_certs; then
+  log_result RENEW_SUCCESS
+else
+  log_result REPAIR_SUCCESS
+fi
 echo '已安裝三個域名及 SAS 公網 IPv4 的共用憑證'

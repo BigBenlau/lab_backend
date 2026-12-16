@@ -8,7 +8,7 @@
 | 编辑个人主页，管理照片、论文 PDF 和回收站 | [后台内容与文件管理](#media) |
 | 確認備份可用，繼續對外服務 | [恢復演練](#verify) |
 | 回到指定日期，或從異地備份重建 | [正式恢復與退回](#recover) |
-| 定期換證、檢查端口 | [HTTPS 與續期](#site-cutover) |
+| 更新续期脚本、只看成功换证记录 | [HTTPS 与续期](#site-cutover) |
 | 新購主機、建立測試站 | [新主機](#new-host) 或 [HTTP 測試](#http-test) |
 
 以下主機指令假設已進入 root shell（`sudo -i`）。首次設定以外，進入專案目錄都可使用 `cd -- "$(cat /var/lib/lab-tls/project)"`。這個固定路徑及父目錄只允許受信任部署者寫入，排程會用 root 執行其中的程式。
@@ -194,7 +194,7 @@ read -r SAS_IPV4
 sh deploy/check-site.sh "$SAS_IPV4"
 ```
 
-**5d．回到 SAS root 終端啟用排程。** 使用 `crontab -e` 將以下兩項各保留一行，保留其他無關工作。已有相同排程的主機可跳過編輯。
+**5d．回到 SAS root 终端启用排程。** 使用 `crontab -e` 将以下两项各保留一行，保留其他无关工作。新版续期脚本自行记录结果，原来包含 `if … logger … OK` 的整行须替换。只更新续期日志可直接按[第 4 节](#site-cutover)操作。
 
 ```sh
 systemctl enable --now cron
@@ -202,7 +202,7 @@ crontab -e
 ```
 
 ```cron
-0 */6 * * * if /usr/local/sbin/lab-tls renew >/dev/null 2>&1; then /usr/bin/logger -t lab-tls OK; else /usr/bin/logger -p daemon.err -t lab-tls FAILED; exit 1; fi
+0 */6 * * * /usr/local/sbin/lab-tls renew >/dev/null 2>&1
 30 2 1 * * /usr/local/sbin/lab-backup run >/dev/null
 ```
 
@@ -210,7 +210,7 @@ crontab -e
 crontab -l
 systemctl is-active cron
 date '+%F %T %Z'
-journalctl -t lab-tls --since yesterday --no-pager
+journalctl -t lab-tls --since yesterday --no-hostname --no-pager _UID=0
 journalctl -t lab-backup --since '35 days ago' --no-pager
 ```
 
@@ -370,25 +370,61 @@ recover_tool rebuild /input/public.zip /input/database.enc --apply < /var/lib/la
 <a id="tls-install"></a>
 <a id="site-check"></a>
 
-## 4. HTTPS 與自動續期
+## 4. HTTPS 与自动续期
 
-帳號 A 維護 DNS，帳號 B 在 SAS 部署。A 將根域名 `ye.wang` 的 A 記錄設為 SAS 公網 IPv4；`casino`、`crab` 可各用 CNAME 指向 `ye.wang`，或各用 A 記錄指向同一 IPv4。這套設定使用 IPv4 直連。B 的 lego 容器經公網 443 完成 Let’s Encrypt 驗證，無需使用 A 的 DNS 金鑰。憑證包括三個域名和一個 IP，適用於 443 和 27182。
+账号 A 维护 DNS，账号 B 在 SAS 部署。A 将根域名 `ye.wang` 的 A 记录设为 SAS 公网 IPv4。`casino`、`crab` 可各用 CNAME 指向 `ye.wang`，或各用 A 记录指向同一 IPv4。这套配置使用 IPv4 直连。B 的 lego 容器通过公网 443 完成 Let’s Encrypt 验证，无需使用 A 的 DNS 密钥。证书包括三个域名和一个 IP，适用于 443 和 27182。
 
-已上線的主機在更新 `deploy/tls.sh` 後重新安裝至 `/usr/local/sbin/lab-tls`。手動執行 `lab-tls renew` 可立即核對，腳本會在約剩 72 小時時續簽。gateway 在 443 按握手協定將驗證連線分流給臨時 lego；換證成功後對 Nginx 做平滑 reload 並核對兩個端口的四種識別。日常續期可繼續服務，無須替換 gateway。
+gateway 在 443 将验证握手分流给临时 lego 容器。脚本每 6 小时检查一次，在证书剩余约 72 小时时续签。新证书安装后平滑重载 Nginx，官网和后台继续使用原 gateway。
 
-在 `crontab -e` 中保留一條續期工作，由 cron 依續期程式的退出碼記錄 OK 或 FAILED。已使用下列設定時可直接沿用。
+### 4.1 已上线的 SAS 只更新续期日志
 
-```cron
-0 */6 * * * if /usr/local/sbin/lab-tls renew >/dev/null 2>&1; then /usr/bin/logger -t lab-tls OK; else /usr/bin/logger -p daemon.err -t lab-tls FAILED; exit 1; fi
-```
+先按第 1.1 节将已发布的代码拉到 SAS。cron 调用的是独立安装的脚本，拉取代码后还要在 root 终端执行以下命令。无需重建镜像、停止容器或重新申请证书。
 
 ```sh
+cd -- "$(cat /var/lib/lab-tls/project)" &&
+  bash -n deploy/tls.sh &&
+  install -o root -g root -m 0700 deploy/tls.sh /usr/local/sbin/lab-tls &&
+  crontab -e
+```
+
+用下面一行替换原来整条 `lab-tls renew` 任务，保留每月备份和其他任务。删去旧的 `OK`／`FAILED` 包装，避免重复记录。标准输出和错误输出继续丢弃，脚本用 `logger` 单独写入状态。
+
+```cron
+0 */6 * * * /usr/local/sbin/lab-tls renew >/dev/null 2>&1
+```
+
+手动运行一次会按相同规则检查，达到续期条件时会实际换证。确认只有一条续期任务，下一次整点排程后再核对自动执行时间。
+
+```sh
+crontab -l | grep -F '/usr/local/sbin/lab-tls renew'
 systemctl is-active cron
-journalctl -t lab-tls --since yesterday --no-pager
+/usr/local/sbin/lab-tls renew
+journalctl -t lab-tls --since '10 minutes ago' --no-hostname --no-pager _UID=0
+```
+
+### 4.2 只看历次成功换证
+
+```sh
+journalctl -t lab-tls --grep '^RENEW_SUCCESS( |$)' -o short-iso --no-hostname --no-pager _UID=0
+```
+
+每条记录的开头是换证完成时间，`expires` 是新证书的 UTC 到期时间。若无法安全解析到期时间，只记录事件名。查询包含手动和定时执行，范围限于系统日志保留期。旧版的 `OK` 无法区分检查和换证，升级后首次成功换证前，查询可能为空。
+
+| 事件 | 含义 |
+|---|---|
+| `CHECK_OK` | 两个入口都在使用有效证书，本次无需重载 |
+| `RENEW_SUCCESS` | 两处原证书均已更换，443 和 27182 的八组握手全部通过，安装已提交。若之前签发后回滚，从缓存重试成功也只记一次 |
+| `INSTALL_SUCCESS` / `REPAIR_SUCCESS` | 首次离线安装，或未确认两个入口都换了新证书的在线修复 |
+| `FAILED stage=…` | 操作失败。按阶段排查，例如 `issuance` 查签发，`reload` 查 Nginx 配置，`handshake` 查两端口的证书 |
+
+`ISSUE_STARTED`、`RENEW_STARTED`、`CERTIFICATE_ISSUED` 和 `NGINX_RELOADED` 只表示进度。排错时可查看最近一天的完整状态及本机证书期限。
+
+```sh
+journalctl -t lab-tls --since yesterday --no-hostname --no-pager _UID=0
 openssl x509 -in secrets/public-tls/cert.pem -noout -enddate -ext subjectAltName
 ```
 
-若記錄 `FAILED`，在私人終端執行 `/usr/local/sbin/lab-tls renew` 查看當次失敗原因。請勿公開原始 ACME 輸出、私鑰或密碼。
+状态消息仅包含固定事件、失败阶段或到期时间。临时 lego 容器[关闭 Docker 日志](https://docs.docker.com/engine/logging/configure/#supported-logging-drivers)，脚本也丢弃其原始输出。请勿将调试跟踪、邮箱、私钥或证书内容写入日志。查询选项见 [journalctl 手册](https://manpages.debian.org/bookworm/systemd/journalctl.1.en.html)。
 
 <a id="new-host"></a>
 
