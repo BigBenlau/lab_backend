@@ -1,0 +1,57 @@
+* { box-sizing: border-box; }
+html { background: #333; }
+body { margin: 0; }
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  padding: 12px 28px;
+  background: #000;
+  color: #fff;
+  font: 400 20px/1.33 Montserrat, Arial, sans-serif;
+}
+.site-title { color: inherit; text-decoration: none; }
+.page-title {
+  display: grid;
+  place-items: center;
+  min-height: 258px;
+  padding: 48px 24px;
+  background: #fff;
+  color: #0f0f0f;
+}
+h1 { margin: 0; font: 700 53.333px/1.06 Montserrat, Arial, sans-serif; }
+.biography { background: #333; color: #fff; }
+.biography-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 40.4%) minmax(0, 47.7%);
+  justify-content: space-between;
+  align-items: start;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px 5% 32px;
+}
+.portrait { display: block; width: 100%; height: auto; }
+.biography-copy { padding-top: 2px; font: 400 24px/1.6 Bitter, Georgia, serif; }
+p { margin: 0 0 16px; }
+p:last-child { margin-bottom: 0; }
+strong { font-weight: 700; }
+.biography a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.biography a:hover { text-decoration-thickness: 2px; }
+a:focus-visible { outline: 3px solid #80b9ff; outline-offset: 5px; }
+.skip-link { position: absolute; top: 8px; left: 16px; z-index: 20; padding: 12px; background: #fff; color: #000; transform: translateY(-160%); }
+.skip-link:focus { transform: translateY(0); }
+
+@media (max-width: 767px) {
+  .page-title { min-height: 240px; }
+  h1 { font-size: 36px; }
+  .biography-inner { grid-template-columns: minmax(0, 1fr); gap: 48px; padding: 24px 20px 40px; }
+  .biography-copy { padding: 0 8px; font-size: 22.667px; }
+}
+@media (max-width: 350px) {
+  .site-header { padding-inline: 20px; font-size: 18px; }
+  .biography-copy { padding: 0; }
+}
