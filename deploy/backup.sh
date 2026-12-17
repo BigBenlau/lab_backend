@@ -2,14 +2,19 @@
 # 主機只負責排程、私密檔及 volume。所有資料處理仍在非 root 容器內完成。
 set -eu
 umask 077
-state=/var/lib/lab-tls
 [ "$(id -u)" = 0 ] || { echo '請用 root 執行' >&2; exit 1; }
 if [ "${1:-}" = run ] || [ "${1:-}" = scheduled ]; then
     # 即使缺專案路徑或另一項操作佔鎖，cron 也能留下失敗紀錄。
     trap 'rc=$?; if [ "$rc" = 0 ]; then logger -t lab-backup OK; else logger -p daemon.err -t lab-backup FAILED; fi' EXIT
 fi
-cd -- "$(cat "$state/project")"
+# 只使用專案內安裝的副本。cron 的工作目錄和舊 project 檔都不能改變資料來源。
+[ ! -L "$0" ] || exit 1
+bin=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+case "$bin" in */secrets/bin) cd -P -- "${bin%/secrets/bin}" ;; *) echo '請先執行 bash deploy/host.sh install' >&2; exit 1 ;; esac
+state="$PWD/secrets/host"
+[ -f deploy/lab.sh ] && [ ! -L secrets ] && [ ! -L secrets/bin ] && [ -d "$state" ] && [ ! -L "$state" ] || exit 1
 # 不讓另一次 cron 或切換動作同時處理資料卷。
+[ ! -L "$state/backup.lock" ] && [ ! -L "$state/lock" ] || exit 1
 exec 9>"$state/backup.lock"
 flock -w 60 9
 pointer=secrets/active-volume
@@ -69,7 +74,7 @@ case "${1:-}" in
     verify|rebuild|verify10|rebuild10)
         [ "$#" = 2 ] || { echo '請指定一個備份版本' >&2; exit 2; }
         case "$2" in ''|.*|*[!a-zA-Z0-9_-]*) echo '版本名稱無效' >&2; exit 2;; esac
-        # 腳本已切換至已登記的專案根目錄；Docker 的 bind mount 需要絕對路徑。
+        # 腳本已切換至專案根目錄，Docker 的 bind mount 需要絕對路徑。
         [ ! -L versions ] || { echo '專案 versions 須為實體目錄' >&2; exit 1; }
         bundle="$PWD/versions/$2"
         [ -d "$bundle" ] && [ ! -L "$bundle" ] || exit 1

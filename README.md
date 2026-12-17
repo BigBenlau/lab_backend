@@ -20,6 +20,11 @@ CASINO Lab 使用 Python 3.14、FastAPI、Pydantic 和 SQLite 管理实验室成
 | `personal_frontend/` | `www.ye.wang` 静态个人网站，内容由页面文件维护 |
 | `deploy/` | Docker Compose、Nginx、证书和定期备份命令 |
 | `scripts/` | 媒体转换、内容初始化、契约同步和维护工具 |
+| `secrets/` | 主机私有配置、已安装的排程脚本和证书 |
+| `maintenance/` | 升级回退资料、旧脚本和定时任务的手动备份 |
+| `versions/` | 定期及手动生成的整站备份 |
+
+后三个目录由部署主机管理，保存在项目根目录内，排除于 Git 和 Docker 构建之外。已有主机按[操作手册](docs/OPERATIONS.md#host-files)预览和迁移。
 
 三个常驻容器分别为 `gateway`、`public-api` 和 `admin-api`。共用 Nginx 按域名分开实验室官网和个人站，HTTP 80 转到 HTTPS 443，管理入口使用 27182。管理来源由云防火墙限制。两个 API 使用独立内网和数据权限，均不发布主机端口。Python 和媒体工具运行于容器内。
 

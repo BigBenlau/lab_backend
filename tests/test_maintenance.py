@@ -152,7 +152,7 @@ class DeploymentFilesTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='lab deploy ')
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         (self.root / 'deploy').mkdir()
         self.entry = self.root / 'deploy/lab.sh'
         self.entry.write_text((Path(__file__).resolve().parents[1] / 'deploy/lab.sh').read_text())
@@ -172,6 +172,17 @@ class DeploymentFilesTests(unittest.TestCase):
         """保留含空格的專案路徑，驗證檢查與Compose參數都正確引用。"""
         return subprocess.run(['sh', str(self.entry), *args], env=self.env,
                               capture_output=True, text=True, timeout=30)
+
+    def backup_tool(self):
+        """使用實際的專案相對位置，僅替換測試身份及 Linux UUID 來源。"""
+        state = self.root / 'secrets/host'
+        state.mkdir(parents=True)
+        wrapper = self.root / 'secrets/bin/lab-backup'
+        wrapper.parent.mkdir()
+        source = (Path(__file__).resolve().parents[1] / 'deploy/backup.sh').read_text()
+        wrapper.write_text(source.replace('[ "$(id -u)" = 0 ]', 'true')
+                           .replace('$(cat /proc/sys/kernel/random/uuid)', 'synthetic'))
+        return wrapper, state
 
     def test_missing_dockerfile_stops_before_docker(self):
         for args in [('http', 'build', '--pull', 'public-api', 'gateway'), ('build', '--pull')]:
@@ -200,22 +211,15 @@ class DeploymentFilesTests(unittest.TestCase):
 
     def test_scheduled_backup_and_read_only_preview_under_host_lock(self):
         """用命令替身核對排程、手動備份、唯讀預覽及回退後的舊映像。"""
-        state = self.root / 'host'
-        state.mkdir()
-        (state / 'project').write_text(str(self.root))
+        wrapper, state = self.backup_tool()
+        (state / 'project').write_text('/wrong/old/project')
         (self.root / 'versions').mkdir()
-        (self.root / 'secrets').mkdir()
         pointer = self.root / 'secrets/active-volume'
         pointer.write_text('lab-restore-good@sqlite11')
         for command in ('logger', 'flock'):
             path = self.root / 'bin' / command
             path.write_text('#!/bin/sh\necho "$*" >> "$TEST_ROOT/trace"\n')
             path.chmod(0o700)
-        wrapper = self.root / 'backup.sh'
-        source = (Path(__file__).resolve().parents[1] / 'deploy/backup.sh').read_text()
-        wrapper.write_text(source.replace('state=/var/lib/lab-tls', 'state="$TEST_ROOT"')
-                           .replace('[ "$(id -u)" = 0 ]', 'true'))
-
         def invoke(command):
             subprocess.run(['sh', str(wrapper), command], check=True, capture_output=True, timeout=10,
                            env={**self.env, 'TEST_ROOT': str(state)})
@@ -320,17 +324,10 @@ esac
 
     def test_host_cutover_rolls_back_if_readiness_fails(self):
         """使用 Docker 和 Compose 命令替身，核對失敗確實恢復原卷並保留監測。"""
-        private = self.root / 'private'
-        private.mkdir()
-        (private / 'project').write_text(str(self.root))
+        wrapper, private = self.backup_tool()
         secrets = self.root / 'secrets'
-        secrets.mkdir()
         (self.root / 'bin/flock').write_text('#!/bin/sh\nexit 0\n')
         (self.root / 'bin/flock').chmod(0o700)
-        source = (Path(__file__).resolve().parents[1] / 'deploy/backup.sh').read_text()
-        wrapper = self.root / 'backup.sh'
-        wrapper.write_text(source.replace('state=/var/lib/lab-tls', 'state="$TEST_STATE"')
-                           .replace('[ "$(id -u)" = 0 ]', 'true'))
         self.entry.write_text('''set -eu
 v=lab-backend_lab_data
 if [ -e secrets/active-volume ]; then v=$(cat secrets/active-volume); fi
@@ -365,9 +362,7 @@ esac
 
     def test_verify_uses_password_file_only_for_legacy_versions(self):
         """主機上沒有備份密碼時也能驗證新版本。兩種封裝同時存在則拒絕。"""
-        state = self.root / 'private-state'
-        state.mkdir()
-        (state / 'project').write_text(str(self.root))
+        script, state = self.backup_tool()
         flock = self.root / 'bin/flock'
         flock.write_text('#!/bin/sh\nexit 0\n')
         flock.chmod(0o700)
@@ -375,11 +370,6 @@ esac
         bundle.mkdir(parents=True)
         for name in ('site.json', 'public.zip', 'database.zip'):
             (bundle / name).touch()
-        script = self.root / 'backup.sh'
-        source = (Path(__file__).resolve().parents[1] / 'deploy/backup.sh').read_text()
-        script.write_text(source.replace('state=/var/lib/lab-tls', 'state="$TEST_ROOT"')
-                          .replace('$(cat /proc/sys/kernel/random/uuid)', 'synthetic')
-                          .replace('[ "$(id -u)" = 0 ]', 'true'))
         docker = self.root / 'bin/docker'
         docker.write_text('#!/bin/sh\nif [ "$1" = run ]; then echo "$*" > "$LAB_DOCKER_CALLS"; cat >> "$LAB_DOCKER_CALLS"; fi\n')
         def verify():
@@ -419,11 +409,13 @@ esac
         private = ['lab.json', 'public_frontend/dist/data/lab.json', 'public_frontend/dist/data/extra.json',
                    'public_frontend/dist/assets/photo.png', 'public_frontend/dist/assets/papers/example.pdf',
                    '.env', '.env.example', '.env.local', 'public_frontend/.env', 'public_frontend/.env.example',
-                   'secrets/tls/key.pem', 'elsewhere/key.pem', 'elsewhere/test.key', 'elsewhere/test.p12',
+                   'secrets/tls/key.pem', 'secrets/host/ip', 'secrets/host/lego/accounts/contact.json',
+                   'secrets/bin/lab-tls', 'secrets/bin/lab-backup', 'elsewhere/key.pem', 'elsewhere/test.key', 'elsewhere/test.p12',
                    'elsewhere/test.pfx', 'storage/content/content.db', 'copy.db-journal', 'copy.db-mj123',
                    'copy.sqlite-wal', 'copy.sqlite3-shm', 'copy.csv', 'copy.enc', 'backup.tar.gz',
                    'backup.zip', 'imports/people.csv', 'exports/data.json', 'backups/manifest.json',
                    'versions/example/manifest.json', 'versions/.copy.partial/unlisted-file',
+                   'maintenance/cron/before', 'maintenance/scripts/lab-backup', 'maintenance/upgrades/run/SHA256SUMS',
                    '.venv/bin/python', 'public_frontend/node_modules/example/index.js', '__pycache__/app.pyc']
         code = ['.gitignore', '.dockerignore', 'deploy/Dockerfile', 'deploy/compose.yml',
                 'deploy/Dockerfile.gateway', 'deploy/nginx.conf.template', 'public_frontend/dist/lab.html',

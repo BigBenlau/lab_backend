@@ -74,7 +74,6 @@ finish() {
   exit "$rc"
 }
 trap finish EXIT
-state=/var/lib/lab-tls
 image=goacme/lego:v5.6.0
 validator=lab-tls-validation
 trust=/etc/ssl/certs/ca-certificates.crt
@@ -83,11 +82,18 @@ die() { echo "$*" >&2; exit 1; }
    ( ( $# == 1 || ( $# == 2 && $2 == --add-www ) ) && ( $1 == issue || $1 == renew ) ) ]] ||
   die '用法：lab-tls issue、renew 或 check-expiry。仅在个人站 DNS 就绪后首次签发或续期时附加 --add-www'
 [[ $EUID == 0 ]] || die '請以部署管理權限執行'
-cd "$state"
-exec 9>lock
+# 從私人安裝目錄定位專案，不依賴 cron 的工作目錄或主機外部路徑檔。
+[[ ! -L $0 ]] || die '請使用已安裝的實體腳本'
+bin=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+[[ $bin == */secrets/bin ]] || die '請先執行 bash deploy/host.sh install'
+cd -P -- "${bin%/secrets/bin}"
+state="$PWD/secrets/host"
+[[ ! -L secrets && ! -L secrets/bin && -d $state && ! -L $state ]] || die '找不到專案內的私有設定'
+for path in lock ip email lego lego/certificates pending previous restored; do
+  [[ ! -L $state/$path ]] || die '私有設定及憑證目錄不可使用符號連結'
+done
+exec 9>"$state/lock"
 flock -w 10 9 || die '另一個 TLS 維護任務正在執行'
-project=$(<project)
-cd "$project"
 [[ -f deploy/compose.yml ]] || die '找不到專案 Compose 設定'
 lab() { sh deploy/lab.sh "$@"; }
 
@@ -171,7 +177,7 @@ if [[ -d $pending ]]; then
 fi
 # 首次與續期共用同一份識別清單。IP 由 SAS 的私人設定提供，地址變更時使用新的快取。
 domains=(casino.ye.wang crab.ye.wang ye.wang)
-[[ -r $state/ip ]] || die '請在 /var/lib/lab-tls/ip 填寫 SAS 的公網 IPv4'
+[[ -r $state/ip ]] || die '請在 secrets/host/ip 填寫 SAS 的公網 IPv4'
 ip=$(<"$state/ip")
 [[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die '請填寫 SAS 的公網 IPv4'
 IFS=. read -ra octets <<< "$ip"

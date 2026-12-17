@@ -4,6 +4,7 @@
 
 | 現在要做的事 | 從哪裡開始 |
 |---|---|
+| 將舊主機的工具、TLS 私有資料和維護備份移入專案 | [主機檔案集中管理](#host-files) |
 | 已有 HTTPS 网站，先部署个人站再修改 DNS | [接入 www.ye.wang](#personal-site) |
 | SQLite10 升級、預覽、確認身份或退回舊版 | [複製升級至 SQLite11](#upgrade11) |
 | 已部署的 SAS 套用完整更新（可停機） | [更新程式、檢查入口、啟用定期備份](#update) |
@@ -13,7 +14,75 @@
 | 更新续期脚本、只看成功换证记录 | [HTTPS 与续期](#site-cutover) |
 | 新購主機、建立測試站 | [新主機](#new-host) 或 [HTTP 測試](#http-test) |
 
-以下主機指令假設已進入 root shell（`sudo -i`）。首次設定以外，進入專案目錄都可使用 `cd -- "$(cat /var/lib/lab-tls/project)"`。這個固定路徑及父目錄只允許受信任部署者寫入，排程會用 root 執行其中的程式。
+主機範例使用 `/home/admin/lab_backend` 為專案根目錄。除了 Git 更新，以下主機指令假設已進入 root shell（`sudo -i`）並切至專案根目錄。專案及父目錄只允許受信任部署者寫入，排程會用 root 執行其中的程式。其他安裝位置須一併替換範例中的絕對路徑。
+
+<a id="host-files"></a>
+
+## 主機檔案集中管理
+
+以下都在 `/home/admin/lab_backend/` 內，與放 Python 原始碼的子目錄 `lab_backend/` 分開。Docker 繼續管理原有命名卷與映像，Ubuntu 繼續管理 root crontab 和系統日誌。
+
+| 相對目錄 | 用途 |
+|---|---|
+| `deploy/` | Git 管理的主機工具原始碼 |
+| `secrets/bin/` | root 執行的 `lab-tls`、`lab-backup` 安裝副本 |
+| `secrets/host/` | IP、信箱、ACME 帳戶與快取、換證回退資料、鎖、舊版備份密碼（如有） |
+| `secrets/public-tls/`、`secrets/tls/` | 兩個原有 gateway 唯讀掛載，維持原位 |
+| `versions/` | 整站三件組與升級核對清單，只有合資格的完整備份適用三個月清理規則 |
+| `maintenance/upgrades/` | 離線升級工作目錄、整卷與映像回退副本 |
+| `maintenance/scripts/`、`maintenance/cron/` | 舊主機腳本、排程修改前後的私人副本 |
+
+`maintenance/`、`secrets/` 和 `versions/` 均排除於 Git 和 Docker 建置之外。維護目錄和兩個新私有子目錄由 root 持有，權限 0700。維護備份可能包含其他系統任務和憑證，請勿貼出內容、放入公開目錄或使用 `git clean -fdx` 清理專案。三個月自動清理不會處理 `maintenance/`。同機回退副本仍需另行做好災難復原安排。
+
+### 現有主機一次性搬移
+
+先依[第 1.1 節](#update)拉取包含 `deploy/host.sh` 的版本。以下適用已安裝 `/usr/local/sbin/lab-tls`、`/usr/local/sbin/lab-backup` 且有兩條標準 root cron 的主機。避開排程時段，不要同時編輯排程或更新程式。搬移不會停站、重建容器、簽發憑證或切換資料卷。全新主機直接看[第 5 節](#new-host)。
+
+**先預覽。** 下面兩個命令都只檢查及列出位置，不寫入檔案。若有作業佔鎖、換證尚未完成、目的地衝突、原專案路徑不符或排程有自訂格式，先核對原工具與排程。自動搬移要求來源及目的地在同一檔案系統，專案絕對路徑只使用英數、連字號、底線、斜線和句點。
+
+```sh
+cd /home/admin/lab_backend
+bash deploy/host.sh migrate
+bash deploy/host.sh collect
+```
+
+**核對後切換。** 工具會備份 root 排程，在原備份鎖和續證鎖內，將 `/var/lib/lab-tls` 整個移至 `secrets/host/`。只改兩條任務的執行路徑，保留原有參數、時間及其他任務。確認寫回的排程與預期相符後才收起兩個舊工具。原 `project` 檔隨舊設定保留，新工具按安裝位置尋找專案。
+
+```sh
+(
+  set -eu
+  cd /home/admin/lab_backend
+  bash deploy/host.sh migrate --apply
+  # 只核對已安裝的證書和排程，沒有續期或備份寫入
+  ./secrets/bin/lab-tls check-expiry
+  crontab -l | grep -F '/home/admin/lab_backend/secrets/bin/lab-'
+  systemctl is-active cron
+)
+```
+
+已安裝支援排程清理的 SQLite11 工具映像時，可再執行 `./secrets/bin/lab-backup preview-prune`，只讀核對 `versions/`。舊版仍使用 `run` 的主機按[第 2 節](#backup)另行更新備份排程。
+
+**整理以前的臨時檔。** 預覽清單中只應有原本的 `/root/lab-upgrade11.XXXXXXXX`、`lab-backup.XXXXXXXX`、`lab-cron.XXXXXXXX` 和對應的 `.new`。工具會核對名稱和專案標記，保留原名移入對應目錄，不會覆蓋或刪除其他檔案。沒有清單時可略過。舊的另存版本目錄見[第 2 節](#backup)。
+
+```sh
+bash deploy/host.sh collect --apply
+du -sh maintenance/*/
+```
+
+**切換失敗或中斷。** 排程仍是舊版時，工具會嘗試將設定放回原位。若遇到斷電、無法讀回排程或檔案系統錯誤，先核對 `crontab -l`、本次輸出的 `before`、`after` 和設定目錄。兩條任務都已指向新腳本且 `secrets/host/` 完整時，保留新版。若仍是原排程、兩個舊工具都在且設定剛被移入專案，避開維護作業，僅在原設定路徑不存在時將同一目錄移回，核對後再預覽。兩邊都有資料或路徑混用時先停止，不要用空目錄、舊快取或新的簽發覆蓋現況。
+
+### 後續手動維護
+
+原始碼更新經核對後，執行 `bash deploy/host.sh install` 更新兩個私有副本。只有內容或權限改變的腳本才會留下舊版。這個命令不會改動排程。後續手動升級、備份腳本或修改既有排程時使用下列相應命令，無須在主機家目錄建立工作檔。
+
+```sh
+# 升級時建立獨立目錄，之後的 tar、校驗檔和操作紀錄都放在 "$WORK" 內
+WORK=$(bash deploy/host.sh upgrade-dir) && printf '%s\n' "$WORK"
+# 修改既有排程前，保存完整原稿；編輯用的副本也留在專案內
+CRON_DIR=$(bash deploy/host.sh save-cron) && cp "$CRON_DIR/before" "$CRON_DIR/after"
+```
+
+手動編輯 `"$CRON_DIR/after"` 後先核對變更，確認原排程未被別人修改才用 `crontab "$CRON_DIR/after"` 套用。只改過執行時間且腳本路徑相同時可用同一目錄的 `before` 還原。搬移前的排程使用舊路徑，不能單獨套回。
 
 <a id="update"></a>
 <a id="http-redirect-cutover"></a>
@@ -27,7 +96,7 @@
 **生产 SAS** 上用平常维护这份 Git 工作目录的账号执行。先确认所需提交已经发布到远端 `main`。若有本机修改或分支分歧，先处理再更新。记下拉取前的提交号，供需要时退回。仅接入个人站时，完成本节后转到[个人站切换](#personal-site)。
 
 ```sh
-cd -- "$(sudo cat /var/lib/lab-tls/project)"
+cd /home/admin/lab_backend
 git status --short --branch
 git rev-parse --short HEAD
 ```
@@ -39,10 +108,12 @@ git rev-parse --short HEAD
   test -z "$(git status --porcelain)"
   git pull --ff-only origin main
   test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
-  git ls-files --error-unmatch deploy/backup.sh deploy/check-site.sh deploy/compose.recovery.yml scripts/convert_media.py personal_frontend/dist/index.html
+  git ls-files --error-unmatch deploy/host.sh deploy/backup.sh deploy/check-site.sh deploy/compose.recovery.yml scripts/convert_media.py personal_frontend/dist/index.html
   git log -1 --oneline
 )
 ```
+
+若這台主機仍使用舊系統目錄，請先完成[主機檔案搬移](#host-files)，再繼續下列更新。只搬移主機檔案時，完成搬移和驗證即可。
 
 <a id="upgrade11"></a>
 
@@ -53,7 +124,7 @@ git rev-parse --short HEAD
 **1．保留運行中的兩份映像，單獨建立新版。** 不覆寫現有 demo。首次設定時從運行中的容器取 image ID。若 sqlite10 標籤已存在，先核對其 ID，工具範例會拒絕覆寫不同映像。另將舊映像存到受保護的異地備份。
 
 ```sh
-cd -- "$(cat /var/lib/lab-tls/project)"
+cd /home/admin/lab_backend
 (
   set -eu
   sh deploy/lab.sh check-web
@@ -73,8 +144,7 @@ cd -- "$(cat /var/lib/lab-tls/project)"
   done
   docker build -f deploy/Dockerfile -t lab-api:sqlite11 .
   docker build -f deploy/Dockerfile.gateway -t lab-gateway:sqlite11 .
-  install -o root -g root -m 0700 deploy/backup.sh /usr/local/sbin/lab-backup
-  install -o root -g root -m 0700 deploy/tls.sh /usr/local/sbin/lab-tls
+  bash deploy/host.sh install
 )
 ```
 
@@ -82,12 +152,12 @@ cd -- "$(cat /var/lib/lab-tls/project)"
 
 ```sh
 sh deploy/lab.sh stop tools gateway admin-api public-api
-/usr/local/sbin/lab-backup run
+./secrets/bin/lab-backup run
 # 输入刚才输出的旧版 version
 read -r OLD_VERSION
-/usr/local/sbin/lab-backup verify10 "$OLD_VERSION"
+./secrets/bin/lab-backup verify10 "$OLD_VERSION"
 REVIEW=review01
-/usr/local/sbin/lab-backup preview11 "$REVIEW"
+./secrets/bin/lab-backup preview11 "$REVIEW"
 ```
 
 預覽以唯讀方式掛載原卷，等同執行 `python scripts/upgrade_sqlite.py /source --review /versions/upgrade-review01.json`。只新增專案下的 `versions/upgrade-review01.json`。檔案限 UID 10001 與 root 存取，勿記錄姓名、清單內容或密碼雜湊。空清單也要保留到套用。覆核期間勿啟動服務、執行備份或改動原卷。來源或備份狀態變動時，換一個 REVIEW 編號重新預覽。
@@ -103,7 +173,7 @@ REVIEW=review01
 ```sh
 chown 10001:10001 "versions/upgrade-$REVIEW.json"
 chmod 0600 "versions/upgrade-$REVIEW.json"
-/usr/local/sbin/lab-backup upgrade11 "$REVIEW"
+./secrets/bin/lab-backup upgrade11 "$REVIEW"
 ```
 
 **4．檢查副本及演練結果。** 只有 `upgrade11` 會建立新卷並執行 `--target /data --versions /versions --apply`。先完整複製並比對每個檔案的 SHA256，保留卷內硬連結及原有回收期限。接著在副本重建三張內容表及 users，移除職銜、身份陣列和帳戶角色。帳戶須原本為 admin，合併版本取原 version 與 authVersion 的較大值。成員照片改存地址，歷史及回收資料同步精簡，論文拆分會議欄位並以空陣列初始化標籤。再核對兩庫版本、五表結構、兩次 integrity_check、rowid、原記錄、帳戶、關聯及容量。有資料時增加一筆升級審計。完整備份由 LABSQL11 的 database.zip、site.json、public.zip 組成，還原演練會在新卷內建立隔離的暫存庫。未安裝站點的全空庫只驗證資料庫備份，不能切換。
@@ -114,7 +184,7 @@ chmod 0600 "versions/upgrade-$REVIEW.json"
 
 ```sh
 read -r NEW_VOLUME
-/usr/local/sbin/lab-backup activate11 "$NEW_VOLUME"
+./secrets/bin/lab-backup activate11 "$NEW_VOLUME"
 sh deploy/lab.sh ps
 sh deploy/lab.sh admin-info
 sh deploy/lab.sh maintenance check-files /data/public
@@ -125,19 +195,19 @@ sh deploy/lab.sh maintenance check-files /data/public
 **6．需要退回時**，若新版已接受編輯，先停止編輯並另存新版完整備份。原卷不含切換後的修改。執行以下命令並再次核對服務、入口及監測。若斷電中斷切換，先核對指標與實際掛載，使用相符映像，勿以舊碼開啟新卷。
 
 ```sh
-/usr/local/sbin/lab-backup rollback10 "$(cat secrets/sqlite10-volume)"
+./secrets/bin/lab-backup rollback10 "$(cat secrets/sqlite10-volume)"
 sh deploy/lab.sh ps
 sh deploy/lab.sh maintenance check-files /data/public
 ```
 
-保留兩套映像和原卷。即使已切換到 SQLite11，仍可用 `lab-backup verify10 舊版本` 及 `lab-backup rebuild10 舊版本` 透過 sqlite10 映像演練或重建 LABSQL10 到另一個新卷。如需啟用重建的舊版卷，先回退至 SQLite10，再按第 3 節作同版切換。新版日常工具拒絕直接讀取舊庫或舊備份。
+保留兩套映像和原卷。即使已切換到 SQLite11，仍可用 `./secrets/bin/lab-backup verify10 舊版本` 及 `./secrets/bin/lab-backup rebuild10 舊版本` 透過 sqlite10 映像演練或重建 LABSQL10 到另一個新卷。如需啟用重建的舊版卷，先回退至 SQLite10，再按第 3 節作同版切換。新版日常工具拒絕直接讀取舊庫或舊備份。
 
 ### 1.2 第 3 步（上） 在舊站運行時建置新版
 
 完成 SAS 上的 `git pull --ff-only origin main` 後，執行 `sudo -i`，再貼下面的命令。第 3、4 步都用同一個 SAS root 終端。先用 `ps` 確認原站三個容器正在運行，再對照兩份端口輸出。80 可以空閒或由本專案 gateway 佔用；如果是其他容器或主機 Nginx，先釐清它服務哪個網站，再安排釋放端口。
 
 ```sh
-cd -- "$(cat /var/lib/lab-tls/project)"
+cd /home/admin/lab_backend
 sh deploy/lab.sh ps
 ss -ltnp 'sport = :80'
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
@@ -161,8 +231,7 @@ docker ps --format 'table {{.Names}}\t{{.Ports}}'
   sh deploy/lab.sh run --rm --no-deps -T admin-api rsvg-convert --version
   sh deploy/lab.sh run --rm --no-deps -T gateway check-config
   docker image inspect goacme/lego:v5.6.0 >/dev/null 2>&1 || docker pull goacme/lego:v5.6.0
-  install -o root -g root -m 0700 deploy/tls.sh /usr/local/sbin/lab-tls
-  install -o root -g root -m 0700 deploy/backup.sh /usr/local/sbin/lab-backup
+  bash deploy/host.sh install
 )
 ```
 
@@ -170,17 +239,17 @@ docker ps --format 'table {{.Names}}\t{{.Ports}}'
 
 ### 1.3 第 3 步（下） 備份目前資料並驗證能還原
 
-執行下面的命令即可。首次備份會在登記的專案根目錄建立私人 `versions/`（UID/GID 10001，權限 0700）。手動執行與 root cron 都寫入同一位置，每次新增一個版本，免設備份密碼。
+執行下面的命令即可。首次備份會在專案根目錄建立私人 `versions/`（UID/GID 10001，權限 0700）。手動執行與 root cron 都寫入同一位置，每次新增一個版本，免設備份密碼。
 
 ```sh
-/usr/local/sbin/lab-backup run
+./secrets/bin/lab-backup run
 ```
 
 預期輸出包含 `"ok": true` 和 `"version"`。複製本次的版本名稱，省略引號，執行下面兩行並在提示後貼上。工具在獨立暫存卷重建並核對同一版本的 `site.json`、`database.zip` 和 `public.zip`。
 
 ```sh
 printf '備份 version：'
-read -r VERSION && /usr/local/sbin/lab-backup verify "$VERSION"
+read -r VERSION && ./secrets/bin/lab-backup verify "$VERSION"
 ```
 
 演練成功時會輸出相同的 `version` 和 `"applied": false`，代表線上卷仍在原位。若 `run` 或 `verify` 失敗，保留原站繼續服務，先處理錯誤。尤其當 `run` 成功而 `verify` 報路徑無效時，檢查靜態檔名（例如含 `#` 的 PDF），等新備份可驗證後再繼續。
@@ -192,7 +261,7 @@ read -r VERSION && /usr/local/sbin/lab-backup verify "$VERSION"
 ```sh
 (
   set -eu
-  flock -w 360 /var/lib/lab-tls/lock sh deploy/lab.sh up -d --no-build --force-recreate --wait --wait-timeout 100 public-api admin-api gateway
+  flock -w 360 secrets/host/lock sh deploy/lab.sh up -d --no-build --force-recreate --wait --wait-timeout 100 public-api admin-api gateway
   sh deploy/lab.sh ps
   sh deploy/lab.sh admin-info
   sh deploy/lab.sh exec -T gateway nginx -t -c /tmp/nginx.conf
@@ -200,8 +269,8 @@ read -r VERSION && /usr/local/sbin/lab-backup verify "$VERSION"
     sh deploy/lab.sh exec -T "$service" python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8000/readyz', timeout=5).status)"
   done
   sh deploy/lab.sh maintenance check-files /data/public
-  /usr/local/sbin/lab-tls renew
-  /usr/local/sbin/lab-tls check-expiry
+  ./secrets/bin/lab-tls renew
+  ./secrets/bin/lab-tls check-expiry
 )
 ```
 
@@ -212,7 +281,7 @@ read -r VERSION && /usr/local/sbin/lab-backup verify "$VERSION"
 **5a．在 SAS 檢查 Nginx。** 這台 SAS 共用一個公網 IPv4 和 TCP 80。以下模擬訪客使用四個不同的 Host 造訪同一路徑，直接連本機，先排除公網 DNS 及防火牆的影響。
 
 ```sh
-SAS_IPV4=$(cat /var/lib/lab-tls/ip)
+SAS_IPV4=$(cat secrets/host/ip)
 for site_host in casino.ye.wang crab.ye.wang ye.wang "$SAS_IPV4"; do
   printf '%s -> ' "$site_host"
   curl -4 -sS --noproxy '*' --max-time 8 -o /dev/null \
@@ -223,7 +292,7 @@ done
 
 四行都應顯示 `301 https://原來的主機/api/home?check=1`。確認後，在阿里雲香港 SAS 的防火牆對公眾放行 TCP **80、443**，TCP **27182** 仍只允許管理員的出口 IP，測試用 **27181** 保持關閉。
 
-**5b．在外部電腦檢查訪客的完整路徑。** 使用自己的終端，輸入剛才 SAS 上 `cat /var/lib/lab-tls/ip` 的值。這個檢查只使用公開端口，會使用正常 DNS 與系統憑證信任鏈。路徑特意帶查詢字串，以檢查轉址是否保留原頁面。
+**5b．在外部電腦檢查訪客的完整路徑。** 使用自己的終端，輸入剛才 SAS 上 `cat secrets/host/ip` 的值。這個檢查只使用公開端口，會使用正常 DNS 與系統憑證信任鏈。路徑特意帶查詢字串，以檢查轉址是否保留原頁面。
 
 ```sh
 printf 'SAS 公網 IPv4：'
@@ -270,7 +339,7 @@ read -r SAS_IPV4
 sh deploy/check-site.sh "$SAS_IPV4"
 ```
 
-**5d．回到 SAS root 终端启用排程。** 使用 `crontab -e` 将以下两项各保留一行，保留其他无关工作。新版续期脚本自行记录结果，原来包含 `if … logger … OK` 的整行须替换。只更新续期日志可直接按[第 4 节](#site-cutover)操作。
+**5d．回到 SAS root 终端启用排程。** 如果已有排程，先执行 `bash deploy/host.sh save-cron` 保存原稿。使用 `crontab -e` 将以下两项各保留一行，保留其他无关工作。新版续期脚本自行记录结果，原来包含 `if … logger … OK` 的整行须替换。只更新续期日志可直接按[第 4 节](#site-cutover)操作。
 
 ```sh
 systemctl enable --now cron
@@ -278,8 +347,8 @@ crontab -e
 ```
 
 ```cron
-0 */6 * * * /usr/local/sbin/lab-tls renew >/dev/null 2>&1
-30 2 1,11,21 * * /usr/local/sbin/lab-backup scheduled >/dev/null
+0 */6 * * * /home/admin/lab_backend/secrets/bin/lab-tls renew >/dev/null 2>&1
+30 2 1,11,21 * * /home/admin/lab_backend/secrets/bin/lab-backup scheduled >/dev/null
 ```
 
 ```sh
@@ -298,11 +367,11 @@ journalctl -t lab-backup --since '35 days ago' --no-pager
 
 ## 2. 每月 1、11、21 日備份及三個月保留期
 
-每月固定三次，沿用一條 root cron。手動執行 `lab-backup run` 只新增備份。`lab-backup scheduled` 會立即執行一次排程流程，包括在暫存目錄還原驗證新三件組。若備份或驗證失敗，舊版全部保留。成功發布後才清理過期版本，請預留一份備份和一次還原演練的磁碟空間。若退回 SQLite10，排程改用原有備份功能，不做清理。
+每月固定三次，沿用一條 root cron。手動執行 `./secrets/bin/lab-backup run` 只新增備份。`./secrets/bin/lab-backup scheduled` 會立即執行一次排程流程，包括在暫存目錄還原驗證新三件組。若備份或驗證失敗，舊版全部保留。成功發布後才清理過期版本，請預留一份備份和一次還原演練的磁碟空間。若退回 SQLite10，排程改用原有備份功能，不做清理。
 
 保留期限按版本名的 UTC 時間換算為 UTC+8 日期，嚴格早於三個日曆月前的同日才過期。例如 12 月 21 日執行時，9 月 20 日及以前的版本可清理，9 月 21 日仍保留。只清理 `versions/` 內版本名、整站文件、靜態清單及資料庫指紋相符的三件組，亦包括符合條件的手動備份。重要版本可在目錄內放入 `.keep` 檔案。含額外檔案、舊版 `database.enc`、不完整或含連結的目錄會保留。升級工作目錄、Docker 資料卷和映像不在清理範圍。
 
-每次備份讀取一次已提交的資料庫快照，產生獨立 UTC 版本，例如 `20261124T183000Z-0123456789ab/`。輸出目錄是 SAS 專案根目錄的 `versions/`。整組成功後才會出現該版本目錄。备份与后台内容写入共用文件锁，官网和管理查询可继续使用。保存时遇到 `media_busy` 请保留表单，备份结束后再保存。若备份恰好遇到正在提交的文件操作而退出，请在完成后重跑 `/usr/local/sbin/lab-backup run`。固定设置和离线维护也应避开备份时段。
+每次備份讀取一次已提交的資料庫快照，產生獨立 UTC 版本，例如 `20261124T183000Z-0123456789ab/`。輸出目錄是 SAS 專案根目錄的 `versions/`。整組成功後才會出現該版本目錄。备份与后台内容写入共用文件锁，官网和管理查询可继续使用。保存时遇到 `media_busy` 请保留表单，备份结束后再保存。若备份恰好遇到正在提交的文件操作而退出，请在完成后重跑 `./secrets/bin/lab-backup run`。固定设置和离线维护也应避开备份时段。
 
 | 一個版本內的檔案 | 可恢復的內容 |
 |---|---|
@@ -310,34 +379,53 @@ journalctl -t lab-backup --since '35 days ago' --no-pager
 | `public.zip` | 照片、品牌图、PDF、固定设置、后台文件清单及逐文件校验值。还包含成员的私有历史照片，必须保密并使用完整配对恢复。静态原件合计最多 10 GiB。不打包私有回收站和暂存文件，外部链接只保留网址。 |
 | `database.zip` | 免密碼的 SQLite11 邏輯備份，保存五張表，包含管理帳戶、密碼雜湊、編輯版本及審計。可讀取壓縮檔的人也可讀取其中資料，請限制存取。 |
 
-**快照遇到上传占锁时**，容器每隔最多 250 毫秒重试一次，累计等待最多 10 秒。超时会返回失败，保留上次成功时间和两份文件的配对状态。`sh deploy/lab.sh maintenance monitor` 会报告 `BACKUP_FAILED_OR_MISSING`，其中 `kind` 是 `snapshot`。确认上传结束且没有待恢复的文件操作后，手动运行 `/usr/local/sbin/lab-backup run`。成功后再查监测结果。无需添加排程或改动 `versions/`。
+**快照遇到上传占锁时**，容器每隔最多 250 毫秒重试一次，累计等待最多 10 秒。超时会返回失败，保留上次成功时间和两份文件的配对状态。`sh deploy/lab.sh maintenance monitor` 会报告 `BACKUP_FAILED_OR_MISSING`，其中 `kind` 是 `snapshot`。确认上传结束且没有待恢复的文件操作后，手动运行 `./secrets/bin/lab-backup run`。成功后再查监测结果。无需添加排程或改动 `versions/`。
 
 瀏覽器讀取的 `/data/site.json` 只有品牌及固定頁面設定。**備份的整站 `site.json` 要放在私人版本目錄**。把它上傳到官網或複製到 `/data/public/site.json` 會暴露整站資料，也會破壞前端的固定設定格式。
 
 在 SAS 專案根目錄執行 `sudo ls -lt ./versions/` 可查看已有版本。每次的完整目錄是 `./versions/<版本>/`，維護容器執行備份時將它的父目錄掛載為 `/versions`。根 `.gitignore` 排除整個 `/versions/`，兩個映像的建置白名單也排除它。只有備份／恢復工具掛載這些檔案。重新取得專案或清理工作目錄時要保留這個資料夾；`git clean -fdx` 會刪除被忽略的備份。
 
-**已上線，只更新備份工具。** 本段限 SQLite11 同版更新。在包含專案內備份路徑的版本發布到 GitHub 後，先以原部署帳戶在專案目錄執行 `git pull --ff-only origin main`；再於 SAS 的 root 終端執行下面的命令。維護容器會使用新建置的共用 Python 映像。本次可以保持三個網站服務容器運行。
+**已上線，只更新維護工具。** 本段限 SQLite11 同版更新。在包含專案內備份路徑的版本發布到 GitHub 後，先以原部署帳戶在專案目錄執行 `git pull --ff-only origin main`；再於 SAS 的 root 終端執行下面的命令。維護容器會使用新建置的共用 Python 映像。本次可以保持三個網站服務容器運行。
 
 ```sh
-cd -- "$(cat /var/lib/lab-tls/project)"
+cd /home/admin/lab_backend
 sh deploy/lab.sh build public-api &&
-  install -o root -g root -m 0700 deploy/backup.sh /usr/local/sbin/lab-backup &&
-  /usr/local/sbin/lab-backup preview-prune
+  bash deploy/host.sh install &&
+  ./secrets/bin/lab-backup preview-prune
 ```
 
 預覽以唯讀方式掛載現有 `versions/`。輸出 `cutoff` 為保留界線，`expired` 為本日可清理的版本，空清單代表沒有過期版本。先核對清單和異地副本。若預覽失敗，保留原本的 `run` 排程，先檢查工具映像與主機腳本是否都已更新。
 
-首次啟用或手動產生一份新備份，請執行[備份設定與演練](#backup-setup)的命令。已有每月 1 日的 root cron 時，請在預覽成功後按下文替換舊排程。舊版本目錄若含 `database.enc`，驗證及恢復時仍需要原來的 `/var/lib/lab-tls/backup-password`；請與舊備份一併妥善保存。
+首次啟用或手動產生一份新備份，請執行[備份設定與演練](#backup-setup)的命令。已有每月 1 日的 root cron 時，請在預覽成功後按下文替換舊排程。舊版本目錄若含 `database.enc`，驗證及恢復時仍需要原來的 `secrets/host/backup-password`；請與舊備份一併妥善保存。
 
-**已有舊路徑備份的 SAS**。如需在新版工具管理先前的版本，可在安裝新版 `lab-backup` 後於 root 終端執行以下一次性複製。每個版本先複製到隱藏暫存目錄，完成後才改名並執行驗證。若目的地已有同名版本則跳過複製，只驗證現有版本。請保留來源直到已核對目的地及異地副本。
+**曾使用舊備份目錄的 SAS**。只在 `/var/backups/lab/versions/` 仍有本專案專屬舊備份時執行。先確認原備份工作已停用、目錄內只有本專案內容，再將整個目錄保留在專案內的私人升級目錄。新工具只從 `versions/` 讀寫定期備份。若舊版只用來回退，可保留在升級目錄，不必匯入定期清理範圍。
 
 ```sh
 (
   set -eu
-  cd -- "$(cat /var/lib/lab-tls/project)"
+  cd /home/admin/lab_backend
+  src=/var/backups/lab/versions
+  # 同卷移入專案，保留原有權限與檔案，不合併同名目錄
+  test -d "$src" && test ! -L "$src" || exit 1
+  test -z "$(find "$src" ! -type f ! -type d -print -quit)"
+  work=$(bash deploy/host.sh upgrade-dir)
+  test "$(stat -c %d "$src")" = "$(stat -c %d "$work")"
+  mv -nT -- "$src" "$work/legacy-versions"
+  echo "$work/legacy-versions"
+)
+```
+
+**選擇性匯入同版備份。** 將 `LEGACY` 換成上一步輸出的絕對路徑。每個版本先複製到隱藏暫存目錄，改名後執行驗證。若已有同名版本，跳過複製，只驗證現有版本。舊版 LABSQL10 須使用相容的 `verify10` 驗證。
+
+```sh
+(
+  set -eu
+  cd /home/admin/lab_backend
   [ ! -L versions ] || { echo 'versions 須為實體目錄'; exit 1; }
   install -d -o 10001 -g 10001 -m 0700 -- versions
-  for src in /var/backups/lab/versions/*; do
+  LEGACY='請填入專案內的 legacy-versions 絕對路徑'
+  test -d "$LEGACY"
+  for src in "$LEGACY"/*; do
     [ -d "$src" ] || continue
     [ ! -L "$src" ] || exit 1
     version=${src##*/}
@@ -347,15 +435,15 @@ sh deploy/lab.sh build public-api &&
       mv -nT -- "$stage/$version" "versions/$version"
       rmdir -- "$stage"
     fi
-    /usr/local/sbin/lab-backup verify "$version"
+    ./secrets/bin/lab-backup verify "$version"
   done
 )
 ```
 
-**啟用排程**。執行 `systemctl enable --now cron` 與 `crontab -e`。在 root 的 crontab 中，將既有的 `lab-backup run` 那一行替換為下列設定；首次啟用時才新增。每月 **1、11、21 日凌晨 02:30**（SAS 主機時區）執行。手動備份不會改變排程。正常執行時，從 21 日到下月 1 日相隔 8 至 11 天。
+**啟用排程**。執行 `systemctl enable --now cron`。已有 root 排程時先用 `bash deploy/host.sh save-cron` 保存副本，再用 `crontab -e` 將原有的 `lab-backup run` 改成下列設定。首次啟用時才新增。每月 **1、11、21 日凌晨 02:30**（SAS 主機時區）執行。手動備份不會改變排程。正常執行時，從 21 日到下月 1 日相隔 8 至 11 天。
 
 ```cron
-30 2 1,11,21 * * /usr/local/sbin/lab-backup scheduled >/dev/null
+30 2 1,11,21 * * /home/admin/lab_backend/secrets/bin/lab-backup scheduled >/dev/null
 ```
 
 ```sh
@@ -368,10 +456,10 @@ df -h ./versions
 
 已啟用常駐監測的主機，同步新版專案後執行 `sh deploy/lab.sh build public-api` 和 `sh deploy/lab.sh watch`，讓監測容器載入新的 12 天逾期門檻。
 
-**同機備份無法應付整台 SAS 或磁碟遺失。** 將每個已完成的版本目錄整組複製到另一台受控主機或禁止公開讀取、開啟加密及版本保護的物件儲存。有可用的受控 SSH 備份主機時，可在 SAS 端以如下命令傳送（替換帳戶及目的地，SSH 可只開在接收端）。定期從異地取回一組實際演練。
+**同機備份無法應付整台 SAS 或磁碟遺失。** 本專案沒有自動傳出資料的排程。若另行核准異地備份，可將完整版本複製至受控備份主機的私人專案目錄。以下為選用範例，請先確認接收端、存取權和許可範圍，再定期取回一組實際演練。
 
 ```sh
-rsync -a --exclude='.*' ./versions/ backup-user@backup-host:/private/lab/versions/
+rsync -a --exclude='.*' ./versions/ backup-user@backup-host:/private/lab_backend/versions/
 ```
 
 <a id="verify"></a>
@@ -385,21 +473,21 @@ rsync -a --exclude='.*' ./versions/ backup-user@backup-host:/private/lab/version
 
 ```sh
 VERSION='請填寫版本目錄名稱'
-/usr/local/sbin/lab-backup verify "$VERSION"
+./secrets/bin/lab-backup verify "$VERSION"
 ```
 
 2. **重建可上線的卷**。需要還原時才執行。若曾從異地取回，先將三個檔放回 `./versions/$VERSION/`，版本目錄限 0700、文件限 0600，擁有者設為 10001:10001，讓維護容器讀取。工具再次完整核對，成功後輸出 `volume=lab-restore-…`，此時網站仍讀原卷。
 
 ```sh
-/usr/local/sbin/lab-backup rebuild "$VERSION"
+./secrets/bin/lab-backup rebuild "$VERSION"
 ```
 
-3. **切換**。確認接受回到該時間點。先停止人工編輯；目前資料若仍可讀，先再跑一次 `lab-backup run`。切換會短暫停止服務並結束現有登入。把下一行替換為剛才的完整卷名。
+3. **切換**。確認接受回到該時間點。先停止人工編輯；目前資料若仍可讀，先再跑一次 `./secrets/bin/lab-backup run`。切換會短暫停止服務並結束現有登入。把下一行替換為剛才的完整卷名。
 
 ```sh
+cd /home/admin/lab_backend
 NEW_VOLUME='lab-restore-請填寫完整名稱'
-/usr/local/sbin/lab-backup activate "$NEW_VOLUME"
-cd -- "$(cat /var/lib/lab-tls/project)"
+./secrets/bin/lab-backup activate "$NEW_VOLUME"
 sh deploy/lab.sh ps
 sh deploy/lab.sh maintenance check-files /data/public
 ```
@@ -409,13 +497,13 @@ sh deploy/lab.sh maintenance check-files /data/public
 4. **手動退回**。若新卷內容不符合預期，原卷保留在主機上。切換後新增的編輯分屬新卷，退回前先備份。啟用卷名稱存在專案私有的 `secrets/active-volume`，上次使用的卷記在 `secrets/previous-volume`。恢復卷透過 Compose 的 external 設定掛載，卷遺失時會報錯。[Docker 資料卷說明](https://docs.docker.com/reference/compose-file/volumes/#external) 如果主機在切換中途重啟，先核對兩者及實際掛載；確認指標已指向正確卷時，直接用 `lab.sh up -d --force-recreate public-api admin-api gateway` 重新掛載。
 
 ```sh
-cd -- "$(cat /var/lib/lab-tls/project)"
+cd /home/admin/lab_backend
 PREVIOUS=$(cat secrets/previous-volume)
 # 同一格式才可执行，跨版本回退见第 1 节
-/usr/local/sbin/lab-backup activate "${PREVIOUS%@*}"
+./secrets/bin/lab-backup activate "${PREVIOUS%@*}"
 ```
 
-**原主機已遺失**。新 SAS 先按下節安裝 Docker、取回相容程式版本、建映像和配置憑證；取回完整版本並安裝兩個主機工具。只有舊加密版本才需取回原備份密碼。在新主機做第 1、2 步。首次啟動前，將已驗證卷名寫進 `secrets/active-volume`（root、0600），再 `sh deploy/lab.sh up -d --wait public-api admin-api gateway`。此時沒有舊站可退回，跳過首次 `init` 和 `seed`。最後重設兩條 root cron、核對外部連線，並作一次新備份。TLS／ACME 材料（`/var/lib/lab-tls/`、兩個 TLS 目錄）與程式發布版本另行私密備份；若新機沿用同一 IP 且兩處已安裝有效 PEM，可在資料卷備妥後啟動 gateway，再執行 `lab-tls renew`。若公網 IP 已變，先更新 DNS 及私有 `ip` 設定；將舊 PEM 留在私人備份，讓新機的兩個 TLS 安裝目錄為空，於 gateway 啟動前執行 `lab-tls issue`。
+**原主機已遺失**。新 SAS 先按下節安裝 Docker、取回相容程式版本、建映像和配置憑證；取回完整版本並安裝兩個主機工具。只有舊加密版本才需取回原備份密碼。在新主機做第 1、2 步。首次啟動前，將已驗證卷名寫進 `secrets/active-volume`（root、0600），再 `sh deploy/lab.sh up -d --wait public-api admin-api gateway`。此時沒有舊站可退回，跳過首次 `init` 和 `seed`。最後重設兩條 root cron、核對外部連線，並作一次新備份。TLS／ACME 材料（`secrets/host/`、兩個 TLS 目錄）與程式發布版本另行私密備份；若新機沿用同一 IP 且兩處已安裝有效 PEM，可在資料卷備妥後啟動 gateway，再執行 `./secrets/bin/lab-tls renew`。若公網 IP 已變，先更新 DNS 及私有 `ip` 設定；將舊 PEM 留在私人備份，讓新機的兩個 TLS 安裝目錄為空，於 gateway 啟動前執行 `./secrets/bin/lab-tls issue`。
 
 ### 只有內容 JSON，或只剩舊版配對備份
 
@@ -424,7 +512,7 @@ PREVIOUS=$(cat secrets/previous-volume)
 以下兩種情況都在全新的資料卷工作。先將輸入放入只准管理者存取的主機目錄，該目錄及檔案須允許 UID 10001 讀取。以下在同一個 root shell 執行，`INPUT` 換成實際絕對路徑。
 
 ```sh
-cd -- "$(cat /var/lib/lab-tls/project)"
+cd /home/admin/lab_backend
 INPUT="$PWD/versions/.recovery-input"
 IMAGE=lab-api:demo
 if [ -f secrets/active-volume ]; then
@@ -452,8 +540,8 @@ docker run --rm -it --network none --read-only --cap-drop ALL --security-opt no-
 
 ```sh
 IMAGE=lab-api:sqlite10
-recover_tool rebuild /input/public.zip /input/database.enc < /var/lib/lab-tls/backup-password
-recover_tool rebuild /input/public.zip /input/database.enc --apply < /var/lib/lab-tls/backup-password
+recover_tool rebuild /input/public.zip /input/database.enc < secrets/host/backup-password
+recover_tool rebuild /input/public.zip /input/database.enc --apply < secrets/host/backup-password
 ```
 
 <a id="site-cutover"></a>
@@ -478,7 +566,7 @@ gateway 在 443 将验证握手分流给临时 lego 容器。脚本每 6 小时�
 ```sh
 (
   set -eu
-  cd -- "$(cat /var/lib/lab-tls/project)"
+  cd /home/admin/lab_backend
   sh deploy/lab.sh check-web
   sh deploy/lab.sh config --quiet
   sh deploy/lab.sh build --pull gateway
@@ -495,9 +583,9 @@ gateway 在 443 将验证握手分流给临时 lego 容器。脚本每 6 小时�
       done
       exit 1'
     sh deploy/lab.sh exec -T gateway nginx -t -c /tmp/nginx.conf
-    install -o root -g root -m 0700 deploy/tls.sh /usr/local/sbin/lab-tls
-  ) 9>/var/lib/lab-tls/lock
-  /usr/local/sbin/lab-tls renew
+    bash deploy/host.sh install
+  ) 9>secrets/host/lock
+  ./secrets/bin/lab-tls renew
 )
 ```
 
@@ -506,7 +594,7 @@ gateway 在 443 将验证握手分流给临时 lego 容器。脚本每 6 小时�
 ```sh
 (
   set -eu
-  cd -- "$(cat /var/lib/lab-tls/project)"
+  cd /home/admin/lab_backend
   probe() {
     curl -4 -sS --noproxy '*' --max-time 10 --resolve ye.wang:443:127.0.0.1 \
       -H 'Host: www.ye.wang' "$@"
@@ -527,18 +615,18 @@ gateway 在 443 将验证握手分流给临时 lego 容器。脚本每 6 小时�
 ```sh
 (
   set -eu
-  cd -- "$(cat /var/lib/lab-tls/project)"
-  test "$(getent ahostsv4 www.ye.wang | awk '{print $1}' | sort -u)" = "$(cat /var/lib/lab-tls/ip)" ||
+  cd /home/admin/lab_backend
+  test "$(getent ahostsv4 www.ye.wang | awk '{print $1}' | sort -u)" = "$(cat secrets/host/ip)" ||
     { echo 'www 解析与登记的公网 IP 不一致，暂缓签发' >&2; exit 1; }
-  /usr/local/sbin/lab-tls renew --add-www
+  ./secrets/bin/lab-tls renew --add-www
   curl -4 -fsS --noproxy '*' --max-time 10 --resolve www.ye.wang:443:127.0.0.1 \
     https://www.ye.wang/ | cmp - personal_frontend/dist/index.html
-  /usr/local/sbin/lab-tls renew
+  ./secrets/bin/lab-tls renew
   journalctl -t lab-tls --since '10 minutes ago' --no-hostname --no-pager _UID=0
 )
 ```
 
-`--add-www` 只在首次加入时使用。脚本单独缓存扩展后的证书，检查完整名称、证书链、私钥和两个端口的十组握手，使用 [Nginx 平滑重载](https://nginx.org/en/docs/control.html)生效。首次加入失败时保留或恢复原证书，修复 DNS 或网关问题后重试该命令。新证书安装成功后，原有 `lab-tls renew` 从已安装的证书识别 `www`，不修改 cron，也不需要再重建容器。以后所有域名都必须持续指向 SAS，否则共用证书可能续期失败。不要换回只支持旧域名的续期脚本。
+`--add-www` 只在首次加入时使用。脚本单独缓存扩展后的证书，检查完整名称、证书链、私钥和两个端口的十组握手，使用 [Nginx 平滑重载](https://nginx.org/en/docs/control.html)生效。首次加入失败时保留或恢复原证书，修复 DNS 或网关问题后重试该命令。新证书安装成功后，原有 `./secrets/bin/lab-tls renew` 从已安装的证书识别 `www`，不修改 cron，也不需要再重建容器。以后所有域名都必须持续指向 SAS，否则共用证书可能续期失败。不要换回只支持旧域名的续期脚本。
 
 **第四步，在云防火墙允许访问后台的外部电脑验证。** 用真实 DNS 和系统信任链核对四个官网入口及个人站。最后一行应为 `www.ye.wang 通過`。脚本会检查个人站图片、字体、80 转址及敏感路径返回 404。五个入口还会逐一验证管理端口的明文导航跳转至同名 HTTPS 27182、登录页可读、匿名会话查询返回 401。
 
@@ -553,24 +641,24 @@ sh deploy/check-site.sh "$SAS_IPV4" --www
 只更新主机脚本和日志时，先按第 1.1 节将已发布的代码拉到 SAS。cron 调用的是独立安装的脚本，拉取代码后还要在 root 终端执行以下命令。已有个人站时也只保留一条 `renew` 任务，不能将 `--add-www` 写入 cron。
 
 ```sh
-cd -- "$(cat /var/lib/lab-tls/project)" &&
-  bash -n deploy/tls.sh &&
-  install -o root -g root -m 0700 deploy/tls.sh /usr/local/sbin/lab-tls &&
+cd /home/admin/lab_backend &&
+  bash deploy/host.sh install &&
+  bash deploy/host.sh save-cron &&
   crontab -e
 ```
 
-用下面一行替换原来整条 `lab-tls renew` 任务，保留定期备份和其他任务。删去旧的 `OK`／`FAILED` 包装，避免重复记录。标准输出和错误输出继续丢弃，脚本用 `logger` 单独写入状态。
+用下面一行替换原来整条 `./secrets/bin/lab-tls renew` 任务，保留定期备份和其他任务。删去旧的 `OK`／`FAILED` 包装，避免重复记录。标准输出和错误输出继续丢弃，脚本用 `logger` 单独写入状态。
 
 ```cron
-0 */6 * * * /usr/local/sbin/lab-tls renew >/dev/null 2>&1
+0 */6 * * * /home/admin/lab_backend/secrets/bin/lab-tls renew >/dev/null 2>&1
 ```
 
 手动运行一次会按相同规则检查，达到续期条件时会实际换证。确认只有一条续期任务，下一次整点排程后再核对自动执行时间。
 
 ```sh
-crontab -l | grep -F '/usr/local/sbin/lab-tls renew'
+crontab -l | grep -F '/home/admin/lab_backend/secrets/bin/lab-tls renew'
 systemctl is-active cron
-/usr/local/sbin/lab-tls renew
+./secrets/bin/lab-tls renew
 journalctl -t lab-tls --since '10 minutes ago' --no-hostname --no-pager _UID=0
 ```
 
@@ -592,7 +680,7 @@ journalctl -t lab-tls --grep '^RENEW_SUCCESS( |$)' -o short-iso --no-hostname --
 | `CERT_EXPIRED` | 对应证书已过期。检查续期失败原因并尽快恢复有效证书 |
 | `CERT_UNREADABLE` | 对应证书缺失、损坏或无法核验。检查挂载文件和读取权限 |
 
-如果只有一份证书损坏，`renew` 会根据另一份识别站点。两处都读不到已知站点名时，自动续期会报告 `FAILED stage=configuration`，保留当前运行中的网关。旧版及含 `www` 的缓存可能同时存在，脚本无法从缓存判断哪个是线上版本。此时不要重启网关。先核对 `secrets/public-tls` 和 `secrets/tls` 的挂载、权限和证书域名，从可信副本恢复匹配的证书与私钥，再执行 `/usr/local/sbin/lab-tls renew` 并检查两个端口。
+如果只有一份证书损坏，`renew` 会根据另一份识别站点。两处都读不到已知站点名时，自动续期会报告 `FAILED stage=configuration`，保留当前运行中的网关。旧版及含 `www` 的缓存可能同时存在，脚本无法从缓存判断哪个是线上版本。此时不要重启网关。先核对 `secrets/public-tls` 和 `secrets/tls` 的挂载、权限和证书域名，从可信副本恢复匹配的证书与私钥，再执行 `./secrets/bin/lab-tls renew` 并检查两个端口。
 
 ### 4.3 单独检查两处已安装证书的到期时间
 
@@ -601,7 +689,7 @@ journalctl -t lab-tls --grep '^RENEW_SUCCESS( |$)' -o short-iso --no-hostname --
 `check-expiry` 只检查本机安装的证书期限，不调用 Docker、签发或重载。两份证书均可读取且剩余超过 24 小时才返回 0。实际提供的证书、身份与握手仍由 `renew` 核对。
 
 ```sh
-/usr/local/sbin/lab-tls check-expiry
+./secrets/bin/lab-tls check-expiry
 journalctl -t lab-tls --grep '^CERT_(EXPIRING|EXPIRED|UNREADABLE) ' --since yesterday --no-hostname --no-pager _UID=0
 ```
 
@@ -624,20 +712,23 @@ openssl x509 -in secrets/public-tls/cert.pem -noout -enddate -ext subjectAltName
 4. 首次簽發前確認 443 可由 lego 使用，讀取 Let’s Encrypt 訂戶協議（腳本傳入 `--accept-tos`）。以下在專案根目錄做一次，替換 IP 和信箱。[訂戶協議](https://letsencrypt.org/repository/)
 
 ```sh
-SAS_IPV4='請填寫實際公網IPv4'
-ACME_EMAIL='請填寫維護者信箱'
-install -d -o root -g root -m 0700 /var/lib/lab-tls
-umask 077
-printf '%s\n' "$PWD" > /var/lib/lab-tls/project
-printf '%s\n' "$SAS_IPV4" > /var/lib/lab-tls/ip
-printf '%s\n' "$ACME_EMAIL" > /var/lib/lab-tls/email
-install -m 0700 deploy/tls.sh /usr/local/sbin/lab-tls
-install -m 0700 deploy/backup.sh /usr/local/sbin/lab-backup
-docker pull goacme/lego:v5.6.0
-/usr/local/sbin/lab-tls issue
+(
+  set -eu
+  cd /home/admin/lab_backend
+  SAS_IPV4='請填寫實際公網IPv4'
+  ACME_EMAIL='請填寫維護者信箱'
+  bash deploy/host.sh install
+  # 限新主機首次設定，拒絕蓋掉已安裝的私有設定
+  umask 077
+  set -C
+  printf '%s\n' "$SAS_IPV4" > secrets/host/ip
+  printf '%s\n' "$ACME_EMAIL" > secrets/host/email
+  docker pull goacme/lego:v5.6.0
+  ./secrets/bin/lab-tls issue
+)
 ```
 
-首次签发或灾备重建时，如果 `www.ye.wang` 已经解析到此 SAS，且要同时启用个人站，将上面最后一条替换为 `/usr/local/sbin/lab-tls issue --add-www`。其余情况使用普通 `issue`，待 DNS 生效后按[个人站切换](#personal-site)扩展证书。
+首次签发或灾备重建时，如果 `www.ye.wang` 已经解析到此 SAS，且要同时启用个人站，将上面最后一条替换为 `./secrets/bin/lab-tls issue --add-www`。其余情况使用普通 `issue`，待 DNS 生效后按[个人站切换](#personal-site)扩展证书。
 
 5. **只有全新且沒有要還原的資料時**才執行下面的初始化。首次來源以私人方式放到 `public_frontend/dist/data/lab.json` 與 `public_frontend/dist/assets/`，UID 10001 要能進入掛載的 `dist` 和子目錄、讀取檔案。預覽確認筆數與檔案數後才套用。預設只複製已引用的公開檔案；額外核准的檔案可在兩次 seed 指令都加 `--include-asset assets/檔名.pdf`。
 
@@ -739,7 +830,7 @@ sh deploy/lab.sh http admin-info
 ```sh
 (
   set -eu
-  cd -- "$(cat /var/lib/lab-tls/project)"
+  cd /home/admin/lab_backend
   archive="/data/private/audit-$(date -u +%Y%m%dT%H%M%SZ).csv"
   sh deploy/lab.sh stop admin-api
   trap 'sh deploy/lab.sh start admin-api' EXIT

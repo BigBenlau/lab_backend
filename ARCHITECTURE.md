@@ -153,7 +153,9 @@ public匿名唯讀、admin登入可寫，無MD5、預設帳密、匿名註冊或
 
 正式模式在啟動、換證及還原憑證時，從各入口的公開憑證取得允許轉址的網站域名及 IPv4。已知主機上的明文 GET／HEAD 在 80 回應 301 到同一主機的 443，在 443 或 27182 誤用明文則回應 302 到原 HTTPS 入口。兩者均保留路徑與查詢字串。未知主機和明文寫入回應 400。測試模式直接提供明文內容，無需憑證或轉址設定。
 
-`deploy/tls.sh` 使用 Docker lego 的 `shortlived` profile 申请同一张证书，IPv4 取自 `/var/lib/lab-tls/ip`。`issue` 處理首次簽發，`renew` 處理線上換證及續期，兩個動作共用同一套設定。SAS 上的 root cron 每 6 小時執行一次 `renew`，剩餘約 72 小時時續簽。上線後，443 只將專用的 `acme-tls/1` 握手分流到 edge 網路的臨時 lego，正常流量由 gateway 官網 TLS listener 處理。管理入口直接處理 TLS。首次上線前才由 lego 綁定 443。工具持锁核对完整 SAN、信任链及配对私钥，再更新两处 PEM、平滑重载并检查每个名称和 IP 在两个端口的握手指纹。安裝失敗時用上一套 PEM 復原。[部署及切換步驟](docs/OPERATIONS.md#site-cutover)
+主機檔案以部署專案根目錄為界。`deploy/host.sh` 明確安裝兩個 root 私有副本至 `secrets/bin/`，由系統 cron 用絕對路徑執行。腳本依自身位置定位專案，從 `secrets/host/` 讀取設定、使用主機鎖及維護 ACME 快取。只把兩個既有 PEM 子目錄掛給 gateway。主機維護備份分別存入 `maintenance/upgrades/`、`maintenance/scripts/`、`maintenance/cron/`，與定期清理的 `versions/` 分開。上述私人目錄均不加入 Git 或映像。Docker 命名卷、系統 crontab 與日誌仍由各自服務管理。舊主機搬移需明確套用，保留原鎖與快取，詳見[主機檔案集中管理](docs/OPERATIONS.md#host-files)。
+
+`deploy/tls.sh` 使用 Docker lego 的 `shortlived` profile 申请同一张证书，IPv4 取自 `secrets/host/ip`。`issue` 處理首次簽發，`renew` 處理線上換證及續期，兩個動作共用同一套設定。SAS 上的 root cron 每 6 小時執行一次 `renew`，剩餘約 72 小時時續簽。上線後，443 只將專用的 `acme-tls/1` 握手分流到 edge 網路的臨時 lego，正常流量由 gateway 官網 TLS listener 處理。管理入口直接處理 TLS。首次上線前才由 lego 綁定 443。工具持锁核对完整 SAN、信任链及配对私钥，再更新两处 PEM、平滑重载并检查每个名称和 IP 在两个端口的握手指纹。安裝失敗時用上一套 PEM 復原。[部署及切換步驟](docs/OPERATIONS.md#site-cutover)
 
 续期脚本核对完安装或回滚结果后，再分别检查两处已安装证书的到期状态。`check-expiry` 可独立执行本地期限检查，不签发、不重载。临期、过期或无法读取时仅记录事件和入口类别。它不代表浏览器握手结果。
 

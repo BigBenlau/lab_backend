@@ -35,6 +35,8 @@ backup-password
 storage/
 backups/
 /versions/
+# 只供主機管理者使用，包含舊腳本、完整排程和升級回退資料。
+/maintenance/
 imports/
 exports/
 *.db

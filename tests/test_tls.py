@@ -20,14 +20,14 @@ class CertificateTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.bin = self.root / 'bin'
-        self.state = self.root / 'state'
+        self.state = self.root / 'secrets/host'
         self.cache = self.state / 'lego/certificates'
         self.mounts = [self.root / 'secrets' / name for name in ('public-tls', 'tls')]
-        for path in [self.bin, self.cache, self.root / 'deploy', *self.mounts]:
+        for path in [self.bin, self.cache, self.root / 'deploy', self.root / 'secrets/bin', *self.mounts]:
             path.mkdir(parents=True)
-        for name, value in {'ip': self.ip, 'email': 'ops@example.org', 'project': str(self.root)}.items():
+        for name, value in {'ip': self.ip, 'email': 'ops@example.org', 'project': '/wrong/old/project'}.items():
             (self.state / name).write_text(value + '\n')
         self.trace = self.root / 'trace'
         self.journal = self.root / 'journal'
@@ -38,9 +38,8 @@ class CertificateTests(unittest.TestCase):
 
         # 只改測試副本中的主機路徑、root 身份及 GNU 專用檔案選項。
         source = (Path(__file__).resolve().parents[1] / 'deploy/tls.sh').read_text()
-        self.script = self.root / 'tls.sh'
-        self.script.write_text(source.replace('state=/var/lib/lab-tls', 'state="$TEST_ROOT/state"')
-                               .replace('trust=/etc/ssl/certs/ca-certificates.crt', 'trust="$TEST_ROOT/trust.pem"')
+        self.script = self.root / 'secrets/bin/lab-tls'
+        self.script.write_text(source.replace('trust=/etc/ssl/certs/ca-certificates.crt', 'trust="$TEST_ROOT/trust.pem"')
                                .replace('[[ $EUID == 0 ]]', 'true').replace(' -o 10001 -g 10001', '')
                                .replace('-m 0600 --', '-m 0600').replace('mv -fT --', 'mv -f'))
         (self.root / 'deploy/compose.yml').touch()
@@ -72,7 +71,7 @@ case "$1" in
     echo 'sensitive-output-from-lego' >&2
     [ "${FAIL_ISSUE:-0}" = 0 ] || exit 91
     while [ "$1" != --cert.name ]; do shift; done
-    for ext in key crt; do cp "$TEST_ROOT/candidate.$ext" "$TEST_ROOT/state/lego/certificates/$2.$ext"; done ;;
+    for ext in key crt; do cp "$TEST_ROOT/candidate.$ext" "$TEST_ROOT/secrets/host/lego/certificates/$2.$ext"; done ;;
   *) exit 91 ;;
 esac
 ''')
@@ -258,7 +257,7 @@ exec ''' + shlex.quote(self.openssl) + ' "$@"')
         self.candidate(self.sans)
         # 只让最后一步 pending -> previous 失败，保留实际的恢复流程。
         self.command('mv', '''
-if [ "$1" = "$TEST_ROOT/state/pending" ] && [ "$2" = "$TEST_ROOT/state/previous" ]; then exit 1; fi
+if [ "$1" = "$TEST_ROOT/secrets/host/pending" ] && [ "$2" = "$TEST_ROOT/secrets/host/previous" ]; then exit 1; fi
 exec ''' + shlex.quote(shutil.which('mv')) + ' "$@"')
         calls = self.invoke('renew', success=False)
         self.assertEqual(calls.count('s_client '), 8)
