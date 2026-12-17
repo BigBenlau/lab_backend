@@ -63,7 +63,7 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 
 ### 工作台、列表和关联选项
 
-- 工作台一次读取 `counts` 的 `members`、`alumni`、`publications`、`images` 与 `trash`。成员按 alumniSince 为空或有值分别计入前两项。图片统计包含成员当前照片和图片资产。回收站统计未过期项目。最近五条 `recentActions` 按新到旧排列，除审计字段外含 `actorLabel` 和 `targetLabel`。容量提醒保留在 `warnings`。
+- 工作台一次读取 `counts` 的 `members`、`alumni`、`publications`、`images` 与 `trash`。成员按 alumniSince 为空或有值分别计入前两项。图片统计包含成员当前照片和图片资产。`trash` 仍返回未过期项目数，工作台仅展示前四项。最近五条 `recentActions` 按新到旧排列，除审计字段外含 `actorLabel` 和 `targetLabel`。容量提醒保留在 `warnings`。
 - 内容列表不带筛选时保持原包装。`?id=记录ID` 只取一条完整记录，未命中返回空数组。`?view=images` 用于 people 和 assets，`?view=papers` 只列 publications 中带 PDF 的论文，`?view=other` 用于其他 assets。id 与 view 不可同时指定。文件视图下的成员和论文仅返回 `{data,fileSize}`，成员视图带姓名、照片、历史照片数 historyCount 和 ID，论文视图带标题、PDF 路径和 ID。点编辑时按 ID 重新读取完整记录。普通论文列表仍在浏览器每页显示 25 篇。
 - `references` 始终返回三个资源数组，无需的分组为 `[]`。默认 `for=audit` 返回 ID 和显示名 `{id,label}`。`for=person&personId=成员ID` 限定关联论文并附上该成员的 `portraitHistory` 选项，省略 personId 时列全部论文选项。`for=publication` 的成员项另含 familyName、givenName、englishName、单一 role 和 aliases，论文项另含 year、sourceUrl、tags 和 hasPdf。仅提取已经过确认的成员署名，省去全体简介和外部作者清单。`for=restore&file=image` 或 `file=pdf` 选取可关联目标。
 - 登录完成直接进入目标页，不请求运行时 JSON Schema。会话轮询发现账号 ID、账号版本或 CSRF 变化时清空工作区并要求重新登录。年月控件及格式规则和 OpenAPI 同步核对，后端保存时仍独立校验。
@@ -96,9 +96,9 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 
 ### 论文预填和重复提醒
 
-管理页编辑论文时读取 `GET /api/v1/admin/references?for=publication`。浏览器按成员姓名、英文名配姓和过往已关联署名提示候选，管理员选定后才提交 `personId`。预填和初步查重不会上传 PDF。
+管理页编辑论文时读取 `GET /api/v1/admin/references?for=publication`。浏览器按成员姓名、英文名配姓和过往已关联署名提示候选。批量拆分署名、搜索成员和确认候选均在浏览器完成。保存时只提交原有的 `authors` 有序数组，每项含署名 `name` 和已确认的 `personId`，未关联时为 null。预填和初步查重不会上传 PDF。
 
-会议或期刊名称和简称分别使用 `venueName`、`venueShortName`。管理页显示 Conference、Journal、Workshop，传输小写代码。标签用 `tags` 字符串数组，按 Enter 添加，× 移除。已有标签来自关联选项。去除首尾空白后忽略大小写去重，保留首次拼写。管理页和官网在当前列表搜索部分文字，标签下拉按完整标签筛选，均不区分大小写，顺序不变。
+会议或期刊名称和简称分别使用 `venueName`、`venueShortName`。管理页显示 Conference、Journal、Workshop，传输小写代码。标签用 `tags` 字符串数组，按 Enter 添加，× 移除。已有标签来自关联选项。去除首尾空白后忽略大小写去重，保留首次拼写。管理页支持文字部分匹配和标签下拉精确筛选，均不区分大小写，顺序不变。官网按接口顺序展示完整清单，单篇详情只读显示标签。
 
 选填文字只有空白时存为 null，包含英文名、年月、照片、邮箱、简介、来源、PDF 地址、会议名称及简称和图片说明。没有兴趣、链接或标签时使用空数组。
 

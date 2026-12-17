@@ -122,7 +122,7 @@ test('個人頁與單頁列表維持API論文順序，初始展示全部且不�
   assert.deepEqual([...list.matchAll(/<h3><a href="#publications\/([^"]+)"/g)].map(match => match[1]), papers.map(p => p.id));
   assert.match(list, /id="paper-count"[^>]*>14 publications<\/span>/);
   assert.match(list, /href="#member\/amy"[^>]*>Exact signature<\/a>/);
-  assert.doesNotMatch(list, /class="toolbar"|id="(?:paper-year|paper-type|paper-sort|clear-filters|pagination)"|data-page=|data-reset-papers/);
+  assert.doesNotMatch(list, /<input\b|<select\b|class="toolbar"|id="(?:paper-year|paper-type|paper-sort|clear-filters|pagination)"|data-page=|data-reset-papers/);
   render.setData(pageData(base(), 'publications', undefined, [paper('single')])); render.publications();
   assert.match(element('#content').innerHTML, /id="paper-count"[^>]*>1 publication<\/span>/);
   render.setData(pageData(base(), 'publications', undefined, [])); render.publications();
@@ -250,23 +250,19 @@ test('简介显示Markdown链接和粗体，保留列表且不会执行HTML或�
   assert.match(unsafe, /Bad/);
 });
 
-test('论文标签可部分搜索或精确筛选，保留原顺序并转义标签',async()=>{
+test('含标签的论文仍按原顺序完整列出，搜索和筛选不出现，详情只显示转义后的标签',async()=>{
   const {render,element}=await renderers();
   const rows=[{...paper('recent'),tags:['Media','<privacy>']},{...paper('next'),tags:['Multimedia']},
     {...paper('first'),tags:['MEDIA'],venueName:null,venueShortName:null}];
   render.setData((await api).pageData(base(),'publications',undefined,rows));render.publications();
   const page=element('#content').innerHTML;
-  assert.equal((page.match(/value="media"/g)||[]).length,1);
-  assert.match(page,/&lt;privacy&gt;/);assert.doesNotMatch(page,/<privacy>|>null</);
-  const query=element('#paper-query'),tag=element('#paper-tag'),list=element('#paper-results');
-  query.value=' EdIA ';query.oninput();
-  assert.equal(element('#paper-count').textContent,'3 publications');
-  tag.value='media';tag.onchange();
-  assert.equal(element('#paper-count').textContent,'2 publications');
-  assert.doesNotMatch(list.innerHTML,/>next</);
-  assert.ok(list.innerHTML.indexOf('>recent<')<list.innerHTML.indexOf('>first<'));
-  query.value='PRIV';query.oninput();assert.equal(element('#paper-count').textContent,'1 publication');
-  query.value='missing';query.oninput();assert.match(list.innerHTML,/No matching publications/);
+  assert.match(page,/3 publications/);
+  assert.doesNotMatch(page,/<input\b|<select\b|paper-search|paper-query|paper-tag|class="tag-row"|privacy|>null</);
+  assert.deepEqual([...page.matchAll(/<h3><a href="#publications\/([^"]+)"/g)].map(match=>match[1]),rows.map(p=>p.id));
+  render.publications('recent');
+  const detail=element('#content').innerHTML;
+  assert.match(detail,/&lt;privacy&gt;/);
+  assert.doesNotMatch(detail,/<privacy>|<input\b|<select\b/);
 });
 
 test('SQLite11 升级后的四个实际 GET 响应可直接显示成员、合照、论文与站内链接',async t=>{
@@ -294,7 +290,8 @@ test('SQLite11 升级后的四个实际 GET 响应可直接显示成员、合照
     if(hash.startsWith('#publications')) {
       assert.match(html(),/href="#member\/m0"[^>]*>C\. Lao/);
       assert.match(html(),/download>Download PDF/);
-      assert.match(html(),/>AI<.*>Systems</);
+      if(hash==='#publications') assert.doesNotMatch(html(),/<input\b|<select\b|class="tag-row"/);
+      else assert.match(html(),/>AI<.*>Systems</);
     }
   }
   context.location.hash='#contact';

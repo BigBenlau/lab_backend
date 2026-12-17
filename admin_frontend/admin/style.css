@@ -90,6 +90,8 @@ img {display:block;max-width:100%;object-fit:cover}
 /* 固定导航，信息和操作优先于装饰。 */
 .sidebar {background:linear-gradient(170deg,var(--green),var(--deep));width:var(--rail);position:fixed;inset:0 auto 0 0;padding:0 16px;overflow:auto}
 .sidebar .brand {height:84px;margin-bottom:22px;padding:0 5px;border-bottom:1px solid #ffffff20}
+.sidebar .brand:hover {background:#ffffff0c}
+.sidebar .brand:focus-visible {outline-offset:-3px}
 nav {display:grid;gap:5px;padding-bottom:24px}
 nav p {font-size:.78rem;letter-spacing:.12em;margin:22px 14px 5px;color:#b7d5c7}
 nav a {color:#e2eee9;display:flex;align-items:center;gap:13px;padding:11px 14px;border-radius:9px}
@@ -106,7 +108,7 @@ main {max-width:1500px;margin:auto;padding:32px clamp(18px,3.5vw,56px) 64px}
 .stack,.results {display:grid;gap:22px;grid-template-columns:minmax(0,1fr)}
 .compact,.results {gap:12px}
 .heading,.buttons,.inline,.toolbar,.chips,.pager,.person,.selection,.tile-tools,.sticky,.repeat-row {display:flex;align-items:center;gap:9px;flex-wrap:wrap}
-.heading,.tile-tools,.sticky,.repeat-row {justify-content:space-between}
+.heading,.tile-tools,.repeat-row {justify-content:space-between}
 .inline,.repeat-row {align-items:end;gap:12px}
 .inline>input,.inline>textarea,.inline>.field,.repeat-row>.grid,.file-info {flex:1;min-width:0}
 .repeat-row {padding:14px;background:#f7f9f7;border-radius:10px;border:1px solid #e6ece8}
@@ -117,7 +119,7 @@ main {max-width:1500px;margin:auto;padding:32px clamp(18px,3.5vw,56px) 64px}
 .name {display:grid;gap:2px}
 .card,.stats>.stat,.people-stats,.tile {background:white;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);min-width:0;overflow-wrap:anywhere}
 .card {padding:clamp(16px,2vw,28px);display:grid;grid-template-columns:minmax(0,1fr);gap:18px;align-content:start}
-.stats {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px}
+.stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
 .stat {padding:23px;justify-content:start;gap:16px;white-space:normal;text-align:left}
 .stat-text {display:grid;gap:6px;font-size:.93rem;color:var(--muted)}
 .stat-text strong {font-size:2rem;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.1}
@@ -162,14 +164,48 @@ table.publications,table.files {table-layout:fixed}
 .editor {max-width:1080px}
 .grid {display:grid;gap:16px;align-items:start}
 .two {grid-template-columns:repeat(2,minmax(0,1fr))}
-.author {grid-template-columns:1.4fr 1fr 1.25fr}
+.author {grid-template-columns:minmax(0,1fr) minmax(0,1.18fr)}
+.author-batch {justify-content:space-between;background:var(--soft);padding:10px 14px;border-radius:8px;scroll-margin-block:84px}
 .author-suggestions {grid-column:1/-1}
 .author-suggestions button {white-space:normal;text-align:left;overflow-wrap:anywhere}
+/* 关联成员只有一个入口。搜索与选项放在同一面板，长姓名或身份可以换行。 */
+.member-picker {position:relative;min-width:0}
+.member-toggle,.member-option {width:100%;justify-content:flex-start;gap:9px;text-align:left;white-space:normal;font-weight:400;overflow-wrap:anywhere;color:var(--ink)}
+.member-toggle {min-height:44px;padding:8px 12px;font-size:1rem}
+.member-toggle small,.member-option small {margin-left:auto;text-align:right}
+.member-toggle svg,.member-option svg {color:var(--green);width:17px;height:17px}
+.member-toggle[aria-expanded=true] {border-color:var(--green);box-shadow:0 0 0 3px #00543c12}
+.member-toggle[aria-expanded=true] svg:last-child {transform:rotate(180deg)}
+.member-panel {position:absolute;z-index:3;inset-inline:0;top:calc(100% + 5px);background:white;border:1px solid #c3d7cc;border-radius:10px;box-shadow:0 8px 24px #15352920;scroll-margin-block:12px}
+.member-panel.above {top:auto;bottom:calc(100% + 5px)}
+.member-search {position:relative;padding:10px;border-bottom:1px solid var(--line)}
+.member-search svg {position:absolute;left:21px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none}
+.member-search input {height:40px;padding-left:36px}
+.member-results {max-height:min(230px,35dvh);overflow:auto;overscroll-behavior:contain;padding:5px}
+/* 向上展开时固定搜索框位置，输入关键词后不会随结果数跳动。 */
+@media(min-width:721px) and (min-height:601px) {
+  .member-panel.above .member-results {height:min(230px,35dvh)}
+}
+.member-results p {padding:12px;text-align:center}
+.member-option {border:0;padding:9px 10px;min-height:42px}
+.member-option[aria-pressed=true] {color:var(--green);background:var(--soft);font-weight:600}
+.member-option:focus-visible {outline-offset:-3px}
 .field {display:grid;gap:6px;min-width:0;font-size:.91rem;font-weight:500}
 .field input,.field textarea,.field select {font-weight:400}
 .label small {font-size:.78rem;margin-left:4px}
-.sticky {position:sticky;bottom:10px;z-index:1;justify-content:flex-end;background:#fffffff7;padding:14px 18px;border:1px solid var(--line);box-shadow:0 4px 18px #123c2915;border-radius:12px;margin-top:18px}
-.sticky .error {margin-right:auto}
+.identity-heading,.month-heading {display:flex;align-items:center;gap:10px}
+.member-status {display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;background:#e3f3eb;color:#196045;font-size:.82rem;font-weight:550}
+.member-status:empty {display:none}
+.member-status::before {content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.member-status.former {background:#fff6dc;color:#795a12}
+.identity-fields .label {line-height:24px}
+.identity-fields .label small {line-height:1.6}
+.month-heading {justify-content:space-between}
+.month-heading .plain {min-height:24px;padding:0 5px;border:0;font-size:.86rem}
+/* 日期与操作共用一行，滚动时沿用页面底色，避免另起一张白卡。 */
+.sticky {position:sticky;bottom:0;z-index:1;justify-content:flex-end;background:var(--bg);padding:16px 0;gap:10px 18px}
+.editor-dates {display:flex;flex-wrap:wrap;flex:1 1 210px;gap:2px 20px;font-variant-numeric:tabular-nums}
+.editor-dates,.sticky .error {margin-right:auto}
 .sticky .primary {min-width:108px}
 /* 桌面上保持预览可见。编辑区和预览都允许长链接换行，以免把操作栏推到屏幕外。 */
 .profile-grid {display:grid;grid-template-columns:minmax(0,1.15fr) minmax(290px,.85fr);gap:22px;align-items:start}
@@ -245,7 +281,7 @@ summary {cursor:pointer}
   .profile-preview-panel {position:static}
   .profile-preview {max-height:none}
   :root {--rail:194px}
-  .stats {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .stats {grid-template-columns:repeat(2,minmax(0,1fr))}
   .people-stats {grid-column:1/-1}
   .repeat-row>.grid {flex-basis:100%}
   .repeat-row .buttons {padding:0;margin-left:auto}
@@ -270,6 +306,11 @@ summary {cursor:pointer}
   #login-form {border-radius:0 0 18px 18px;padding:26px}
   #login-form h2 {font-size:1.3rem}
 }
+/* 窄屏或软键盘压低可用高度时，在当前行内展开，避免遮住下方作者。 */
+@media(max-width:720px),(max-height:600px) {
+  .member-panel {position:static;margin-top:6px;box-shadow:none;scroll-margin-block:84px}
+  .member-option {flex-wrap:wrap;gap:4px 8px}
+}
 @media(max-width:720px) {
   body {font-size:14px}
   h1 {font-size:1.42rem}
@@ -291,7 +332,7 @@ summary {cursor:pointer}
   td::before {content:attr(data-label);min-width:60px;color:var(--muted);font-size:.87rem;flex:none}
   td>* {min-width:0}
   td .ellipsis {max-width:calc(100% - 76px)}
-  .sticky {bottom:4px;padding:10px}
+  .sticky {padding:12px 0}
   .pager {gap:6px}
   .pager button {padding:6px}
   .gallery {grid-template-columns:repeat(auto-fill,minmax(min(165px,100%),1fr))}
@@ -299,6 +340,17 @@ summary {cursor:pointer}
   .tabs {gap:4px}
   .tabs button {padding-inline:10px}
 }
-@media(max-width:400px) {
-  .stats>.stat {flex-direction:column;gap:6px;text-align:center}
+@media(max-width:640px) {
+  .editor-dates {display:grid;gap:2px}
+}
+@media(max-width:480px) {
+  .member-toggle:not([value=""]),.member-option {display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:1px}
+  .member-toggle:not([value=""]) {grid-template-columns:auto minmax(0,1fr) auto}
+  .member-toggle:not([value=""]) small,.member-option small {grid-row:2;margin:0;text-align:left}
+  .member-toggle svg:first-child {grid-column:1;grid-row:1/3}
+  .member-toggle svg:last-child,.member-option svg {grid-column:-2;grid-row:1/3}
+  .sticky {column-gap:10px}
+  .editor-dates {flex-basis:180px;font-size:.8rem}
+  .editor-dates~.buttons {gap:6px}
+  .editor-dates~.buttons .primary {min-width:0}
 }

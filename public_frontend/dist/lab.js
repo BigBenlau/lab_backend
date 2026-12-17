@@ -125,7 +125,7 @@ function paperActions(p) {
   return [pdf?`<a href="${esc(pdf)}" download>Download PDF</a>`:'',link(p.sourceUrl,'Source')].join('');
 }
 const paperTags = p => p.tags?.length ? `<div class="tag-row">${p.tags.map(tag=>`<span class="tag">${esc(tag)}</span>`).join('')}</div>` : '';
-const paperRow = p => `<article class="paper"><span class="paper-year">${p.year}</span><div><div class="paper-meta">${esc(label(p.type))} ${p.venueShortName?'· '+esc(p.venueShortName):''}</div><h3>${paperLink(p)}</h3><p>${authors(p)}</p><p>${esc(p.venueName)}</p>${paperTags(p)}<div class="paper-actions">${paperActions(p)}</div></div></article>`;
+const paperRow = p => `<article class="paper"><span class="paper-year">${p.year}</span><div><div class="paper-meta">${esc(label(p.type))} ${p.venueShortName?'· '+esc(p.venueShortName):''}</div><h3>${paperLink(p)}</h3><p>${authors(p)}</p><p>${esc(p.venueName)}</p><div class="paper-actions">${paperActions(p)}</div></div></article>`;
 function home() {
   const s=data.siteSettings;
   const about=prose(s.aboutMarkdown || s.introduction);
@@ -150,27 +150,8 @@ function publications(id) {
     content.innerHTML=`<a class="breadcrumb" href="#publications">← All publications</a>${heading(p.title,`${p.year}${p.venueName?' · '+p.venueName:''}`,label(p.type))}<article class="prose"><p>${authors(p)}</p>${paperTags(p)}<div class="paper-actions">${paperActions(p)}</div></article>`;return;
   }
   const count=data.publications.length;
-  const tags=new Map();
-  for(const p of data.publications) for(const tag of p.tags||[]) {
-    const key=tag.toLowerCase();
-    if(!tags.has(key)) tags.set(key,tag);
-  }
-  const search=count?`<div class="paper-search"><input type="search" id="paper-query" aria-label="Search publications" placeholder="Search publications or tags">${tags.size?`<select id="paper-tag" aria-label="Filter by tag"><option value="">All tags</option>${Array.from(tags,([key,tag])=>`<option value="${esc(key)}">${esc(tag)}</option>`).join('')}</select>`:''}</div>`:'';
-
-  content.innerHTML=heading('Publications')+search+`<div class="results-line"><span id="paper-count" aria-live="polite">${count} publication${count===1?'':'s'}</span></div><div id="paper-results">${count?data.publications.map(paperRow).join(''):'<div class="empty"><h3>No publications listed yet.</h3></div>'}</div>${data.siteSettings.publicationArchiveUrl?`<p class="source-note">Before 2023: ${link(data.siteSettings.publicationArchiveUrl,'Earlier publication archive')}</p>`:''}`;
-  if(!count) return;
-  const query=document.querySelector('#paper-query'), tag=tags.size?document.querySelector('#paper-tag'):null;
-  // 只筛选当前响应，保留服务端入库倒序和署名。
-  const filter=()=>{
-    const q=query.value.trim().toLowerCase();
-    const matches=data.publications.filter(p=>(!tag?.value||p.tags?.some(t=>t.toLowerCase()===tag.value))&&
-      [p.title,p.venueName,p.venueShortName,p.year,p.type,...p.authors.map(a=>a.name),...p.tags||[]]
-        .some(v=>String(v??'').toLowerCase().includes(q)));
-    document.querySelector('#paper-count').textContent=matches.length+' publication'+(matches.length===1?'':'s');
-    document.querySelector('#paper-results').innerHTML=matches.map(paperRow).join('')||'<p>No matching publications.</p>';
-  };
-  query.oninput=filter;
-  if(tag) tag.onchange=filter;
+  // 官网按接口顺序列出全部论文，搜索和标签筛选只在后台提供。
+  content.innerHTML=heading('Publications')+`<div class="results-line"><span id="paper-count" aria-live="polite">${count} publication${count===1?'':'s'}</span></div><div id="paper-results">${count?data.publications.map(paperRow).join(''):'<div class="empty"><h3>No publications listed yet.</h3></div>'}</div>${data.siteSettings.publicationArchiveUrl?`<p class="source-note">Before 2023: ${link(data.siteSettings.publicationArchiveUrl,'Earlier publication archive')}</p>`:''}`;
 }
 
 // News 保留相簿展示；本系統沒有新聞管理或新聞 API。

@@ -29,6 +29,8 @@ const iconPaths = {
   users:'M12 2l8 3v7q0 6-8 10-8-4-8-10V5zM9 12l2 2 4-5',
   trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
   account:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21v-2a8 5 0 0 1 16 0v2',
+  search:'M16.5 10a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0M15 15l6 6',
+  down:'M6 9l6 6 6-6',check:'M5 12l4 4L19 6',
   upload:'M12 16V3M6 9l6-6 6 6M3 15v5h18v-5', plus:'M12 4v16M4 12h16'
 };
 
@@ -297,6 +299,7 @@ let serverOffset=0;
 const labMonth=()=>new Date(Date.now()+serverOffset+8*3600000).toISOString().slice(0,7);
 function beginView() {
   clearTimeout(state.monthTimer);
+  state.memberPicker?.close();
   state.pdfRead?.abort();
   dismissToast();
   concealSecret(); releaseFiles(); state.dirty=false; notice.textContent='';
@@ -400,6 +403,12 @@ loginForm.addEventListener('submit',async event=>{
       report(e,'登录失败');
     }
   } finally {loginButton.disabled=false;}
+});
+// 从工作台直接新增时地址仍是 #/dashboard。点击标志也要检查未保存内容。
+$('#dashboard-link').addEventListener('click',event=>{
+  if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey) return;
+  event.preventDefault();
+  return navigate('dashboard',state.page==='dashboard');
 });
 $('#identity').addEventListener('click',()=>navigate('account'));
 $('#logout').addEventListener('click',async()=>{
@@ -561,7 +570,7 @@ async function dashboard() {
   peopleStats.setAttribute('aria-label','成员与校友');
   for(const [name,value,key,filter] of [
     ['在组成员',counts.members,'people','current'],['校友',counts.alumni,'people','alumni'],
-    ['论文',counts.publications,'publications'],['图片',counts.images,'assets'],['回收站',counts.trash,'trash']]) {
+    ['论文',counts.publications,'publications'],['图片',counts.images,'assets']]) {
     const node=button('',()=>{
       state.filters[key]={status:filter||'',page:1}; state.assetTab='images'; return navigate(key);
     },'stat');
@@ -655,14 +664,16 @@ async function finish(text,page=state.page) {
   await navigate(page,true);
   if (state.user && state.epoch===epoch && state.page===page) notice.textContent=text;
 }
-function editor(title,back,saveLabel,submit) {
+function editor(title,back,saveLabel,submit,row=null) {
   const form=el('form','',{method:'post',class:'editor'}), fields=el('fieldset'), error=el('p','',{class:'error',role:'alert'});
   localizeValidation(form);
   const view=state.view;
   const save=el('button',saveLabel,{type:'submit',class:'primary'});
   let confirmDuplicate=false;
   const cancel=()=>navigate(back,true);
-  const footer=group('sticky',error,group('buttons',button('取消',cancel),save));
+  const dates=row?.updated ? group('editor-dates muted',
+    el('span','创建于 '+localDate(row.created.at)),el('span','上次更新 '+localDate(row.updated.at))) : null;
+  const footer=group('sticky',dates,error,group('buttons',button('取消',cancel),save));
   const sections=group('stack'); fields.append(sections,footer); form.append(fields);
   form.addEventListener('input',()=>state.dirty=true);
   form.addEventListener('change',()=>state.dirty=true);
@@ -721,7 +732,8 @@ function dirty(){state.dirty=true;}
 
 // 弹性行的顺序同时决定提交顺序，删除或上下移动不会重建已输入的控件。
 function repeated(items, make, label, sortable=false, changed=()=>{}) {
-  const entries=[], list=group('stack compact');
+  const list=group('stack compact');
+  let entries=[];
   function render() {
     list.replaceChildren(...entries.map((entry,i)=>{
       const controls=group('buttons nowrap');
@@ -735,14 +747,21 @@ function repeated(items, make, label, sortable=false, changed=()=>{}) {
       return group('repeat-row',entry.box,controls);
     }));
   }
-  const add=item=>{entries.push(make(item));render();dirty();changed();};
+  // 批量插入只重排一次，保留已填写行的控件、关联和搜索条件。
+  function add(values,keep) {
+    const added=values.map(make);
+    if(keep) entries=entries.filter(entry=>keep(entry.read()));
+    entries.push(...added);
+    render();dirty();changed();
+    return added;
+  }
   // 整组替换仅用于初始值和文件预填，不把程序写入当成用户对行的增删。
   function replace(values) {
     entries.splice(0,entries.length,...values.map(make));
     render();
   }
   replace(items);
-  return {box:group('stack compact',list,group('buttons',button(label,()=>add({}),'','plus'))),
+  return {box:group('stack compact',list,group('buttons',button(label,()=>add([{}]),'','plus'))),
     read:()=>entries.map(e=>e.read()),add,replace};
 }
 // 同一标签只建议第一种拼写，保留原有输入次序。
@@ -866,11 +885,15 @@ function personEditor(section,row,refs) {
   const english=input('englishName',d.englishName,'text',{placeholder:'可留空'});
   family.addEventListener('blur',()=>{family.value=family.value.trim().toUpperCase();});
   const email=input('publicEmail',d.publicEmail,'email');
-  const month=input('alumniSince',d.alumniSince,'month',{...monthRule,min:'0001-01',max:labMonth()});
+  const month=input('alumniSince',d.alumniSince,'month',{...monthRule,min:'0001-01',max:labMonth(),
+    id:'alumni-since','aria-describedby':'alumni-since-error'});
   const role=select('role',{'':'请选择身份',...roles},d.role==='faculty'?'professor':d.role||'');
+  const status=el('span','',{role:'status',class:'member-status'});
+  const monthLabel=el('label','毕业／离组年月',{for:'alumni-since',class:'label'});
+  monthLabel.append(el('small',' 选填'));
+  const monthError=el('small','',{id:'alumni-since-error',class:'error','aria-live':'polite'});
   const clearMonth=button('清空',()=>{month.value='';dirty();showDate();month.focus();},'plain');
-  const status=muted('');
-  status.setAttribute('aria-live','polite');
+  clearMonth.setAttribute('aria-label','清空毕业／离组年月');
   // 月份输入在部分浏览器退化成文本。跨月或标签页休眠后也按服务器时钟重新检查。
   function dateError(){
     month.max=labMonth();
@@ -882,9 +905,12 @@ function personEditor(section,row,refs) {
     const error=dateError();
     month.setCustomValidity(error);
     month.setAttribute('aria-invalid',String(!!error));
-    status.textContent=error||(role.value?statusText(role.value,!month.value):'留空表示在组');
-    status.setAttribute('class',error?'danger':'muted');
-    clearMonth.disabled=!month.value&&!month.validity?.badInput;
+    // 状态只在身份和年月有效时显示。错误留在月份字段下方，避免误示为已毕业。
+    const text=role.value&&!error?statusText(role.value,!month.value):'';
+    if(status.textContent!==text) status.textContent=text;
+    status.setAttribute('class',month.value?'member-status former':'member-status');
+    if(monthError.textContent!==error) monthError.textContent=error;
+    clearMonth.hidden=!month.value&&!month.validity?.badInput;
     return error;
   }
   function refreshMonth(){
@@ -916,8 +942,9 @@ function personEditor(section,row,refs) {
   },'添加链接');
   section.append(card('基本信息',group('grid two',field('姓氏',family,true),field('名字',given,true),
     field('英文名',english),field('公开邮箱',email))),
-    card('成员身份',group('grid two',field('身份',role,true),group('stack compact',
-      field('毕业／离组年月',month),group('inline',status,clearMonth)))),profile.box,
+    group('card',group('identity-heading',el('h2','成员身份'),status),
+      group('grid two identity-fields',field('身份',role,true),
+        group('field',group('month-heading',monthLabel,clearMonth),month,monthError))),profile.box,
     card('研究方向 · 选填',interests.box),card('个人链接 · 选填',links.box));
   if(row) {
     const lookup=new Map(refs.publications.map(p=>[p.id,p.label]));
@@ -1408,6 +1435,26 @@ function suggestedName(year,venue,type,title) {
 
 // 只把完整姓名、英文名配姓及已确认的历史署名用作候选。忽略大小写、空格和标点，不按姓氏猜人。
 const authorKey=text=>(text||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+// 作者按原顺序拆分。同名可能是不同作者，不能去重。含逗号的单个署名可写成 "Doe, Jane"。
+function parseAuthorNames(text,existing) {
+  const names=[];
+  for(const line of text.split(/\r\n?|\n/)) {
+    let rest=line.trim();
+    while(rest) {
+      const quoted=rest.startsWith('"');
+      const part=quoted ? /^"((?:[^"]|"")*)"\s*(?:[,，]|$)/.exec(rest) : /^([^,，]*)(?:[,，]|$)/.exec(rest);
+      if(!part) return {error:'请用成对的英文双引号包住含逗号的署名，作者之间用逗号或换行分隔。'};
+      const name=(quoted?part[1].replace(/""/g,'"'):part[1]).trim();
+      if(name) {
+        if(existing+names.length>=100) return {error:'每篇论文最多 100 位作者，请核对已有作者和分隔符。'};
+        if([...name].length>500) return {error:'每个署名最多 500 个字符，请检查作者之间是否有逗号。'};
+        names.push(name);
+      }
+      rest=rest.slice(part[0].length).trimStart();
+    }
+  }
+  return names.length?{names}:{error:'请输入作者署名，用逗号或换行分隔。'};
+}
 const paperTitleKey=text=>(text||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
 function paperSourceKey(url) {
   const value=(url||'').trim().toLowerCase().split(/[?#]/)[0];
@@ -1423,14 +1470,99 @@ async function paperReferences() {
       if(!given||!p.familyName) continue;
       aliases.add(authorKey(given+p.familyName));aliases.add(authorKey(p.familyName+given));
     }
-    const detail=roleName(p.role);
-    return {id:p.id,label:p.label,description:[p.label,p.englishName,detail].filter(Boolean).join(' · '),aliases};
+    return {id:p.id,label:p.label,display:websiteName(p)||p.label,detail:roleName(p.role),aliases};
   });
   const publications=refs.publications.map(p=>({
     id:p.id,label:p.label,year:p.year,title:paperTitleKey(p.label),source:paperSourceKey(p.sourceUrl),pdf:p.hasPdf
   }));
   return {people,publications,tags:refs.publications.flatMap(p=>p.tags||[])};
 }
+
+// 同时只展开一行。点击外部、Tab 离开或切换页面时，只丢弃临时筛选词。
+for(const type of ['pointerdown','focusin']) document.addEventListener(type,event=>{
+  const picker=state.memberPicker;
+  if(picker&&!picker.box.contains(event.target)) picker.close();
+});
+function authorMemberPicker(people,initial,onPick) {
+  const id=uniqueId(), label=el('label','关联成员',{class:'label',for:id});
+  label.append(el('small',' 选填'));
+  const trigger=el('button','',{id,type:'button',name:'personId',class:'member-toggle',
+    'aria-expanded':'false','aria-controls':id+'-panel'});
+  const panel=el('div','',{id:id+'-panel',class:'member-panel',role:'group','aria-label':'选择关联成员'});
+  const box=group('field',label,group('member-picker',trigger,panel));
+  panel.hidden=true;
+  function set(personId) {
+    const member=people.find(p=>p.id===personId);
+    trigger.value=personId||'';
+    const text=member?.display||(personId?'原关联成员不可用':'外部作者');
+    trigger.setAttribute('aria-label','关联成员，'+text+'，'+(member?.detail||'选择成员'));
+    trigger.replaceChildren(icon('account'),el('span',text),el('small',member?.detail||'选择成员'),icon('down'));
+  }
+  function close() {
+    panel.hidden=true;panel.replaceChildren();
+    trigger.setAttribute('aria-expanded','false');
+    state.memberPicker=null;
+  }
+  // 只在展开时构建结果，批量添加作者不会为每行复制整个成员列表。
+  function open() {
+    state.memberPicker?.close();
+    state.memberPicker={box,close};
+    const search=input('memberSearch','','search',{'aria-label':'搜索关联成员',autocomplete:'off',
+      placeholder:'搜索姓名',title:'按姓名、英文名或历史署名搜索'});
+    const results=group('member-results');
+    function option(member) {
+      const selected=trigger.value===(member?.id||'');
+      const item=button('',()=>{
+        close();
+        if(!selected) onPick(member);
+        trigger.focus();
+      },'member-option');
+      item.setAttribute('aria-pressed',String(selected));
+      item.append(el('span',member?.display||'外部作者'),el('small',member?.detail||'不关联成员'));
+      if(selected) item.append(icon('check'));
+      return item;
+    }
+    function filter() {
+      const q=authorKey(search.value);
+      const found=q?people.filter(p=>Array.from(p.aliases).some(alias=>alias.includes(q))):people;
+      results.replaceChildren(...(q?[]:[option(null)]),...found.map(option));
+      if(!found.length) results.append(el('p',q?'未找到匹配的成员':'暂无可关联的成员',{class:'muted',role:'status'}));
+      results.scrollTop=0;
+    }
+    // 搜索属于选择器内部操作，不改署名、选择、批次或表单的未保存状态。
+    search.addEventListener('input',event=>{event.stopPropagation();filter();});
+    search.addEventListener('change',event=>event.stopPropagation());
+    search.addEventListener('keydown',event=>{
+      if(event.key==='Enter'&&!event.isComposing) {
+        event.preventDefault();
+        results.querySelector('button')?.focus();
+      }
+    });
+    panel.replaceChildren(group('member-search',icon('search'),search),results);
+    const rect=trigger.getBoundingClientRect?.();
+    const above=rect&&window.innerHeight-rect.bottom<365&&rect.top>window.innerHeight-rect.bottom;
+    panel.setAttribute('class',above?'member-panel above':'member-panel');
+    trigger.setAttribute('aria-expanded','true');
+    panel.hidden=false;filter();search.focus();
+    panel.scrollIntoView?.({block:'nearest'});
+  }
+  trigger.addEventListener('click',()=>panel.hidden?open():close());
+  box.addEventListener('keydown',event=>{
+    if(event.isComposing) return;
+    if(event.key==='Escape'&&!panel.hidden) {
+      event.preventDefault();close();trigger.focus();
+    } else if(event.key==='ArrowDown'||event.key==='ArrowUp') {
+      event.preventDefault();
+      if(panel.hidden) {open();return;}
+      const controls=[...panel.querySelectorAll('input'),...panel.querySelectorAll('button')];
+      const next=controls.indexOf(event.target)+(event.key==='ArrowDown'?1:-1);
+      controls[(next+controls.length)%controls.length].focus();
+    }
+  });
+  set(initial);
+  return {box,set,trigger};
+}
+
 function paperEditor({sections:section,save},row,refs,restore) {
   const d=row?.data||{}, title=input('title',d.title), year=input('year',d.year||new Date().getFullYear(),'number',{min:1800,max:2200});
   const tags=tagEditor(d.tags||[],refs.tags||[]);
@@ -1438,51 +1570,84 @@ function paperEditor({sections:section,save},row,refs,restore) {
   const short=input('shortName',d.venueShortName), source=input('sourceUrl',d.sourceUrl,'url',{placeholder:'https://'});
   // 有过署名、次序或关联调整后，不再用另一份 PDF 的作者覆盖整组。
   let editedAuthors=!!d.authors?.length;
-  const protectAuthors=()=>{editedAuthors=true;};
-  // 搜索仅过滤备选项；同名不会自动建立关联。实际署名可以独立编辑。
+  const batch=new Set(), batchResult=group('buttons author-batch');
+  batchResult.setAttribute('aria-live','polite');
+  // 手动处理过的行退出批量确认，其他行仍可一起关联。
+  function protectAuthors() {
+    editedAuthors=true;
+    showBatch();
+  }
+  // 署名与成员关联独立保存，只有空白署名会在选定成员时补全。
   function author(a) {
-    const name=input('name',a.name), search=input('memberSearch','','search',{placeholder:'搜索成员'});
-    const person=select('personId',{},''), suggestions=group('buttons author-suggestions');
+    const name=input('name',a.name), suggestions=group('buttons author-suggestions');
+    const picker=authorMemberPicker(refs.people,a.personId,member=>{
+      if(!name.value.trim()&&member) name.value=member.label;
+      batch.delete(entry);link(member?.id);protectAuthors();
+    });
+    const entry={box:group('grid author',field('论文署名',name,true),picker.box,suggestions),
+      link,read:()=>({name:name.value.trim(),personId:picker.trigger.value||null})};
+    function link(id) {
+      dirty();picker.set(id);suggest();
+    }
     function suggest() {
       const key=authorKey(name.value);
+      const matches=key&&!picker.trigger.value?refs.people.filter(p=>p.aliases.has(key)):[];
+      entry.matches=matches;
       suggestions.replaceChildren();
-      if(!key||person.value) return;
-      const matches=refs.people.filter(p=>p.aliases.has(key));
       if(!matches.length) return;
       suggestions.append(el('small',matches.length===1?'可能是实验室成员，请确认':'有多位同名候选人，请核对身份后选择'));
-      for(const match of matches) suggestions.append(button('关联 '+match.description,()=>{
-        protectAuthors(); dirty(); search.value=''; update(match.id); suggest();
+      for(const match of matches) suggestions.append(button('关联 '+match.display+' · '+match.detail,()=>{
+        batch.delete(entry);link(match.id);protectAuthors();
       },'mini'));
     }
-    function update(id) {
-      const q=authorKey(search.value);
-      person.replaceChildren(el('option','外部作者',{value:''}),...refs.people.filter(p=>
-        p.id===id||!q||Array.from(p.aliases).some(alias=>alias.includes(q)))
-        .map(p=>el('option',p.description,{value:p.id})));
-      person.value=id||'';
-    }
-    update(a.personId);suggest();
-    name.addEventListener('input',()=>{protectAuthors();suggest();});
-    search.addEventListener('input',()=>{protectAuthors();update(person.value);});
-    person.addEventListener('change',()=>{
-      protectAuthors();
-      if(!name.value.trim()) name.value=refs.people.find(p=>p.id===person.value)?.label||'';
-      suggest();
-    });
-    return {box:group('grid author',field('论文署名',name,true),field('搜索',search),field('关联成员',person),suggestions),
-      read:()=>({name:name.value.trim(),personId:person.value||null})};
+    suggest();
+    name.addEventListener('input',()=>{batch.delete(entry);suggest();protectAuthors();});
+    return entry;
   }
   const authors=repeated(d.authors||[{}],author,'添加作者',true,protectAuthors);
-  const paste=el('textarea','',{rows:2,placeholder:'每行一个作者，保持署名顺序'});
+  const paste=el('textarea','',{rows:2,'aria-label':'批量输入作者署名',
+    placeholder:'按署名顺序输入作者，用逗号或换行分隔。例如 Jane Doe, Li Yu, Alex Chen'});
+  const pasteError=el('small','',{class:'error',id:'author-paste-error',role:'alert'});
+  paste.setAttribute('aria-describedby','author-paste-error');
+  paste.addEventListener('input',()=>{pasteError.textContent='';paste.removeAttribute('aria-invalid');});
   const pasteButton=button('批量添加',()=>{
-    const names=paste.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-    if(!names.length) return;
-    protectAuthors();
-    if(authors.read().length===1&&!authors.read()[0].name&&!authors.read()[0].personId) {
-      authors.replace(names.map(name=>({name})));paste.value='';dirty();return;
-    }
-    names.forEach(name=>authors.add({name}));paste.value='';
+    const filled=a=>a.name||a.personId;
+    const existing=authors.read().filter(filled);
+    const {names,error}=parseAuthorNames(paste.value,existing.length);
+    pasteError.textContent=error||'';
+    if(error) {paste.setAttribute('aria-invalid','true');paste.focus();return;}
+    batch.clear();
+    for(const entry of authors.add(names.map(name=>({name})),filled)) batch.add(entry);
+    paste.value='';paste.removeAttribute('aria-invalid');
+    showBatch(names.length);
+    batchResult.scrollIntoView?.({block:'nearest'});
   });
+  function showBatch(added=0) {
+    batchResult.replaceChildren();
+    if(!batch.size) return;
+    // 只允许一对一确认。多名作者指向同一个成员或该成员已有关联时，留给管理员逐项核对。
+    const used=new Set(authors.read().map(a=>a.personId)), unique=new Map();
+    let matched=0;
+    for(const entry of batch) {
+      if(!authors.box.contains(entry.box)) {batch.delete(entry);continue;}
+      if(!entry.matches.length) continue;
+      matched++;
+      if(entry.matches.length!==1) continue;
+      const id=entry.matches[0].id;
+      if(used.has(id)) unique.delete(id);
+      else unique.set(id,entry);
+      used.add(id);
+    }
+    const ambiguous=matched-unique.size;
+    if(added) batchResult.append(el('small','已添加 '+added+' 位作者。'+
+      (ambiguous?ambiguous+' 位同名或重复匹配，请逐一核对。':'')+
+      '未关联的署名按外部作者保存。'));
+    if(unique.size) batchResult.append(button('确认关联 '+unique.size+' 位成员',()=>{
+      for(const [id,entry] of unique) entry.link(id);
+      batch.clear();
+      batchResult.replaceChildren(el('small','已选中 '+unique.size+' 位成员，请核对后保存。'));
+    },'mini'));
+  }
   const stem=input('pdfName','','text',{maxlength:190,pattern:'[A-Za-z0-9_\\-][A-Za-z0-9_.\\-]*'});
   const oldName=filename(d.pdfPath).replace(/\.pdf$/i,'');
   let manual=false, regenerate=false, pending=false, chosen;
@@ -1584,7 +1749,7 @@ function paperEditor({sections:section,save},row,refs,restore) {
   section.append(card('论文 PDF · 选填',intro,pdf.box,progress,duplicate,nameBox),
     card('论文信息',field('论文标题',title,true),group('grid two',field('发表年份',year,true),
     field('类型',type,true),field('会议 / 期刊名称',venue),field('会议 / 期刊简称',short)),field('来源网址',source),el('strong','论文标签 · 选填'),tags.box),
-    card('作者 *',authors.box,group('inline',paste,pasteButton)));
+    card('作者 *',batchResult,authors.box,group('inline',paste,pasteButton),pasteError));
   return (id,confirmDuplicate)=>{
     const values=authors.read();
     if(!values.length) throw issue('至少需要一位作者','name');
@@ -1648,10 +1813,9 @@ async function openEditor(key,row=null,restore=null,mode='') {
     const id=row?.data.id||uniqueId();
     const title=(restore?'恢复文件 · ':row?'编辑':'新增')+({people:'成员',publications:'论文',assets:'资产'})[key];
     let save;
-    const editorView=editor(title,back,'保存',confirmDuplicate=>save(id,confirmDuplicate));
+    const editorView=editor(title,back,'保存',confirmDuplicate=>save(id,confirmDuplicate),row);
     save=key==='people'?personEditor(editorView.sections,row,refs):
       key==='publications'?paperEditor(editorView,row,refs,restore):assetEditor(editorView.sections,row,restore,mode);
-    if(row?.updated) editorView.sections.append(muted('创建于 '+localDate(row.created.at)+' · 上次更新 '+localDate(row.updated.at)));
     work.replaceChildren(editorView.box); state.dirty=!!restore; work.focus();
   } catch(e) {
     if(current(view)) {work.replaceChildren(button('返回',()=>navigate(back,true)));report(e,'无法打开编辑页');}

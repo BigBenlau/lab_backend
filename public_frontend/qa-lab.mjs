@@ -100,15 +100,7 @@ await check("location.hash.startsWith('#publications/')",'member paper opens det
 await evaluate('history.back()');await ready();assert.equal(await evaluate("document.querySelector('h1').textContent"),displayName(member));
 await navigate('publications');await check(`document.querySelector('#paper-count').textContent==='${papers.length} publications' && document.querySelectorAll('.paper').length===${papers.length}`,'all publications on one page');
 await check("!document.querySelector('.page-heading p:not(.eyebrow)')",'publications heading');
-await check("!!document.querySelector('#paper-query') && !document.querySelector('#pagination, [data-page]')",'searchable publication list');
-const sampleTag=papers.flatMap(p=>p.tags)[0];
-if(sampleTag) {
-  const key=sampleTag.toLowerCase();
-  await evaluate(`{const filter=document.querySelector('#paper-tag');filter.value=${JSON.stringify(key)};filter.dispatchEvent(new Event('change'));}`);
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('#paper-results .paper h3 a')].map(a=>a.textContent)"),
-    papers.filter(p=>p.tags.some(tag=>tag.toLowerCase()===key)).map(p=>p.title));
-  await evaluate("{const filter=document.querySelector('#paper-tag');filter.value='';filter.dispatchEvent(new Event('change'));}");
-}
+await check("!document.querySelector('#content input, #content select, .paper-search, .toolbar, #clear-filters, #pagination, [data-page], [data-reset-papers], #paper-results .tag-row')",'publication list without search, filters or pagination');
 assert.deepEqual(await evaluate("[...document.querySelectorAll('#paper-results .paper h3 a')].map(a=>a.textContent)"),papers.map(p=>p.title));
 await check("!!document.querySelector('#paper-results .author-link[href^=\"#member/\"]')",'publication author links');
 await check("!document.querySelector('[data-citation]')&&!document.querySelector('[data-abstract]')",'no fabricated citation or abstract actions');
