@@ -29,6 +29,7 @@ const iconPaths = {
   users:'M12 2l8 3v7q0 6-8 10-8-4-8-10V5zM9 12l2 2 4-5',
   trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
   account:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21v-2a8 5 0 0 1 16 0v2',
+  grip:'M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01',
   search:'M16.5 10a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0M15 15l6 6',
   down:'M6 9l6 6 6-6',check:'M5 12l4 4L19 6',
   upload:'M12 16V3M6 9l6-6 6 6M3 15v5h18v-5', plus:'M12 4v16M4 12h16'
@@ -299,6 +300,7 @@ let serverOffset=0;
 const labMonth=()=>new Date(Date.now()+serverOffset+8*3600000).toISOString().slice(0,7);
 function beginView() {
   clearTimeout(state.monthTimer);
+  state.cancelAuthorDrag?.();
   state.memberPicker?.close();
   state.pdfRead?.abort();
   dismissToast();
@@ -680,6 +682,7 @@ function editor(title,back,saveLabel,submit,row=null) {
   form.addEventListener('submit',async event=>{
     event.preventDefault();
     if(!current(view)||state.saving||save.disabled) return;
+    state.cancelAuthorDrag?.();
     concealSecret(); dismissToast();
     for (const item of form.querySelectorAll('small')) if (item.getAttribute('class')==='error field-error') item.remove();
     for (const item of form.querySelectorAll('[name]')) item.removeAttribute('aria-invalid');
@@ -730,21 +733,115 @@ function editor(title,back,saveLabel,submit,row=null) {
 }
 function dirty(){state.dirty=true;}
 
-// 弹性行的顺序同时决定提交顺序，删除或上下移动不会重建已输入的控件。
+// 只有把手接管指针，让署名输入、成员选择和触屏滚动保持原来的操作方式。
+function authorHandle(list,index,count,move) {
+  const hint='拖动调整署名顺序，也可用上下方向键移动';
+  const handle=el('button','',{type:'button',class:'author-handle',title:hint,
+    'aria-label':'第 '+(index+1)+' 位作者，共 '+count+' 位。'+hint,'aria-keyshortcuts':'ArrowUp ArrowDown Home End'});
+  handle.append(icon('grip'),el('span',index+1));
+  handle.disabled=count<2;
+  handle.addEventListener('keydown',event=>{
+    if(state.saving||state.cancelAuthorDrag||event.isComposing) return;
+    const target={ArrowUp:index-1,ArrowDown:index+1,Home:0,End:count-1}[event.key];
+    if(!Number.isInteger(target)) return;
+    event.preventDefault();
+    move(index,target,true);
+  });
+  handle.addEventListener('pointerdown',event=>{
+    if(handle.disabled||state.saving||state.cancelAuthorDrag||event.button!==0||!event.isPrimary) return;
+    event.preventDefault();
+    state.memberPicker?.close();
+    handle.focus({preventScroll:true});
+    handle.setPointerCapture(event.pointerId);
+    const rows=Array.from(list.children), rects=rows.map(row=>row.getBoundingClientRect());
+    const row=rows[index], origin=rects[index], gap=rects[1].top-rects[0].bottom;
+    const start=event.clientY+window.scrollY, last=rects[count-1];
+    const listeners=new AbortController(), options={signal:listeners.signal};
+    let y=event.clientY, target=index, frame=0, dragging=false;
+
+    // 只预览位移，不交换表单控件。按实际行高跨过相邻行的中点，兼容展开候选和长姓名。
+    function preview() {
+      const dy=Math.max(rects[0].top-origin.top,Math.min(last.bottom-origin.bottom,y+window.scrollY-start));
+      if(!dragging) {
+        if(Math.abs(dy)<5) return;
+        dragging=true;
+        row.setAttribute('data-dragging','true');
+        list.setAttribute('data-sorting','true');
+      }
+      row.style.transform='translateY('+dy+'px)';
+      let next=index;
+      while(next<count-1&&origin.bottom+dy>rects[next+1].top+rects[next+1].height/2) next++;
+      while(next>0&&origin.top+dy<rects[next-1].bottom-rects[next-1].height/2) next--;
+      if(next===target) return;
+      target=next;
+      rows.forEach((other,i)=>{
+        if(i===index) return;
+        const shift=i>index&&i<=target?-1:i<index&&i>=target?1:0;
+        other.style.transform=shift?'translateY('+shift*(origin.height+gap)+'px)':'';
+      });
+    }
+    // 靠近视口边缘时滚动长列表，底部预留保存栏的空间。
+    function scroll() {
+      const speed=y<64?y-64:Math.max(0,y-window.innerHeight+100);
+      const before=window.scrollY;
+      if((speed<0&&target>0)||(speed>0&&target<count-1)) window.scrollBy(0,Math.max(-16,Math.min(16,speed/4)));
+      frame=0;
+      if(before!==window.scrollY) {
+        preview();
+        frame=requestAnimationFrame(scroll);
+      }
+    }
+    function finish(commit) {
+      listeners.abort();
+      state.cancelAuthorDrag=null;
+      if(frame) cancelAnimationFrame(frame);
+      if(handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+      list.removeAttribute('data-sorting');
+      row.removeAttribute('data-dragging');
+      for(const item of rows) item.style.transform='';
+      if(commit&&dragging) move(index,target);
+    }
+    const cancel=()=>finish(false);
+    state.cancelAuthorDrag=cancel;
+    handle.addEventListener('pointermove',e=>{
+      if(e.pointerId!==event.pointerId) return;
+      y=e.clientY;preview();
+      if(dragging&&!frame) frame=requestAnimationFrame(scroll);
+    },options);
+    handle.addEventListener('pointerup',e=>{
+      if(e.pointerId!==event.pointerId) return;
+      y=e.clientY;preview();finish(true);
+    },options);
+    for(const type of ['pointercancel','lostpointercapture']) handle.addEventListener(type,e=>{
+      if(e.pointerId===event.pointerId) cancel();
+    },options);
+    handle.addEventListener('keydown',e=>{if(e.key==='Escape') cancel();},options);
+    handle.addEventListener('blur',cancel,options);
+    window.addEventListener('blur',cancel,options);
+    window.addEventListener('resize',cancel,options);
+  });
+  return handle;
+}
+
+// 排序只移动整条作者记录，保留署名、成员关联和未确认的候选。保存按此数组的顺序提交。
 function repeated(items, make, label, sortable=false, changed=()=>{}) {
-  const list=group('stack compact');
+  const list=group(sortable?'stack compact author-list':'stack compact');
   let entries=[];
+  function move(from,to,keyboard=false) {
+    if(state.saving||from===to||!entries[to]) return;
+    const [entry]=entries.splice(from,1);
+    entries.splice(to,0,entry);
+    render();dirty();changed('order');
+    const row=list.children[to];
+    row.querySelector('[class=author-handle]').focus({preventScroll:true});
+    if(keyboard) row.scrollIntoView?.({block:'nearest'});
+  }
   function render() {
+    if(sortable) state.cancelAuthorDrag?.();
     list.replaceChildren(...entries.map((entry,i)=>{
       const controls=group('buttons nowrap');
-      if(sortable) {
-        for(const [step,title] of [[-1,'上移'],[1,'下移']]) {
-          const move=button(title,()=>{entries.splice(i,1); entries.splice(i+step,0,entry); dirty();render();changed();},'mini');
-          move.disabled=!entries[i+step];controls.append(move);
-        }
-      }
       controls.append(button('移除',()=>{entries.splice(i,1);render();dirty();changed();},'mini danger'));
-      return group('repeat-row',entry.box,controls);
+      return group('repeat-row',sortable&&authorHandle(list,i,entries.length,move),entry.box,controls);
     }));
   }
   // 批量插入只重排一次，保留已填写行的控件、关联和搜索条件。
@@ -1577,10 +1674,10 @@ function paperEditor({sections:section,save},row,refs,restore) {
   let editedAuthors=!!d.authors?.length;
   const batch=new Set(), batchResult=group('buttons author-batch');
   batchResult.setAttribute('aria-live','polite');
-  // 手动处理过的行退出批量确认，其他行仍可一起关联。
-  function protectAuthors() {
+  // 只调整顺序时保留整批提示和候选，避免松手后列表因提示消失而跳动。
+  function protectAuthors(reason) {
     editedAuthors=true;
-    showBatch();
+    if(reason!=='order') showBatch();
   }
   // 署名与成员关联独立保存，只有空白署名会在选定成员时补全。
   function author(a) {
@@ -1769,10 +1866,12 @@ function paperEditor({sections:section,save},row,refs,restore) {
     readSelection(selection.file);
     updateName();
   });
+  const authorCard=card('作者 *',batchResult,authors.box,group('inline',paste,pasteButton),pasteError);
+  authorCard.querySelector('h2').append(el('small','拖动左侧手柄调整顺序',{class:'sort-hint'}));
   section.append(card('论文 PDF · 选填',intro,pdf.box,progress,duplicate,nameBox),
     card('论文信息',field('论文标题',title,true),group('grid two',field('发表年份',year,true),
     field('类型',type,true),field('会议 / 期刊名称',venue),field('会议 / 期刊简称',short)),field('来源网址',source),el('strong','论文标签 · 选填'),tags.box),
-    card('作者 *',batchResult,authors.box,group('inline',paste,pasteButton),pasteError));
+    authorCard);
   return (id,confirmDuplicate)=>{
     const values=authors.read();
     if(!values.length) throw issue('至少需要一位作者','name');

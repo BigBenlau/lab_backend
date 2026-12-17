@@ -29,7 +29,10 @@ class Element {
   append(...children) { this.children.push(...children); }
   prepend(...children) { this.children.unshift(...children); }
   replaceChildren(...children) { this._text = ''; this.children = children; }
-  addEventListener(type, fn) { (this.events[type] ||= []).push(fn); }
+  addEventListener(type, fn, options) {
+    (this.events[type] ||= []).push(fn);
+    options?.signal?.addEventListener('abort',()=>{this.events[type]=this.events[type].filter(item=>item!==fn);});
+  }
   async emit(type,props={}) {
     for (const fn of this.events[type] || []) await fn({ currentTarget: this, target:this, preventDefault() {}, stopPropagation() {}, ...props });
   }
@@ -87,7 +90,8 @@ function harness({ hash = '', session = false, override = () => undefined } = {}
     document: { addEventListener:(name,fn)=>{events[name]=fn;},
       createElementNS: (_,tag)=>new Element(tag), querySelector: (selector) => nodes[selector.slice(1)], createElement: (tag) => new Element(tag), createDocumentFragment: () => new Element('fragment') },
     location, history: { pushState: (_, __, hash) => { location.hash = hash; }, replaceState: (_, __, hash) => { location.hash = hash; } },
-    window: { addEventListener: (name, fn) => { events[name] = fn; } },
+    window: { scrollY:0,innerHeight:900,addEventListener: (name, fn) => { events[name] = fn; } },
+    requestAnimationFrame:()=>1,cancelAnimationFrame:()=>{},
     fetch: async (url, options) => { calls.push({ url, options }); return await (override(url, options) ?? fallback(url)); },
     FormData: class extends Map { constructor(form) { super(form?.querySelectorAll('input').map((input) => [input.getAttribute('name'), input.value])); } },
     confirm: () => true, structuredClone, console, URLSearchParams, AbortController, Event, performance,
@@ -822,6 +826,26 @@ test('上传队列只在保存后逐项写入，拒绝第 11 张，失败项单�
 // 以下使用 PDF.js 的文本块形状和内存文件，真实后台和外部网络均不参与识别。
 const paperFile=name=>({name,size:64,arrayBuffer:async()=>new ArrayBuffer(64)});
 const memberOptions=form=>form.querySelectorAll('[class=member-option]');
+const authorHandles=form=>form.querySelectorAll('[class=author-handle]');
+// 模拟浏览器的行位置与指针捕获。通过真实的把手事件触发预览、取消或落位。
+async function startAuthorDrag(form,index,heights=[]) {
+  const rows=form.querySelectorAll('[class=repeat-row]');
+  let top=100;
+  rows.forEach((row,i)=>{
+    const height=heights[i]||100,rect={top,height,bottom:top+height};
+    top+=height+12;
+    row.getBoundingClientRect=()=>rect;
+    row.style={};
+  });
+  const handle=authorHandles(form)[index];
+  let captured=null;
+  handle.setPointerCapture=id=>{captured=id;};
+  handle.hasPointerCapture=id=>id===captured;
+  handle.releasePointerCapture=()=>{captured=null;};
+  const send=(type,clientY,pointerId=4)=>handle.emit(type,{pointerId,clientY,isPrimary:true,button:0});
+  await send('pointerdown',rows[index].getBoundingClientRect().top+40);
+  return {rows,handle,send};
+}
 async function chooseExternalAuthor(form,index) {
   await form.querySelectorAll('[name=personId]')[index].emit('click');
   const [external]=memberOptions(form);
@@ -908,7 +932,7 @@ test('多种署名按原顺序提示成员，同名不自动关联，手动调�
   author.value='Y.C. CHEN';await author.emit('input');
   await findButton(form,'关联 Anna Yi Chen · 博士研究生（PHD）').emit('click');
   assert.deepEqual(names(),['CHEN, Yi','Outside Name','Y.C. CHEN','Unknown Person']);
-  await findButton(form,'下移').emit('click');
+  await authorHandles(form)[0].emit('keydown',{key:'ArrowDown'});
   await form.emit('submit');
   assert.deepEqual(JSON.parse(writes(app)[0].options.body.get('payload')).data.authors,[
     {name:'Outside Name',personId:null},{name:'CHEN, Yi',personId:'b'},
@@ -997,11 +1021,97 @@ test('自动关联可撤销或手动改选，换序和下一批追加都不覆�
   await pickers()[1].emit('click');
   await memberOptions(form)[1].emit('click');
   assert.match(pickers()[1].attrs['aria-label'],/已关联，Ben Chon Kit LAO/);
-  await findButton(form,'下移').emit('click');
+  const drag=await startAuthorDrag(form,0);
+  await drag.send('pointermove',252);
+  await drag.send('pointerup',252);
   paste.value='Kanye Wang';await add.emit('click');
   assert.deepEqual(names(),['Nora Sinong Lu','Chon Kit Lao','Outside Name','Kanye Wang']);
   assert.deepEqual(pickers().map(p=>p.value),['ben','','','ye']);
   assert.deepEqual(pickers().map(p=>p.attrs['data-linked']),['true','false','false','true']);
+});
+
+test('拖动把手可跨越不同高度的作者行，松手才改变署名、关联、序号和删除目标',async()=>{
+  const {form,names,app}=await newPaper();
+  assert.equal(authorHandles(form)[0].disabled,true);
+  form.querySelector('textarea').value='Same, Jane Doe, Other, Same';
+  await findButton(form,'批量添加').emit('click');
+  assert.equal(findButton(form,'上移'),undefined);
+  assert.equal(findButton(form,'下移'),undefined);
+  const inputs=form.querySelectorAll('[name=name]');
+  const picker=form.querySelectorAll('[name=personId]')[1];
+  await picker.emit('click');
+  const {send,rows,handle}=await startAuthorDrag(form,1,[160,100,190,120]);
+  assert.equal(picker.attrs['aria-expanded'],'false');
+  await send('pointermove',600);
+  assert.equal(rows[1].attrs['data-dragging'],'true');
+  assert.equal(rows[3].style.transform,'translateY(-112px)');
+  assert.deepEqual(names(),['Same','Jane Doe','Other','Same']);
+  await send('pointerup',600);
+  assert.equal(handle.hasPointerCapture(4),false);
+  assert.deepEqual(names(),['Same','Other','Same','Jane Doe']);
+  assert.match(form.textContent,/已添加 4 位作者，自动关联 1 位成员/);
+  assert.equal(form.querySelectorAll('[name=name]')[2],inputs[3]);
+  assert.equal(form.querySelectorAll('[name=personId]')[3],picker);
+  assert.equal(picker.value,'member');
+  assert.match(picker.attrs['aria-label'],/自动关联/);
+  const next=await startAuthorDrag(form,3);
+  await next.send('pointermove',50);await next.send('pointerup',50);
+  assert.deepEqual(names(),['Jane Doe','Same','Other','Same']);
+  await findButton(form.querySelectorAll('[class=repeat-row]')[2],'移除').emit('click');
+  assert.deepEqual(names(),['Jane Doe','Same','Same']);
+  assert.deepEqual(authorHandles(form).map(b=>b.textContent),['1','2','3']);
+  assert.equal(writes(app).length,0);
+});
+
+test('取消、失去指针、另一根手指及原地松手均不改作者顺序或未保存状态',async()=>{
+  const row={data:{id:'p',title:'Saved',year:2025,type:'journal',tags:[],
+    authors:[{name:'Jane Doe',personId:'member'},{name:'Guest'}]},version:1};
+  const {app,form,names}=await newPaper(row);
+  for(const end of ['pointercancel','lostpointercapture','Escape','blur','pointerup']) {
+    const {send,rows,handle}=await startAuthorDrag(form,0);
+    await send('pointermove',256,8);
+    assert.equal(rows[0].attrs['data-dragging'],undefined);
+    await send('pointermove',end==='pointerup'?141:256);
+    await send('pointerup',256,8);
+    assert.equal(handle.hasPointerCapture(4),true);
+    if(end==='Escape') await handle.emit('keydown',{key:'Escape'});
+    else await send(end,141);
+    await send('pointerup',256);
+    assert.equal(rows[0].attrs['data-dragging'],undefined);
+    assert.equal(rows[1].style.transform,'');
+    assert.equal(app.state().cancelAuthorDrag,null);
+    assert.deepEqual(names(),['Jane Doe','Guest']);
+    assert.equal(app.state().dirty,false);
+  }
+  await authorHandles(form)[0].emit('keydown',{key:'ArrowUp'});
+  assert.equal(app.state().dirty,false);
+  await authorHandles(form)[0].emit('keydown',{key:'End'});
+  assert.deepEqual(names(),['Guest','Jane Doe']);
+  assert.equal(app.state().dirty,true);
+  await authorHandles(form)[1].emit('keydown',{key:'Home'});
+  assert.deepEqual(names(),['Jane Doe','Guest']);
+  assert.equal(writes(app).length,0);
+});
+
+test('在松手前提交会撤销排序预览，保存期间不能重新排序',async()=>{
+  const pending=deferred();
+  const {app,form,field,names}=await newPaper(null,{onSave:()=>pending.promise});
+  field('title').value='Ordering';
+  form.querySelector('textarea').value='Jane Doe, Guest';
+  await findButton(form,'批量添加').emit('click');
+  const {send,handle}=await startAuthorDrag(form,0);
+  await send('pointermove',256);
+  const saving=form.emit('submit');
+  await settle();
+  assert.equal(app.state().cancelAuthorDrag,null);
+  assert.equal(handle.hasPointerCapture(4),false);
+  await send('pointerup',256);
+  await handle.emit('keydown',{key:'End'});
+  assert.deepEqual(names(),['Jane Doe','Guest']);
+  const data=JSON.parse(writes(app)[0].options.body).data;
+  assert.deepEqual(data.authors,[{name:'Jane Doe',personId:'member'},{name:'Guest',personId:null}]);
+  pending.resolve(reply({data,version:1}));
+  await saving;
 });
 
 test('历史署名与他人姓名冲突、同名候选跨行冲突、拼写相近时均不自动关联',async()=>{
@@ -1832,7 +1942,7 @@ test('SQLite11 升级后的管理列表、表单、资产和账号与真实 API 
   assert.doesNotMatch(work.textContent,/undefined|\[object Object\]/);
 });
 
-test('SQLite11 批量署名经管理表单保存后，官网按原顺序显示，含英文名和省略英文名都能关联',async()=>{
+test('SQLite11 批量署名拖动后保存，官网按新顺序显示原署名及对应的成员关联',async()=>{
   const capture=require('./sqlite11_bridge.cjs');
   let pages=capture();
   const app=harness({session:true,hash:'#/publications',override:(url,opts)=>{
@@ -1849,9 +1959,12 @@ test('SQLite11 批量署名经管理表单保存后，官网按原顺序显示�
   await findButton(form,'批量添加').emit('click');
   assert.deepEqual(form.querySelectorAll('[name=personId]').map(n=>n.value),['m1','m0','','','','']);
   assert.doesNotMatch(form.textContent,/确认关联/);
+  const drag=await startAuthorDrag(form,0);
+  await drag.send('pointermove',700);await drag.send('pointerup',700);
   await form.emit('submit');
   const [paper]=pages['/api/publications'];
-  assert.deepEqual(paper.authors,names.map((name,i)=>({name,personId:['m1','m0'][i]??null})));
+  const expected=names.map((name,i)=>({name,personId:['m1','m0'][i]??null}));
+  assert.deepEqual(paper.authors,[...expected.slice(1),expected[0]]);
   for(const id of ['m0','m1']) assert.deepEqual(pages['/api/people/'+id].publications.map(p=>p.id),['paper']);
 });
 

@@ -165,6 +165,29 @@ table.publications,table.files {table-layout:fixed}
 .grid {display:grid;gap:16px;align-items:start}
 .two {grid-template-columns:repeat(2,minmax(0,1fr))}
 .author {grid-template-columns:minmax(0,1fr) minmax(0,1.18fr)}
+.sort-hint {font-size:.86rem;margin-left:12px}
+.card:not(:has(.author-list>.repeat-row:nth-child(2))) .sort-hint {display:none}
+.author-list>.repeat-row {
+  display:grid;grid-template-columns:52px minmax(0,1fr) auto;align-items:center;
+  padding-left:8px;scroll-margin-block:86px;
+}
+.author-list .repeat-row>.buttons {padding:0}
+.author-handle {
+  width:52px;min-height:44px;padding:0 3px;gap:3px;color:#506e61;background:transparent;
+  border-color:transparent;font-variant-numeric:tabular-nums;cursor:grab;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+}
+.author-handle svg {stroke-width:3.4}
+.author-handle:disabled {touch-action:auto}
+.author-handle:hover:not(:disabled),.author-handle:focus-visible {color:var(--green);background:#e3f1e9}
+.author-list[data-sorting] {user-select:none;overflow-anchor:none}
+.author-list [data-dragging] {
+  position:relative;z-index:2;background:white;border-color:#4b926f;box-shadow:0 8px 24px #15352926;
+}
+.author-list [data-dragging] button.author-handle {cursor:grabbing;background:var(--green);color:white}
+@media(prefers-reduced-motion:no-preference) {
+  .author-list[data-sorting]>.repeat-row:not([data-dragging]) {transition:transform .14s ease}
+}
 .author-batch {justify-content:space-between;background:var(--soft);padding:10px 14px;border-radius:8px;scroll-margin-block:84px}
 .author-suggestions {grid-column:1/-1}
 .author-suggestions button {white-space:normal;text-align:left;overflow-wrap:anywhere}
@@ -321,6 +344,9 @@ summary {cursor:pointer}
   body {font-size:14px}
   h1 {font-size:1.42rem}
   .grid {grid-template-columns:1fr}
+  /* 窄屏把手和移除共用首行，输入框仍占满整行。 */
+  .author-list>.repeat-row {grid-template-columns:1fr auto;padding:5px 12px 14px;row-gap:5px}
+  .author-list .author {grid-column:1/-1;grid-row:2}
   .toolbar>*:is(input,select) {flex:1 1 120px;max-width:none;font-size:16px}
   .stats {gap:10px}
   .stat {padding:16px 12px;gap:10px}
