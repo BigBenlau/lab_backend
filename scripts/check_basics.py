@@ -388,7 +388,11 @@ assert '--with-http_auth_request_module' in gateway_docker
 admin_js = (ROOT / 'admin_frontend/admin/app.js').read_text()
 for key, label in MEMBER_ROLES.items():
     assert re.search(rf"{key}:'[^']+（{label}）'", admin_js), '身份中英文选项须与官网一致'
-assert 'sha256sum -c -' in gateway_docker and 'registry.npmjs.org/pdfjs-dist/' in gateway_docker
+assert 'registry.npmjs.org/pdfjs-dist/' in gateway_docker
+# 防止重新指定包内不存在的 cmaps 目录条目，导致 Alpine tar 解压失败。
+gateway_commands = ' '.join(gateway_docker.replace('\\\n', ' ').split())
+assert 'sha256sum -c - && tar -xzf reader.tgz &&' in gateway_commands, 'PDF.js 须校验后完整解压'
+assert '/srv/admin/pdfjs/cmaps/*.bcmap' in gateway_docker, '构建时须检查 PDF.js 字符映射文件'
 for path in ('/pdfjs/pdf.js', '/pdfjs/pdf.worker.js', '/pdfjs/cmaps/'):
     assert path in admin_js and '/srv/admin' + path in gateway_docker
 # 合并镜像只复制三个前端及入口配置，不能带入 Python、初始化来源或证书。
