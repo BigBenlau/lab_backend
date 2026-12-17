@@ -15,8 +15,10 @@ assert(albumSize >= 2 && member && papers.length > 12, '此瀏覽器案例需要
 const detail = await read('/api/people/' + encodeURIComponent(member.id));
 assert(detail.publications.length > 0, '成員資料應回傳關聯論文');
 const memberRoute = 'member/' + encodeURIComponent(member.id);
-const displayName = p => p.englishName && !p.name.toLowerCase().includes(p.englishName.toLowerCase())
-  ? p.name + ' (' + p.englishName + ')' : p.name;
+const displayName = p => {
+  const english=p.englishName?.trim(), name=p.name.trim();
+  return english && !(name.toLowerCase()+' ').startsWith(english.toLowerCase()+' ')?english+' '+name:name;
+};
 const targets=await (await fetch('http://127.0.0.1:9224/json')).json();
 const socket=new WebSocket(targets.find(t=>t.type==='page').webSocketDebuggerUrl);
 await new Promise(resolve=>socket.addEventListener('open',resolve,{once:true}));
@@ -86,22 +88,32 @@ for(const route of ['home','member','publications','news','contact']){
 await navigate('member');
 await check(`document.querySelectorAll('.person').length===${people.length} && !document.querySelector('#people-chips')`,'member directory');
 await check("!document.querySelector('.page-heading p:not(.eyebrow)') && !!document.querySelector('.person h3 a[href^=\"#member/\"]')",'member profile links');
-assert.deepEqual(await evaluate("[...document.querySelectorAll('#current-members .person h3 a')].map(a=>a.textContent)"),people.filter(p=>p.memberships.some(m=>m.isCurrent)).map(displayName));
+assert.deepEqual(await evaluate("[...document.querySelectorAll('#current-members .person h3 a')].map(a=>a.textContent)"),people.filter(p=>p.status==='member').map(displayName));
 assert.deepEqual(await evaluate("[...document.querySelectorAll('#alumni-members time')].map(t=>t.dateTime)"),people.filter(p=>p.alumniSince).map(p=>p.alumniSince));
+assert.deepEqual(await evaluate("[...document.querySelectorAll('#alumni-members .person h3 a')].map(a=>a.textContent)"),people.filter(p=>p.status==='alumni').map(displayName));
+assert.deepEqual(await evaluate("[...document.querySelectorAll('.person .news-type')].map(a=>a.textContent)"),['member','alumni'].flatMap(status=>people.filter(p=>p.status===status).map(p=>p.title)));
 await navigate(memberRoute);
 assert.equal(await evaluate("document.querySelector('h1').textContent"), displayName(member));
 await check(`document.querySelectorAll('.member-papers .paper').length===${detail.publications.length}`,'linked publications');
-await evaluate("document.querySelector('.member-papers .paper h3 a').click()");await settle();
+await evaluate("document.querySelector('.member-papers .paper h3 a').click()");await ready();
 await check("location.hash.startsWith('#publications/')",'member paper opens detail page');
 await evaluate('history.back()');await ready();assert.equal(await evaluate("document.querySelector('h1').textContent"),displayName(member));
 await navigate('publications');await check(`document.querySelector('#paper-count').textContent==='${papers.length} publications' && document.querySelectorAll('.paper').length===${papers.length}`,'all publications on one page');
 await check("!document.querySelector('.page-heading p:not(.eyebrow)')",'publications heading');
-await check("!document.querySelector('.toolbar, #clear-filters, #pagination, [data-page], [data-reset-papers]')",'publication filters and pagination removed');
+await check("!!document.querySelector('#paper-query') && !document.querySelector('#pagination, [data-page]')",'searchable publication list');
+const sampleTag=papers.flatMap(p=>p.tags)[0];
+if(sampleTag) {
+  const key=sampleTag.toLowerCase();
+  await evaluate(`{const filter=document.querySelector('#paper-tag');filter.value=${JSON.stringify(key)};filter.dispatchEvent(new Event('change'));}`);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#paper-results .paper h3 a')].map(a=>a.textContent)"),
+    papers.filter(p=>p.tags.some(tag=>tag.toLowerCase()===key)).map(p=>p.title));
+  await evaluate("{const filter=document.querySelector('#paper-tag');filter.value='';filter.dispatchEvent(new Event('change'));}");
+}
 assert.deepEqual(await evaluate("[...document.querySelectorAll('#paper-results .paper h3 a')].map(a=>a.textContent)"),papers.map(p=>p.title));
 await check("!!document.querySelector('#paper-results .author-link[href^=\"#member/\"]')",'publication author links');
 await check("!document.querySelector('[data-citation]')&&!document.querySelector('[data-abstract]')",'no fabricated citation or abstract actions');
 const firstTitle=await evaluate("document.querySelector('.paper h3 a').textContent");
-await evaluate("document.querySelector('.paper h3 a').click()");await settle();assert.equal(await evaluate("document.querySelector('h1').textContent"),firstTitle);
+await evaluate("document.querySelector('.paper h3 a').click()");await ready();assert.equal(await evaluate("document.querySelector('h1').textContent"),firstTitle);
 await navigate('contact');await evaluate("document.querySelector('.join-grid details')?.setAttribute('open','')");
 await check("!document.querySelector('input[type=checkbox]') && [...document.querySelectorAll('.application-materials')].every(list=>list.children.length>0)",'application materials lists');
 await check("!document.querySelector('#navigation a[href=\"#contact\"]')",'Contact removed from navigation');

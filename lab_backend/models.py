@@ -5,7 +5,7 @@ from urllib.parse import unquote, urlsplit
 import re
 import unicodedata
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, Tag, field_validator, model_validator
 
 Id = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$")]
 Short = Annotated[str, Field(max_length=500)]
@@ -86,25 +86,21 @@ def safe_url(value: str, *, relative: bool = True) -> str:
 class Model(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, str_max_length=50000)
 
-    @model_validator(mode='after')
-    def check_common_values(self):
-        """集中檢查網址、時間及跨欄位規則；寫入與公開投影共用，避免入口繞過。"""
-        for key in type(self).model_fields:
-            value = getattr(self, key)
-            if key in ('createdAt', 'updatedAt', 'at'):
-                if datetime.fromisoformat(value).tzinfo is None:
-                    raise ValueError(f'{key} 需要時區')
-            if isinstance(value, str) and value:
-                if key in ('url', 'portrait') or key.endswith('Url'):
-                    safe_url(value, relative=key in ('url','portrait'))
-                if key == 'pdfPath' and not re.fullmatch(PDF_PATH_PATTERN, value):
-                    # 同源靜態路徑才能直接下載；不接受主機路徑、外站、跳脫或查詢字串。
-                    raise ValueError('pdfPath 須為 /assets/ 下的 PDF 路徑，檔名使用英數字、底線或連字號')
-                if key.endswith('Email') and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', value):
-                    raise ValueError(f'{key} 格式不正確')
-        if hasattr(self, 'alumniSince') and hasattr(self, 'status') and self.status != person_status(vars(self)):
-            raise ValueError('成员状态和毕业或离组年月不一致')
-        return self
+    @field_validator('*')
+    @classmethod
+    def check_common_values(cls, value, info):
+        """在字段上验证，错误可以直接定位到照片、链接或来源网址。"""
+        key = info.field_name
+        if key in ('createdAt', 'updatedAt', 'at') and datetime.fromisoformat(value).tzinfo is None:
+            raise ValueError(f'{key} 需要时区')
+        if isinstance(value, str) and value:
+            if key in ('url', 'portrait') or key.endswith('Url'):
+                safe_url(value, relative=key in ('url', 'portrait'))
+            if key == 'pdfPath' and not re.fullmatch(PDF_PATH_PATTERN, value):
+                raise ValueError('pdfPath 须为 /assets/ 下的 PDF 路径')
+            if key.endswith('Email') and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', value):
+                raise ValueError(f'{key} 格式不正确')
+        return value
 
 
 class Link(Model):
@@ -139,9 +135,12 @@ class Author(Model):
     name: Name
 
 
+IMAGE_TYPES = ('image/svg+xml', 'image/png', 'image/jpeg', 'image/webp')
+
+
 class AssetMetadata(Model):
     """图片只有格式、说明和用途。文档或外部链接可另存显示名称和来源。"""
-    mimeType: Literal['image/svg+xml', 'image/png', 'image/jpeg', 'image/webp', 'application/pdf'] = 'image/png'
+    mimeType: Literal[*IMAGE_TYPES, 'application/pdf'] = 'image/png'
     caption: str | None = None
     purpose: Literal['group_photo', 'other'] = 'other'
 
@@ -166,7 +165,7 @@ class DocumentMetadata(AssetMetadata):
 class Asset(Model):
     id: Id
     url: Annotated[str, Field(min_length=1, max_length=2048)]
-    metadata: AssetMetadata | DocumentMetadata = Field(default_factory=AssetMetadata)
+    metadata: Annotated[AssetMetadata, Tag('image')] | Annotated[DocumentMetadata, Tag('document')] = Field(default_factory=AssetMetadata)
 
     @model_validator(mode='after')
     def check_display_name(self):
@@ -285,11 +284,18 @@ class PersonSummary(Model):
     """公开名片不包含原始身份、拆分姓名或简介。"""
     id: Id
     englishName: Short | None
-    name: str
+    name: str = Field(json_schema_extra={'readOnly': True}, description='名字及大写姓氏，选填英文名单独返回。')
     title: Literal[*MEMBER_ROLES.values()] = Field(json_schema_extra={'readOnly': True})
     portrait: Portrait | None
-    status: Literal['member', 'alumni']
+    status: Literal['member', 'alumni'] = Field(json_schema_extra={'readOnly': True}, description='只由 alumniSince 是否为 null 计算。')
     alumniSince: AlumniSince | None
+
+    @model_validator(mode='after')
+    def check_status(self):
+        """公开列表和详情都必须按同一个年月计算状态。"""
+        if self.status != person_status(vars(self)):
+            raise ValueError('成员状态和毕业或离组年月不一致')
+        return self
 
 
 class PublicPerson(PersonSummary):
@@ -302,6 +308,11 @@ class PublicPerson(PersonSummary):
 
 class PublicPublication(Model):
     """论文列表和个人页面使用相同的完整论文投影。"""
+    class Author(Model):
+        """公开署名始终带 personId，未关联时为 null。"""
+        personId: Id | None
+        name: Name
+
     id: Id
     title: Name
     year: Annotated[int, Field(ge=1800, le=2200)]
@@ -310,7 +321,7 @@ class PublicPublication(Model):
     venueShortName: Short | None
     tags: list[Name]
 
-    authors: list[Author]
+    authors: Annotated[list[Author], Field(min_length=1, max_length=100)]
     pdfPath: Annotated[str, Field(min_length=1, max_length=2048, pattern=f'^{PDF_PATH_PATTERN}$')] | None
     sourceUrl: str | None
 
@@ -323,8 +334,14 @@ class PersonDetail(Model):
 
 class GroupPhoto(Model):
     """公开合照不含非图片的显示名称字段。"""
+    class AssetMetadata(Model):
+        """首页只返回图片，每张都含 caption，未填写时为 null。"""
+        mimeType: Literal[*IMAGE_TYPES]
+        caption: str | None
+        purpose: Literal['group_photo']
+
     id: Id
-    url: str
+    url: Annotated[str, Field(min_length=1, max_length=2048)]
     metadata: AssetMetadata
 
 

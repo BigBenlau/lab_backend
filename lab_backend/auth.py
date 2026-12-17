@@ -197,8 +197,8 @@ class UserInfo(Model):
     displayName: Name
     login: LoginName
     active: bool
-    version: int = Field(ge=1)
-    createdAt: str
+    version: int = Field(ge=1, json_schema_extra={'readOnly': True}, description='账号修改后递增，不能作为登录凭据。')
+    createdAt: str = Field(json_schema_extra={'readOnly': True})
 
 
 class Identity(Model):

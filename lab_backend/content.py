@@ -21,7 +21,7 @@ import uuid
 
 from fastapi import APIRouter, Request, Query, Response
 from fastapi.responses import FileResponse
-from pydantic import Field
+from pydantic import Field, Tag
 from .store import StoreError, MAX_FILE, json_size, exclusive_lock, json_loads, read_file, sync_dir, write_new
 from .cli import atomic_json
 from scripts.maintenance import (checked_file, local_asset, load_site, site_links, content_links,
@@ -36,12 +36,13 @@ router = APIRouter(prefix='/api/v1/admin', tags=['content'])
 
 
 Resource = Literal['assets', 'people', 'publications']
-ContentData = Asset | Person | Publication
+# 为联合类型标记稳定的资源名，错误响应只保留当前表单的字段。
+ContentData = Annotated[Asset, Tag('assets')] | Annotated[Person, Tag('people')] | Annotated[Publication, Tag('publications')]
 PortraitId = Annotated[str, Field(pattern='^[0-9a-f]{32}$')]
 
 
 class CreateContent(Model):
-    """聯集列出三類資料形狀；路由仍須驗證 data 與 resource 相符。"""
+    """data 按路径选择。people 用 Person，publications 用 Publication，assets 用 Asset。"""
     data: ContentData
     version: None = None
 
@@ -52,20 +53,21 @@ class RemovePortrait(Model):
 
 
 class Edit(CreateContent):
-    """PUT 必須提供正整數版本；缺少版本是 422，過期版本才是 409。"""
+    """提供当前版本及完整业务字段。仅 people 可单独提交 removePortraitId。缺少版本返回 422，版本过期返回 409。"""
     version: int = Field(ge=1)
-    data: ContentData | RemovePortrait
+    data: ContentData | Annotated[RemovePortrait, Tag('removePortrait')]
 
 
 class ContentRecord(Model):
+    """内容写入结果。data 只含业务字段与成员反查结果，版本和操作记录位于外层。"""
     data: Asset | PersonView | Publication
-    version: int = Field(ge=1)
-    created: ChangeStamp
-    updated: ChangeStamp
+    version: int = Field(ge=1, json_schema_extra={'readOnly': True}, description='服务端维护。编辑及删除时提交当前版本。')
+    created: ChangeStamp = Field(json_schema_extra={'readOnly': True})
+    updated: ChangeStamp = Field(json_schema_extra={'readOnly': True})
 
 
 class ListedRecord(ContentRecord):
-    fileSize: int | None = None
+    fileSize: int | None = Field(json_schema_extra={'readOnly': True})
 
 
 class PortraitPreview(Model):
@@ -1005,6 +1007,13 @@ def save_content(request, resource, body, record_id=None, delete_version=None):
     """新增、修改、删除走同一提交路径，防止绕过权限、版本检查和文件回收。"""
     store = request.app.state.store
     media = getattr(request.state, 'media', {})
+    model = MODELS[resource]
+    # JSON 和上传表单共用路由。先核对资源，避免用其他表的合法数据触发转换或写交易。
+    if body and isinstance(body.data, RemovePortrait):
+        if resource != 'people' or not record_id or media:
+            deny('只能单独删除该成员的历史照片', 422, code='invalid_fields', fields=[['body', 'data', 'removePortraitId']])
+    elif body and not isinstance(body.data, model):
+        deny('提交的字段与所选内容类型不符', 422, code='invalid_fields', fields=[['body', 'data']])
     if 'raw' in media:
         # 转换耗时且不依赖数据库，放在写锁外。期间账号可能被停用，记录也可能已被他人修改。
         check_pdf = resource == 'publications' and not media.get('confirmDuplicate')
@@ -1014,7 +1023,6 @@ def save_content(request, resource, body, record_id=None, delete_version=None):
         if check_pdf:
             # 兼容未压缩的初始化文件和后台已压缩的论文，不额外保存上传原件或指纹。
             media['fingerprints'] = {original, pdf_fingerprint(media['content'])}
-    model = MODELS[resource]
 
     def operation(state):
         actor, _ = request.app.state.security.actor(request, state)
@@ -1028,8 +1036,6 @@ def save_content(request, resource, body, record_id=None, delete_version=None):
             recycle_record(state, resource, row, actor, media)
             return {'ok': True}
         if isinstance(body.data, RemovePortrait):
-            if resource != 'people' or not row or media:
-                deny('只能单独删除该成员的历史照片', 422)
             info, _ = history_photo(store.admin_path.parent, row, body.data.removePortraitId)
             media.update(deletedBy=actor['displayName'], history={
                 'owner': portrait_owner(row), 'personId': row['id'], 'name': person_name(row) + ' · 历史照片',
@@ -1037,7 +1043,7 @@ def save_content(request, resource, body, record_id=None, delete_version=None):
             touch(row, actor['id'])
             audit(state, actor['id'], 'portrait.deleted', audit_target(resource, row))
             return envelope(resource, row, publication_index(state['publications']))
-        data = model.model_validate(body.data.model_dump(exclude_unset=True)).model_dump()
+        data = body.data.model_dump()
         if row and data['id'] != record_id:
             deny('不能修改记录标识', 400)
         if not row and find(state, resource, data['id']):

@@ -13,6 +13,8 @@ Id為1–200字元，英數開頭，其餘英數或_-；Name為1–500字元，S
 
 people.alumniSince，保存畢業年月，名稱與公開前端一致；SQLite欄位及CSV標頭均使用alumniSince，不保留graduationDate別名。people不含slug／sourceUrl／affiliation，publications不含slug。ID已足夠識別與連結；論文sourceUrl仍用於前端來源連結。管理API／CSV不再接受被移除欄位。
 
+執行時依目前模型核對每個已掛載資料庫的應用標記、版本及建表定義。相同定義可以有不同實體欄位順序。僅把版本號改成 11、沿用舊欄位或缺少約束的資料庫會被拒絕。可省略的巢狀 JSON 鍵按模型補齊，例如未關聯作者的 `personId` 和無說明合照的 `caption` 讀出為 `null`。查詢不回寫資料。
+
 ## 完整欄位
 
 created／updated／version由系統維護，不屬於可寫data；公開不輸出歷史時間。people.name與publicationIds也不存SQL／CSV。PUT完整替換，漏填可選欄位會重設預設。
@@ -25,7 +27,7 @@ created／updated／version由系統維護，不屬於可寫data；公開不輸�
 | `updated` | TEXT（JSON） | 否 | ChangeStamp {at:string,by:string} | `系統產生` | 最後更新時間及操作者；由伺服器維護，管理回應外層同名欄位 |
 | `id` | TEXT PK | 否 | string（字元≥1,字元≤200） | `必填` | 穩定識別鍵；同表唯一，建立後不可改 |
 | `url` | TEXT | 否 | string（字元≥1,字元≤2048） | `必填` | 資產網址／資產相對路徑；實體檔另存volume的public/assets |
-| `metadata` | TEXT（JSON） | 否 | AssetMetadata {mimeType,caption,credit,purpose}，非图片可带 displayName | `圖片預設描述物件` | 集中保存資產描述，不含width／height |
+| `metadata` | TEXT（JSON） | 否 | 圖片為 AssetMetadata {mimeType,caption,purpose}，PDF 及普通外部連結可另帶 displayName、credit | `圖片預設描述物件` | 集中保存資產描述，不含width／height |
 | `version` | INTEGER | 否 | integer ≥1 | `1` | 內容編輯版本；初始1，實質修改後加一；回應為外層 version |
 
 ### people
@@ -141,7 +143,7 @@ publicationIds只在管理回應展示，公開詳情直接回publications而不
 
 恢复使用 `content.restored` 审计事件。原 ID 被占用时拒绝覆盖。作者对应成员仍存在且创建标记相同时才恢复 personId。恢复成员时核对论文创建标记、原署名顺序和位置，确认跳过冲突后保留已变动的署名。恢复记录沿用创建标记、版本递增，重新插入表尾。整库恢复则保持原始顺序。
 
-公开 `title`、`status`、`name`、`publicationIds` 和工作台计数都是读取时计算的值，无新增列。公开名片的 `portrait` 仅返回网址，详情独有简介、兴趣、公开邮箱及个人链接。
+成员的公开 `title`、`status`、`name` 与仅供管理页使用的 `publicationIds` 和工作台计数均在读取时计算。公开名片的 `portrait` 仅返回网址，详情独有简介、兴趣、公开邮箱及个人链接。
 
 ## PDF與容量
 

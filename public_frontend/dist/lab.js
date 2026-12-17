@@ -14,10 +14,17 @@ function safeUrl(value, asset=false) {
     return ['http:','https:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
   } catch { return ''; }
 }
-const link = (url, title, cls='text-link') => safeUrl(url) ? `<a class="${cls}" href="${esc(safeUrl(url))}" target="_blank" rel="noopener">${esc(title)} ↗</a>` : '';
+const link = (url, title, cls='text-link') => {
+  // 成员和固定设置的 links 也允许站内 /assets/ 链接。
+  const href=safeUrl(url,true);
+  return href ? `<a class="${cls}" href="${esc(href)}" target="_blank" rel="noopener">${esc(title)} ↗</a>` : '';
+};
 const asset = id => data.assets.find(a => a.id === id);
 function image(id, cls='', priority=false) {
-  const a=asset(id), url=safeUrl(a?.url,true);
+  return imageUrl(asset(id)?.url,cls,priority);
+}
+function imageUrl(value, cls='', priority=false) {
+  const url=safeUrl(value,true);
   return url ? `<img class="${cls}" src="${esc(url)}" ${priority?'fetchpriority="high"':'loading="lazy"'}>` : '';
 }
 // 只解析正文需要的粗体与链接；文本和属性分别跳脱，不接受原始 HTML。
@@ -130,10 +137,10 @@ function people(id) {
   if(id){
     const p=data.people.find(p=>p.id===id);if(!p)return notFound();
     const related=data.publications;
-    content.innerHTML=`<a class="breadcrumb" href="#member">← Members</a>${heading(p.name,p.title,p.state==='alumni'?'ALUMNI':'MEMBER')}<div class="profile-layout"><aside>${image(p.portraitAssetId,'profile-portrait')}</aside><section><div class="prose">${prose(p.bioMarkdown||'')}</div>${p.interests.length?`<h2>Research interests</h2><div class="tag-row">${p.interests.map(i=>`<span class="tag">${esc(i)}</span>`).join('')}</div>`:''}${emailLink(p.publicEmail)}<div class="profile-links">${p.links.map(l=>link(l.url,l.label)).join('')}</div>${p.alumniSince?`<p class="alumni-date"><time datetime="${esc(p.alumniSince)}">${esc(alumniDate(p.alumniSince))}</time></p>`:''}</section></div><section class="member-papers bottom-space"><div class="section-heading"><h2>Publications</h2><span>${related.length} papers</span></div>${related.length?related.map(paperRow).join(''):'<p>No publications listed yet.</p>'}</section>`;return;
+    content.innerHTML=`<a class="breadcrumb" href="#member">← Members</a>${heading(p.name,p.title,p.status==='alumni'?'ALUMNI':'MEMBER')}<div class="profile-layout"><aside>${imageUrl(p.portrait,'profile-portrait')}</aside><section><div class="prose">${prose(p.bioMarkdown||'')}</div>${p.interests.length?`<h2>Research interests</h2><div class="tag-row">${p.interests.map(i=>`<span class="tag">${esc(i)}</span>`).join('')}</div>`:''}${emailLink(p.publicEmail)}<div class="profile-links">${p.links.map(l=>link(l.url,l.label)).join('')}</div>${p.alumniSince?`<p class="alumni-date"><time datetime="${esc(p.alumniSince)}">${esc(alumniDate(p.alumniSince))}</time></p>`:''}</section></div><section class="member-papers bottom-space"><div class="section-heading"><h2>Publications</h2><span>${related.length} papers</span></div>${related.length?related.map(paperRow).join(''):'<p>No publications listed yet.</p>'}</section>`;return;
   }
-  const cards=state=>data.people.filter(p=>p.state===state)
-    .map(p=>`<article class="person"><div class="avatar">${image(p.portraitAssetId)}</div>${p.title?`<span class="news-type">${esc(p.title)}</span>`:''}<h3>${memberLink(p)}</h3>${state==='alumni'&&p.alumniSince?`<p class="alumni-date"><time datetime="${esc(p.alumniSince)}">${esc(alumniDate(p.alumniSince))}</time></p>`:''}</article>`).join('');
+  const cards=status=>data.people.filter(p=>p.status===status)
+    .map(p=>`<article class="person"><div class="avatar">${imageUrl(p.portrait)}</div>${p.title?`<span class="news-type">${esc(p.title)}</span>`:''}<h3>${memberLink(p)}</h3>${status==='alumni'&&p.alumniSince?`<p class="alumni-date"><time datetime="${esc(p.alumniSince)}">${esc(alumniDate(p.alumniSince))}</time></p>`:''}</article>`).join('');
   content.innerHTML=`<section aria-label="Members">${heading('Members')}<div class="people-grid" id="current-members">${cards('member')}</div></section><section aria-labelledby="alumni-heading"><h2 id="alumni-heading">Alumni</h2><div class="people-grid" id="alumni-members">${cards('alumni')}</div></section>`;
 }
 
@@ -177,8 +184,8 @@ function emailLink(value) {
 }
 function join() {
   const s=data.siteSettings,opportunities=data.opportunities.filter(o=>o.availability==='open'&&(!o.deadlineAt||Date.parse(o.deadlineAt)>=Date.now()));
-  content.innerHTML=heading('Contact','Research enquiries, collaboration, and PhD opportunities.')+`<div class="join-grid"><section><h2>Application information</h2>${opportunities.map((o,i)=>`<details ${i===0?'open':''}><summary>${esc(o.title)}</summary>${prose(o.bodyMarkdown)}${o.requirements.length?`<ul class="requirements">${o.requirements.map(r=>`<li>${esc(r)}</li>`).join('')}</ul>`:''}${o.applicationChecklist.length?`<p>Application materials</p><ul class="application-materials">${o.applicationChecklist.map(c=>`<li>${esc(c)}</li>`).join('')}</ul>`:''}${link(o.applicationUrl,'Apply')}${link(o.guidanceUrl,'Original guidance')}</details>`).join('')}${s.recruitmentMarkdown?`<details><summary>Timeline, program &amp; funding</summary>${prose(s.recruitmentMarkdown)}</details>`:''}</section><aside><p class="eyebrow">GET IN TOUCH</p><h2>${esc(s.contactName || s.name)}</h2><p>${esc(s.institution)}</p>${emailLink(s.publicEmail)}<div class="join-actions"><button class="button secondary" id="copy-email">Copy email</button></div><p id="email-status" class="dialog-status" role="status"></p><div class="profile-links">${s.links.map(l=>link(l.url,l.label)).join('')}</div></aside></div>`;
-  document.querySelector('#copy-email').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(s.publicEmail);document.querySelector('#email-status').textContent='Email address copied.';}catch{document.querySelector('#email-status').textContent='Select the email address above to copy it.';}});
+  content.innerHTML=heading('Contact','Research enquiries, collaboration, and PhD opportunities.')+`<div class="join-grid"><section><h2>Application information</h2>${opportunities.map((o,i)=>`<details ${i===0?'open':''}><summary>${esc(o.title)}</summary>${prose(o.bodyMarkdown)}${o.requirements.length?`<ul class="requirements">${o.requirements.map(r=>`<li>${esc(r)}</li>`).join('')}</ul>`:''}${o.applicationChecklist.length?`<p>Application materials</p><ul class="application-materials">${o.applicationChecklist.map(c=>`<li>${esc(c)}</li>`).join('')}</ul>`:''}${link(o.applicationUrl,'Apply')}${link(o.guidanceUrl,'Original guidance')}</details>`).join('')}${s.recruitmentMarkdown?`<details><summary>Timeline, program &amp; funding</summary>${prose(s.recruitmentMarkdown)}</details>`:''}</section><aside><p class="eyebrow">GET IN TOUCH</p><h2>${esc(s.contactName || s.name)}</h2><p>${esc(s.institution)}</p>${emailLink(s.publicEmail)}${s.publicEmail?'<div class="join-actions"><button class="button secondary" id="copy-email">Copy email</button></div>':''}<p id="email-status" class="dialog-status" role="status"></p><div class="profile-links">${s.links.map(l=>link(l.url,l.label)).join('')}</div></aside></div>`;
+  document.querySelector('#copy-email')?.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(s.publicEmail);document.querySelector('#email-status').textContent='Email address copied.';}catch{document.querySelector('#email-status').textContent='Select the email address above to copy it.';}});
 }
 
 function openDialog(html) {

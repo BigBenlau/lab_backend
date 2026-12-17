@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Lab Admin API",
-    "description": "管理契约：17 个操作模板，Cookie 账号密码登录。",
+    "description": "SQLite11 管理契约，17 个操作模板，Cookie 账号密码登录。",
     "version": "9.0.0"
   },
   "servers": [
@@ -3762,13 +3762,17 @@
           "version": {
             "type": "integer",
             "minimum": 1.0,
-            "title": "Version"
+            "title": "Version",
+            "description": "服务端维护。编辑及删除时提交当前版本。",
+            "readOnly": true
           },
           "created": {
-            "$ref": "#/components/schemas/ChangeStamp"
+            "$ref": "#/components/schemas/ChangeStamp",
+            "readOnly": true
           },
           "updated": {
-            "$ref": "#/components/schemas/ChangeStamp"
+            "$ref": "#/components/schemas/ChangeStamp",
+            "readOnly": true
           }
         },
         "additionalProperties": false,
@@ -3779,7 +3783,8 @@
           "created",
           "updated"
         ],
-        "title": "ContentRecord"
+        "title": "ContentRecord",
+        "description": "内容写入结果。data 只含业务字段与成员反查结果，版本和操作记录位于外层。"
       },
       "CreateContent": {
         "properties": {
@@ -3808,7 +3813,7 @@
           "data"
         ],
         "title": "CreateContent",
-        "description": "聯集列出三類資料形狀；路由仍須驗證 data 與 resource 相符。"
+        "description": "data 按路径选择。people 用 Person，publications 用 Publication，assets 用 Asset。"
       },
       "Credentials": {
         "properties": {
@@ -3995,7 +4000,7 @@
           "version"
         ],
         "title": "Edit",
-        "description": "PUT 必須提供正整數版本；缺少版本是 422，過期版本才是 409。"
+        "description": "提供当前版本及完整业务字段。仅 people 可单独提交 removePortraitId。缺少版本返回 422，版本过期返回 409。"
       },
       "FileListing": {
         "properties": {
@@ -4141,13 +4146,17 @@
           "version": {
             "type": "integer",
             "minimum": 1.0,
-            "title": "Version"
+            "title": "Version",
+            "description": "服务端维护。编辑及删除时提交当前版本。",
+            "readOnly": true
           },
           "created": {
-            "$ref": "#/components/schemas/ChangeStamp"
+            "$ref": "#/components/schemas/ChangeStamp",
+            "readOnly": true
           },
           "updated": {
-            "$ref": "#/components/schemas/ChangeStamp"
+            "$ref": "#/components/schemas/ChangeStamp",
+            "readOnly": true
           },
           "fileSize": {
             "anyOf": [
@@ -4158,7 +4167,8 @@
                 "type": "null"
               }
             ],
-            "title": "Filesize"
+            "title": "Filesize",
+            "readOnly": true
           }
         },
         "additionalProperties": false,
@@ -4167,7 +4177,8 @@
           "data",
           "version",
           "created",
-          "updated"
+          "updated",
+          "fileSize"
         ],
         "title": "ListedRecord"
       },
@@ -5213,12 +5224,15 @@
           "version": {
             "type": "integer",
             "minimum": 1.0,
-            "title": "Version"
+            "title": "Version",
+            "description": "账号修改后递增，不能作为登录凭据。",
+            "readOnly": true
           },
           "createdAt": {
             "type": "string",
             "maxLength": 50000,
-            "title": "Createdat"
+            "title": "Createdat",
+            "readOnly": true
           }
         },
         "additionalProperties": false,

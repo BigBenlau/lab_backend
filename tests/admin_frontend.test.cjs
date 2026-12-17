@@ -100,6 +100,25 @@ function harness({ hash = '', session = false, override = () => undefined } = {}
   return { context, nodes, calls, location, events, state: () => vm.runInContext('state', context) };
 }
 
+test('SQLite11 校验路径定位到标签、研究方向和对应的链接输入框', async () => {
+  const {context}=harness();
+  await settle();
+  const form=new Element('form');
+  const inputs=['tag','interest','url','url'].map(name=>{
+    const field=new Element('input');
+    field.setAttribute('name',name);
+    form.append(field);
+    return field;
+  });
+  for (const [path,expected] of [[['tags',2],0],[['interests',3],1],[['links',1,'url'],3]]) {
+    context.report({fields:[['body','data',...path]],message:'请检查格式'},'无法保存',form);
+    assert.equal(inputs[expected].getAttribute('aria-invalid'),'true');
+    assert.equal(inputs.filter(el=>el.getAttribute('aria-invalid')).length,1);
+    await inputs[expected].emit('input');
+    assert.equal(inputs[expected].getAttribute('aria-invalid'),undefined);
+  }
+});
+
 // 透過真實 submit 事件進入登入流程，確認表單欄位與 JSON 請求一致。
 async function login(app) {
   for (const [key, value] of Object.entries({ login: 'tester', password: 'example-password' })) {
@@ -629,7 +648,7 @@ test('成员表单展示反向论文，送出仅含可写字段，照片可设�
 
 test('毕业日期使用月份控件，选填、月份范围、清空和原值都正确',async()=>{
   const record={data:{id:'old',givenName:'Amy',familyName:'Chen',role:'masters_student',
-      alumniSince:'2025-06'},version:1};
+      alumniSince:'2025-06',portrait:null},version:1};
   const app=harness({session:true,override:url=>url.endsWith('/content/people')?reply({items:[record]}):undefined});
   await settle();await app.context.navigate('people');await findButton(app.nodes.workspace,'编辑').emit('click');
   const form=app.nodes.workspace.querySelector('form'),month=form.querySelector('[name=alumniSince]');
@@ -643,7 +662,7 @@ test('毕业日期使用月份控件，选填、月份范围、清空和原值�
 });
 
 test('未来年月保留输入并阻止提交，UTC+8 跨年后可重新提交',async()=>{
-  const record={data:{id:'member',givenName:'Alex',familyName:'Test',role:'phd_student',alumniSince:null},version:1};
+  const record={data:{id:'member',givenName:'Alex',familyName:'Test',role:'phd_student',alumniSince:null,portrait:null},version:1};
   const app=harness({session:true,override:url=>url.endsWith('/content/people')?reply({items:[record]}):undefined});
   let clock=Date.parse('2026-12-31T15:59:59Z');
   app.context.Date=class extends Date {static now(){return clock;}};
@@ -777,7 +796,7 @@ async function newPaper(row,{members=[{id:'member',givenName:'Jane',familyName:'
       people:members.map(p=>({...p,label:p.name||[p.givenName,p.familyName].filter(Boolean).join(' '),
         role:p.role||'phd_student',aliases:papers.flatMap(paper=>(paper.authors||[]).filter(a=>a.personId===p.id).map(a=>a.name))})),
       publications:papers.map(p=>({id:p.id,label:p.title,year:p.year||2025,sourceUrl:p.sourceUrl||null,tags:p.tags||[],hasPdf:!!p.pdfPath})),assets:[]});
-    if(url.endsWith('/content/publications')) return reply({items:papers.map(p=>({data:{authors:[],tags:[],venueName:null,venueShortName:null,year:2025,...p}}))});
+    if(url.endsWith('/content/publications')) return reply({items:papers.map(p=>({version:1,data:{authors:[],tags:[],venueName:null,venueShortName:null,year:2025,...p}}))});
   }});
   await settle();await app.context.openEditor('publications',row);
   const form=app.nodes.workspace.querySelector('form'),field=name=>form.querySelector('[name='+name+']');
@@ -1161,7 +1180,7 @@ test('可视化编辑和成员预览保留粗体、列表和普通链接，阻�
 
 // 从成员列表打开编辑页，检查照片来源、版本、权限与页面生命周期。
 async function profileHarness(onSave) {
-  const members=['alex','pat'].map(id=>({version:4,data:{id,name:id,givenName:id,familyName:'TEST',role:'phd_student',
+  const members=['alex','pat'].map(id=>({version:4,data:{id,name:id,givenName:id,familyName:'TEST',role:'phd_student',alumniSince:null,
     publicationIds:['paper'],bioMarkdown:'**'+id+'**\n\n\nUnchanged.',portrait:null,interests:['Systems']}}));
   const app=harness({hash:'#/people',session:true,override:(url,options)=>{
     if (url.endsWith('/content/people')) return reply({items:members});
@@ -1301,7 +1320,7 @@ test('单人资料只在本地读取，延迟返回不能改动新成员，导�
 
 test('资产管理能找到只剩历史的成员，删除与恢复只操作该照片',async()=>{
   const id='a'.repeat(32), bin='b'.repeat(32);
-  const person={id:'alex',name:'Alex Test',portrait:null};
+  const person={id:'alex',name:'Alex Test',portrait:null,role:'phd_student',alumniSince:null};
   let trashed=false, prompt='';
   const app=harness({hash:'#/assets',session:true,override:(url,opts)=>{
     if(url.endsWith('/content/people?view=images')) return reply({items:trashed?[]:[{data:{...person,historyCount:1},fileSize:null}]});
@@ -1406,7 +1425,7 @@ test('回收站按类别、名称和时间查询，查看快照并明确确认�
 });
 
 test('删除成员显示论文及照片数，恢复关联冲突时须明确确认跳过',async()=>{
-  const row={data:{id:'alex',name:'Alex',role:'professor',portrait:'/assets/p.webp',publicationIds:['p1','p2']},version:7};
+  const row={data:{id:'alex',name:'Alex',role:'professor',alumniSince:null,portrait:'/assets/p.webp',publicationIds:['p1','p2']},version:7};
   let prompt='',moved=false;
   const app=harness({session:true,hash:'#/people',override:(url,opts)=>{
     if(url.endsWith('/content/people')) return reply({items:moved?[]:[row]});
@@ -1451,7 +1470,7 @@ test('论文标签支持回车、去重、移除、建议和保存，类型使�
 
 test('论文管理按标签文本部分搜索、按下拉选项精确匹配',async()=>{
   const items=['Security','Cybersecurity','SECURITY'].map((tag,i)=>({data:{id:'p'+i,title:'Test'+i,
-    authors:[{name:'Signature'}],year:2026,type:'journal',tags:[tag]},version:1}));
+    authors:[{name:'Signature'}],year:2026,type:'journal',venueName:null,venueShortName:null,tags:[tag]},version:1}));
   const app=harness({session:true,hash:'#/publications',override:url=>url.endsWith('/content/publications')?reply({items}):undefined});
   await settle();
   const view=app.nodes.workspace;
@@ -1506,4 +1525,76 @@ test('使用服务器时间校准月份上限，粘贴或文本控件出错时�
   month.value='2025-03';await month.emit('input');
   assert.equal(month.validationMessage,'毕业／离组年月不能晚于当前月份');
   month.value='2025-02';await month.emit('change');assert.equal(month.validationMessage,'');
+});
+
+test('SQLite11 升级后的管理列表、表单、资产和账号与真实 API 双向核对',async()=>{
+  const capture=require('./sqlite11_bridge.cjs');
+  let pages=capture();
+  const edits={};
+  const app=harness({session:true,override:(url,opts)=>{
+    if(opts.method==='PUT') {
+      edits[url.split('/content/')[1]]=JSON.parse(opts.body);
+      pages=capture(edits);
+    }
+    if(Object.hasOwn(pages,url)) return reply(pages[url]);
+  }});
+  await settle();
+  const work=app.nodes.workspace;
+  await app.context.navigate('people');
+  fill(work,{search:'ben chon kit lao'});
+  await work.querySelector('[name=search]').emit('input');
+  assert.equal(work.querySelectorAll('tr').length,2);
+  assert.match(work.textContent,/博士研究生（PHD）/);
+  await findButton(work,'编辑').emit('click');
+  let form=work.querySelector('form');
+  assert.equal(form.querySelector('[name=url]').value,'/assets/paper.pdf');
+  assert.match(form.textContent,/Synthetic research/);
+  fill(form,{familyName:'lAu',englishName:'Evan',alumniSince:'2024-05'});
+  await form.emit('submit');
+  assert.equal(pages['/api/people/m0'].person.name,'Chon Kit LAU');
+  assert.equal(pages['/api/people/m0'].person.englishName,'Evan');
+  assert.equal(pages['/api/people/m0'].person.status,'alumni');
+  assert.equal(pages['/api/people/m0'].person.portrait,'/assets/person.png');
+  assert.equal(pages['/api/v1/admin/content/people/m0'].version,2);
+  await app.context.navigate('publications');
+  assert.match(work.textContent,/Workshop.*AI.*Systems/);
+  await findButton(work,'编辑').emit('click');
+  form=work.querySelector('form');
+  fill(form,{venueName:'Changed Venue',tag:'Privacy'});
+  await form.querySelector('[name=tag]').emit('keydown',{key:'Enter'});
+  await form.emit('submit');
+  const [paper]=pages['/api/publications'];
+  assert.equal(paper.venueName,'Changed Venue');
+  assert.deepEqual(paper.tags,['AI','Systems','Privacy']);
+  assert.deepEqual(paper.authors,[{personId:'m0',name:'C. Lao'},{personId:null,name:'External'}]);
+  assert.equal(pages['/api/v1/admin/content/publications/paper'].version,3);
+  await app.context.navigate('assets');
+  assert.match(work.textContent,/Lab photo/);
+  assert.match(work.textContent,/Chon Kit LAU/);
+  await app.context.navigate('users');
+  assert.match(work.textContent,/Synthetic/);
+  assert.doesNotMatch(work.textContent,/undefined|\[object Object\]/);
+});
+
+test('SQLite11 管理列表阻止用旧记录编辑，图片表单只提交受支持的说明字段',async()=>{
+  const app=harness({session:true,override:url=>url.includes('/content/')?
+    reply({items:[{version:1,data:{id:'legacy',title:'Old data'}}]}):undefined});
+  await settle();
+  for(const key of ['people','publications','assets']) await assert.rejects(app.context.records(key),/SQLite11/);
+  const metadata=app.context.metadataFields({mimeType:'image/png',caption:' Photo ',credit:'old',displayName:'old'},true);
+  assert.deepEqual({...metadata.read()},{mimeType:'image/png',caption:'Photo'});
+});
+
+test('轮询发现账号版本已变时清空旧工作区，即使用户 ID 和 CSRF 仍相同',async()=>{
+  let version=1;
+  const app=harness({session:true,override:url=>url.endsWith('/auth/session')?
+    reply({...identity,user:{...identity.user,version}}):undefined});
+  await settle();
+  assert.equal(app.state().user.version,1);
+  version=2;
+  await app.context.checkSession();
+  assert.equal(app.state().user,null);
+  assert.equal(app.state().csrf,'');
+  assert.equal(app.nodes.workspace.textContent,'');
+  assert.equal(app.nodes['login-page'].hidden,false);
 });

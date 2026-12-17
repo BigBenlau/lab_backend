@@ -6,10 +6,12 @@
 |---|---|---|
 | 首頁／相簿 | `/api/home` | `/api/v1/public/home` |
 | 成員列表 | `/api/people` | `/api/v1/public/people` |
-| 個人詳情 | `/api/people/{id}` | `/api/v1/public/people/{id}` |
+| 個人詳情 | `/api/people/{person_id}` | `/api/v1/public/people/{person_id}` |
 | 論文列表／站內詳情 | `/api/publications` | `/api/v1/public/publications` |
 
-`dist/api.js` 只調整展示形狀，保留 API 的人名排序、作者署名和論文順序。API 失敗顯示重試；不改讀 `lab.json`，也不以空列表冒充成功。PDF 使用同源 `download` 連結。
+官網從 SQLite11 公開回應直接讀取 `status`、`title` 與 `portrait`。姓名按選填英文名、名字、大寫姓氏顯示。個人照片使用地址字串，與固定品牌和合照分開。論文使用 `venueName`、`venueShortName` 及 `tags`，保留作者署名、關聯 ID 和入庫順序。PDF 使用同源 `download` 連結。
+
+若讀取失敗、成員狀態和年月衝突、個人照片仍是物件，或論文缺少新版欄位，頁面會提示重試。網頁不讀初始化快照。
 
 啟動先讀 `/data/site.json`：固定品牌、介紹與聯絡頁內容，不包含 people/publications。首頁全部合照仍從 home API 取得。此檔由初始化工具的白名單生成，正式來源是 volume 的 `/data/public/site.json`；與圖片一起備份。沒有新增設定／新聞 API。
 

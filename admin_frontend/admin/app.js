@@ -6,6 +6,8 @@ const pages = {dashboard:'工作台', people:'成员与校友', publications:'�
 const roles = {professor:'教授（PROFESSOR）', phd_student:'博士研究生（PHD）', masters_student:'硕士研究生（MSC）',
   undergraduate:'本科生（UNDERGRADUATE）', postdoc:'博士后（POSTDOC）',
   research_assistant:'研究助理（RESEARCH ASSISTANT）', visiting_researcher:'访问学者（VISITING RESEARCHER）'};
+const monthRule={pattern:'^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$'};
+const validMonth=new RegExp(monthRule.pattern);
 const types = {conference:'Conference', journal:'Journal', workshop:'Workshop'};
 const actions = {'auth.login':'登录后台','auth.password':'修改密码','content.created':'新增内容',
   'portrait.deleted':'删除历史照片','portrait.restored':'恢复历史照片','portrait.selected':'选用历史照片',
@@ -65,11 +67,31 @@ const personReferences = id => api('admin/references?for=person&personId='+encod
 const historyImage = (personId,item) => el('img','',{loading:'lazy',decoding:'async',class:'portrait-thumb',
   src:portraitURL(personId,item.id)});
 const contentPath = key => 'admin/content/'+key;
-const records = (key,query='') => api(contentPath(key)+query).then(r=>r.items);
+// 文件视图仅含预览信息。完整记录须符合当前格式，防止旧响应把身份、标签或照片覆盖为空。
+async function records(key,query='') {
+  const {items}=await api(contentPath(key)+query);
+  for(const {data,version} of items) {
+    if(!data?.id) throw issue('记录缺少标识，请刷新重试');
+    if(key!=='assets'&&query.startsWith('?view=')) continue;
+    const valid=key==='people' ? Object.hasOwn(roles,data.role) &&
+        (data.alumniSince===null||validMonth.test(data.alumniSince)) &&
+        (data.portrait===null||typeof data.portrait==='string') :
+      key==='publications' ? Array.isArray(data.tags)&&Array.isArray(data.authors)&&
+        Object.hasOwn(data,'venueName')&&Object.hasOwn(data,'venueShortName') :
+      data.metadata && typeof data.metadata.mimeType==='string';
+    if(!valid||!Number.isSafeInteger(version)||version<1)
+      throw issue('记录格式与 SQLite11 不符，请核对管理页及接口版本');
+  }
+  return items;
+}
 const uniqueId = () => 'r'+Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
 const localDate = iso => iso ? new Date(iso).toLocaleString('zh-CN',{hour12:false}) : '—';
 const sizeText = size => size == null ? '—' : size < 1048576 ? (size/1024).toFixed(1)+' KiB' : (size/1048576).toFixed(2)+' MiB';
 const memberName = p => p.name || [p.givenName,p.familyName].filter(Boolean).join(' ');
+function websiteName(person) {
+  const name=memberName(person).trim(), english=person.englishName?.trim();
+  return english && !(name.toLowerCase()+' ').startsWith(english.toLowerCase()+' ') ? english+' '+name : name;
+}
 function assetName(a) {
   const meta=a.metadata||{};
   const kind=isImage(a)?(meta.purpose==='group_photo'?'首页合照':'一般图片'):(external(a.url)?'外部链接':'PDF');
@@ -197,8 +219,10 @@ function report(error, title='无法完成操作', form=null) {
   if (error.stale) return;
   // 作者和链接可以有多行，保留错误路径中的数组下标才能定位到实际出错的控件。
   const path = error.fields?.[0] || [];
-  const key=path.at(-1), index=path.find(Number.isInteger)??0;
-  const names={venueShortName:'shortName',authors:'name',links:'label',interests:'interest'};
+  // 标签和研究方向共用一个输入框，数组下标属于已录入的条目。
+  const key=Number.isInteger(path.at(-1))?path.at(-2):path.at(-1);
+  const index=['tags','interests'].includes(key)?0:(path.find(Number.isInteger)??0);
+  const names={venueShortName:'shortName',authors:'name',links:'label',interests:'interest',tags:'tag'};
   const fieldName=Object.hasOwn(names,key)?names[key]:key;
   const target = form && Array.from(form.querySelectorAll('[name]')).filter(n=>n.getAttribute('name')===fieldName)[index];
   if (target) {
@@ -235,13 +259,13 @@ async function api(path, method='GET', body) {
   if(Number.isFinite(clock)&&clock>0) serverOffset=clock-Date.now();
   const status=response?.status || 0;
   if (response?.ok && data && typeof data==='object') {
-    const valid=path==='auth/login'||path==='auth/session' ? data.user?.active===true && data.user.id && Number.isInteger(data.user.version) && data.user.version>0 &&
+    const valid=path==='auth/login'||path==='auth/session' ? data.user?.active===true && data.user.id && Number.isSafeInteger(data.user.version) && data.user.version>0 &&
         typeof data.csrf==='string' && data.csrf && Number.isInteger(data.expiresIn) && data.expiresIn>0 :
       path==='admin/dashboard' ? ['members','alumni','publications','images','trash'].every(k=>Number.isInteger(data.counts?.[k])) &&
         Array.isArray(data.recentActions) && Array.isArray(data.warnings) :
       path.startsWith('admin/references') ? ['assets','people','publications'].every(k=>Array.isArray(data[k])) :
       !write ? Array.isArray(data.items) : method==='DELETE'||path.endsWith('/restore')||path.startsWith('auth/') ? data.ok===true :
-      path.startsWith('admin/users') ? data.id && data.version : data.data?.id && data.version;
+      Number.isSafeInteger(data.version) && data.version>0 && (path.startsWith('admin/users') ? data.id : data.data?.id);
     if (valid) {
       const remaining=Number(response.headers.get('X-Session-Expires-In'));
       if(state.user&&remaining>0) scheduleExpiry({expiresIn:remaining});
@@ -422,7 +446,8 @@ async function checkSession() {
   try {
     const info=await api('auth/session');
     if(epoch!==state.epoch) return;
-    if (info.csrf!==state.csrf || info.user.id!==state.user.id) showLogin('登录状态已改变，请重新登录');
+    if (info.csrf!==state.csrf || info.user.id!==state.user.id || info.user.version!==state.user.version)
+      showLogin('登录状态已改变，请重新登录');
     else scheduleExpiry(info);
   } catch(e) {
     // 明确失效由 api 立即退出。短暂断网保留输入，原来的到期计时器仍生效。
@@ -596,7 +621,7 @@ async function listing(key) {
     const q=(filters.q||'').trim().toLowerCase();
     const matched=rows.filter(({data:d})=>{
       const status=d.alumniSince?'alumni':'current';
-      const text=people?[d.givenName,d.familyName,d.name,d.englishName,roleName(d.role)]:
+      const text=people?[websiteName(d),d.givenName,d.familyName,d.englishName,roleName(d.role)]:
         [d.title,d.venueName,d.venueShortName,...(d.tags||[]),...d.authors.map(a=>a.name)];
       return text.join(' ').toLowerCase().includes(q) && (!filters.status||status===filters.status) &&
         (!filters.role||d.role===filters.role) && (!filters.tag||d.tags?.some(t=>t.toLowerCase()===filters.tag)) && (!filters.year||String(d.year)===filters.year) &&
@@ -841,8 +866,7 @@ function personEditor(section,row,refs) {
   const english=input('englishName',d.englishName,'text',{placeholder:'可留空'});
   family.addEventListener('blur',()=>{family.value=family.value.trim().toUpperCase();});
   const email=input('publicEmail',d.publicEmail,'email');
-  const month=input('alumniSince',d.alumniSince,'month',{min:'0001-01',max:labMonth(),
-    pattern:'^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$'});
+  const month=input('alumniSince',d.alumniSince,'month',{...monthRule,min:'0001-01',max:labMonth()});
   const role=select('role',{'':'请选择身份',...roles},d.role==='faculty'?'professor':d.role||'');
   const clearMonth=button('清空',()=>{month.value='';dirty();showDate();month.focus();},'plain');
   const status=muted('');
@@ -850,7 +874,7 @@ function personEditor(section,row,refs) {
   // 月份输入在部分浏览器退化成文本。跨月或标签页休眠后也按服务器时钟重新检查。
   function dateError(){
     month.max=labMonth();
-    if(month.validity?.badInput || (month.value && !new RegExp(month.getAttribute('pattern')).test(month.value)))
+    if(month.validity?.badInput || (month.value && !validMonth.test(month.value)))
       return '请填写有效的毕业或离组年月';
     return month.value>month.max?'毕业／离组年月不能晚于当前月份':'';
   }
@@ -875,7 +899,7 @@ function personEditor(section,row,refs) {
     const text=event.clipboardData?.getData('text/plain');
     if(!text || month.type!=='month') return;
     event.preventDefault();
-    if(!new RegExp(month.getAttribute('pattern')).test(text)) month.type='text';
+    if(!validMonth.test(text)) month.type='text';
     month.value=text;
     dirty();showDate();
   });
@@ -885,7 +909,8 @@ function personEditor(section,row,refs) {
   refreshMonth();
   const profile=memberProfile(row,refs?.portraitHistory||[]), interests=tagEditor(d.interests||[]);
   const links=repeated(d.links||[],item=>{
-    const text=input('label',item.label), url=input('url',item.url,'text',{placeholder:'https://'});
+    const text=input('label',item.label), url=input('url',item.url,'text',
+      {inputmode:'url',maxlength:2048,placeholder:'https:// 或 /assets/…'});
     return {box:group('grid two',field('链接名称',text,true),field('网址',url,true)),
       read:()=>({label:text.value.trim(),url:url.value.trim()})};
   },'添加链接');
@@ -1393,7 +1418,7 @@ async function paperReferences() {
   // 只读取查重信息和已确认的历史署名，不下载成员简介或每篇论文的完整作者列表。
   const refs=await api('admin/references?for=publication');
   const people=refs.people.map(p=>{
-    const aliases=new Set([p.label,...p.aliases].map(authorKey));
+    const aliases=new Set([p.label,...(p.aliases||[])].map(authorKey));
     for(const given of [p.givenName,p.englishName,p.englishName&&p.englishName+' '+p.givenName]) {
       if(!given||!p.familyName) continue;
       aliases.add(authorKey(given+p.familyName));aliases.add(authorKey(p.familyName+given));
@@ -1587,7 +1612,9 @@ function metadataFields(meta={},image=true) {
   const name=image?null:input('displayName',meta.displayName,'text',{maxlength:500});
   const credit=image?null:input('credit',meta.credit,'text',{maxlength:500}), caption=input('caption',meta.caption);
   return {box:group('grid two',name&&field('显示名称',name),credit&&field('来源 / 作者',credit),field('说明',caption)),
-    read:()=>({...meta,...(name?{displayName:name.value.trim()||null,credit:credit.value.trim()||null}:{}),caption:caption.value.trim()||null})};
+    // 图片用途由调用处指定。只复制白名单内的描述字段，文件类型由服务端复核。
+    read:()=>({...(meta.mimeType?{mimeType:meta.mimeType}:{}),caption:caption.value.trim()||null,
+      ...(name?{displayName:name.value.trim()||null,credit:credit.value.trim()||null}:{})})};
 }
 function assetEditor(section,row,restore,mode) {
   const d=row?.data||{}, link=mode==='link'||external(d.url);

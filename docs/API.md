@@ -10,7 +10,9 @@
 
 第三列计数去除方法差异。最后一列只展开内容增删改查的 `{resource}`，不按 ID、媒体类别或请求编码重复计数。内网探测 `/healthz`、`/readyz` 及官网静态文件不计入业务接口。
 
-每次请求读取 SQLite，保存后立即公开。响应禁用缓存。业务 JSON 严格区分大小写、类型、null、空字符串和空数组，拒绝额外字段、重复键及非有限数字。普通请求体和上传中的业务 JSON 各限 256 KiB，单条业务数据限 252 KiB。ID 长度 1–200，以英文字母或数字开头，其余可用英文字母、数字、下划线和连字符。
+两个 API 只接受 SQLite11。每次交易核对已挂载数据库的版本、应用标记、表和列定义。结构不符会阻止启动，运行期间发现不符时，相关请求和内部就绪检查返回 503。应用不会补列或自动升级，旧卷须先按[离线升级步骤](OPERATIONS.md#upgrade11)处理。
+
+每次请求读取新快照，保存后立即公开。响应禁用缓存。业务 JSON 严格区分大小写、类型、null、空字符串和空数组，拒绝额外字段、重复键及非有限数字。普通请求体和上传中的业务 JSON 各限 256 KiB，单条业务数据限 252 KiB。ID 长度 1–200，以英文字母或数字开头，其余可用英文字母、数字、下划线和连字符。
 
 ## 官网的 4 个 GET
 
@@ -18,12 +20,12 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 
 | 方法与路径 | 输入 | 成功输出 |
 |---|---|---|
-| GET /api/v1/public/home | 无 | {assets:Asset[]} |
+| GET /api/v1/public/home | 无 | {assets:GroupPhoto[]} |
 | GET /api/v1/public/people | 无 | PersonSummary[] |
 | GET /api/v1/public/people/{person_id} | 成员 ID | {person:PublicPerson,publications:PublicPublication[]} |
 | GET /api/v1/public/publications | 无 | PublicPublication[] |
 
-首页和 News 仅查询合照。成员名片使用 `status` 和 `portrait: {url} | null`，简介仅在详情返回。成员按姓、名、ID 排序。个人论文仅按作者的 `personId` 反查，成员不存在返回 404。`pdfPath` 由官网 Nginx 从同源 `/assets/` 提供。管理员专用预览和回收站不可通过官网访问。
+首页和 News 仅查询合照。成员名片和详情都返回只读的 `name`、`title` 和 `status`。`portrait` 是当前照片地址字符串或 `null`，简介仅在详情返回。成员按姓、名、ID 排序。个人论文仅按作者的 `personId` 反查，成员不存在返回 404。`pdfPath` 由官网 Nginx 从同源 `/assets/` 提供。管理员专用预览和回收站不可通过官网访问。
 
 ## 管理与登录的 17 个操作模板
 
@@ -64,11 +66,13 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 - 工作台一次读取 `counts` 的 `members`、`alumni`、`publications`、`images` 与 `trash`。成员按 alumniSince 为空或有值分别计入前两项。图片统计包含成员当前照片和图片资产。回收站统计未过期项目。最近五条 `recentActions` 按新到旧排列，除审计字段外含 `actorLabel` 和 `targetLabel`。容量提醒保留在 `warnings`。
 - 内容列表不带筛选时保持原包装。`?id=记录ID` 只取一条完整记录，未命中返回空数组。`?view=images` 用于 people 和 assets，`?view=papers` 只列 publications 中带 PDF 的论文，`?view=other` 用于其他 assets。id 与 view 不可同时指定。文件视图下的成员和论文仅返回 `{data,fileSize}`，成员视图带姓名、照片、历史照片数 historyCount 和 ID，论文视图带标题、PDF 路径和 ID。点编辑时按 ID 重新读取完整记录。普通论文列表仍在浏览器每页显示 25 篇。
 - `references` 始终返回三个资源数组，无需的分组为 `[]`。默认 `for=audit` 返回 ID 和显示名 `{id,label}`。`for=person&personId=成员ID` 限定关联论文并附上该成员的 `portraitHistory` 选项，省略 personId 时列全部论文选项。`for=publication` 的成员项另含 familyName、givenName、englishName、单一 role 和 aliases，论文项另含 year、sourceUrl、tags 和 hasPdf。仅提取已经过确认的成员署名，省去全体简介和外部作者清单。`for=restore&file=image` 或 `file=pdf` 选取可关联目标。
-- 登录完成直接进入目标页，不请求运行时 JSON Schema。年月控件及格式规则和 OpenAPI 同步核对，后端保存时仍独立校验。
+- 登录完成直接进入目标页，不请求运行时 JSON Schema。会话轮询发现账号 ID、账号版本或 CSRF 变化时清空工作区并要求重新登录。年月控件及格式规则和 OpenAPI 同步核对，后端保存时仍独立校验。
 
 ### 业务表单和并发修改
 
 `resource` 只接受 `people`、`publications`、`assets`。`ContentRecord` 包含 `{data,version,created,updated}`，两个时间戳均为 `{at,by}`。`ListedRecord` 另含 `fileSize`，以字节为单位，无可读本地文件时为 null。新增和修改成功后有本地文件时返回 `X-File-Size` 响应头。
+
+请求中的 `data` 必须符合所选资源的写入模型。成员用 `Person`，论文用 `Publication`，资产用 `Asset`。只有成员 PUT 支持单独提交 `{removePortraitId}`。JSON 和上传表单都在文件转换前核对资源。响应外层的 `version`、`created` 和 `updated` 由服务端维护，编辑时只需将当前版本放在请求外层。
 
 普通表单使用 `application/json`。新增时 version 可省略或为 null，ID 由管理页生成。编辑传完整业务数据和当前正整数 version，省略选填项会重置为默认值。删除只带查询参数 version。版本过期返回 409。数据库仅保留当前内容，实质修改后版本加一。相同内容重复保存不会更新版本或审计。ID、创建时间和论文入库顺序不变。
 
@@ -80,12 +84,14 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 
 ### 成员简介与照片
 
+管理页可用官网的完整显示姓名搜索成员。成员和论文的完整编辑记录须含当前版本及相应的 SQLite11 字段。文件预览列表仅含必要字段，编辑前会按 ID 重新取得完整记录。
+
 管理页 `#/people` 通过 `GET /api/v1/admin/content/people` 读取成员，编辑时按成员 ID 读取关联选项。简介 `bioMarkdown` 和照片 `portrait` 与其他成员资料一起保存，新增用 POST，修改用 `PUT /api/v1/admin/content/people/{id}` 并带原版本。上传新照片或重新选用本人历史照片使用下方的单文件表单。历史照片由 `GET /api/v1/admin/media/people/{id}?portraitId=历史照片ID` 预览。单独删除历史照片使用同一成员 PUT，传 `{"version":3,"data":{"removePortraitId":"历史照片ID"}}`，当前头像不变。
 
 单人 JSON 文件只在浏览器中读取简介，忽略照片路径，不直接传到服务端。已有站内图片可在管理入口的 `/assets/` 路径预览，先验证会话。该静态路径和内部鉴权请求不增加 API 操作模板。
 
 - 图片均不接受 `alt`。成员 `portrait` 是路径、已有 URL 或 null。历史照片的私有说明仅含 `id`、`at`、`suffix`。合照和一般图片的 `metadata` 仅含 `mimeType`、`caption` 和 `purpose`，以说明或类型加 ID 显示。PDF 和普通外链保留 `displayName`、`caption` 和 `credit`。
-- `portraitHistory` 按换下时间从新到旧返回本人的 `{id,at}`。预览或选用缺失、属于他人的照片返回 404 `portrait_missing`。普通 JSON 可保留原照片地址及来源，或传 null 移除照片。新地址由服务器生成，直接指定其他可用图片会返回 422 `portrait_owner`。
+- `portraitHistory` 按换下时间从新到旧返回本人的 `{id,at}`。预览或选用缺失、属于他人的照片返回 404 `portrait_missing`。普通 JSON 可保留原照片地址，或传 null 移除照片。新地址由服务器生成，直接指定其他可用图片会返回 422 `portrait_owner`。
 - 选用的照片转为当前照片，换下或移除的本人站内照片进入历史。仅有历史照片的成员仍列在 `people?view=images` 中。历史照片删除和恢复都会更新成员版本。原成员已删除或 ID 被重用时，恢复返回 409 `portrait_owner`。
 
 ### 论文预填和重复提醒
@@ -144,6 +150,8 @@ const response = await fetch('/api/v1/admin/content/publications', {
 `warnings` 中的容量提示按全部记录计算。操作记录解码达到 24 MiB 或累计达到 100,000 条时，工作台和操作记录页均会提示。筛选条件只影响 `total` 和 `items`。
 
 `offset` 是非负整数。操作记录的 `limit` 默认 100，范围 1–200。actor 为操作者 ID，action 为操作代码，按值精确匹配。start 和 end 为带时区的 ISO 时间，包含起点、不含终点。按插入倒序返回 `{items:[{id,at,actor,action,target,result}],total,offset,warnings}`。total 为本次匹配数量，超出范围时 items 为空。内容操作的 target 使用 `资源/ID|名称摘要`，按第一个竖线拆分。旧记录仍可仅含资源和 ID。删除和恢复分别使用 `content.deleted`、`content.restored`。没有网页修改或删除审计接口。
+
+校验错误用 `fields` 指向当前表单的字段。比如 `[["body","data","links",1,"url"]]` 指向第二个链接的网址，`[["body","data","tags",2]]` 指向第三个标签。未知字段只报告所属对象。错误路径不会包含其他资源的校验结果、内部校验器名称或输入值。
 
 管理应用错误包括 `detail` 和稳定的 `code`，可附带字段路径数组 `fields` 或建议文件名 `suggestion`。例如 `{"detail":"当前文件名已被使用，请确认建议名称或自行修改","code":"pdf_name_taken","suggestion":"Example_1.pdf","fields":[["pdfName"]]}`。网关错误也可能返回纯文本或 HTML，须检查状态码及 Content-Type。技术详情只复制操作、时间、错误代码、HTTP 状态和 X-Request-ID。
 

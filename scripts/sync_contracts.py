@@ -23,12 +23,12 @@ def typescript_type(schema):
 
 
 def public_types(spec):
-    """回應型別全部欄位都會輸出；ApiError保留可選fields，不把輸入預設誤當可省略。"""
+    """直接依回應契約區分可省略欄位與必定回傳的可空欄位。"""
     lines = [f"// 自動產生自docs/public-openapi.json，契約{spec['info']['version']}；請勿手改。"]
     for name, schema in sorted(spec['components']['schemas'].items()):
         lines.append(f'export interface {name} {{')
         for key, field in schema.get('properties', {}).items():
-            optional = '?' if name == 'ApiError' and key not in schema.get('required', []) else ''
+            optional = '?' if key not in schema.get('required', []) else ''
             readonly = 'readonly ' if field.get('readOnly') else ''
             lines.append(f'  {readonly}{key}{optional}: {typescript_type(field)};')
         lines.append('}\n')

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Lab Public API",
-    "description": "修訂版公開契約：4 個 GET；匿名唯讀 SQLite，儲存即公開，僅供 Docker 內網。",
+    "description": "SQLite11 公开契约，4 个 GET，匿名只读，保存即公开，仅供 Docker 内网。",
     "version": "8.0.0"
   },
   "servers": [
@@ -373,11 +373,9 @@
               "image/svg+xml",
               "image/png",
               "image/jpeg",
-              "image/webp",
-              "application/pdf"
+              "image/webp"
             ],
-            "title": "Mimetype",
-            "default": "image/png"
+            "title": "Mimetype"
           },
           "caption": {
             "anyOf": [
@@ -393,18 +391,19 @@
           },
           "purpose": {
             "type": "string",
-            "enum": [
-              "group_photo",
-              "other"
-            ],
-            "title": "Purpose",
-            "default": "other"
+            "const": "group_photo",
+            "title": "Purpose"
           }
         },
         "additionalProperties": false,
         "type": "object",
+        "required": [
+          "mimeType",
+          "caption",
+          "purpose"
+        ],
         "title": "AssetMetadata",
-        "description": "图片只有格式、说明和用途。文档或外部链接可另存显示名称和来源。"
+        "description": "首页只返回图片，每张都含 caption，未填写时为 null。"
       },
       "Author": {
         "properties": {
@@ -432,9 +431,11 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "personId",
           "name"
         ],
-        "title": "Author"
+        "title": "Author",
+        "description": "公开署名始终带 personId，未关联时为 null。"
       },
       "GroupPhoto": {
         "properties": {
@@ -447,7 +448,8 @@
           },
           "url": {
             "type": "string",
-            "maxLength": 50000,
+            "maxLength": 2048,
+            "minLength": 1,
             "title": "Url"
           },
           "metadata": {
@@ -551,7 +553,9 @@
           "name": {
             "type": "string",
             "maxLength": 50000,
-            "title": "Name"
+            "title": "Name",
+            "description": "名字及大写姓氏，选填英文名单独返回。",
+            "readOnly": true
           },
           "title": {
             "type": "string",
@@ -586,7 +590,9 @@
               "member",
               "alumni"
             ],
-            "title": "Status"
+            "title": "Status",
+            "description": "只由 alumniSince 是否为 null 计算。",
+            "readOnly": true
           },
           "alumniSince": {
             "anyOf": [
@@ -642,7 +648,9 @@
           "name": {
             "type": "string",
             "maxLength": 50000,
-            "title": "Name"
+            "title": "Name",
+            "description": "名字及大写姓氏，选填英文名单独返回。",
+            "readOnly": true
           },
           "title": {
             "type": "string",
@@ -677,7 +685,9 @@
               "member",
               "alumni"
             ],
-            "title": "Status"
+            "title": "Status",
+            "description": "只由 alumniSince 是否为 null 计算。",
+            "readOnly": true
           },
           "alumniSince": {
             "anyOf": [
@@ -820,6 +830,8 @@
               "$ref": "#/components/schemas/Author"
             },
             "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
             "title": "Authors"
           },
           "pdfPath": {

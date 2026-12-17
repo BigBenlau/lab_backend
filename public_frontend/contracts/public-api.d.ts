@@ -5,9 +5,9 @@ export interface ApiError {
 }
 
 export interface AssetMetadata {
-  mimeType: "image/svg+xml" | "image/png" | "image/jpeg" | "image/webp" | "application/pdf";
+  mimeType: "image/svg+xml" | "image/png" | "image/jpeg" | "image/webp";
   caption: string | null;
-  purpose: "group_photo" | "other";
+  purpose: "group_photo";
 }
 
 export interface Author {
@@ -38,20 +38,20 @@ export interface PersonDetail {
 export interface PersonSummary {
   id: string;
   englishName: string | null;
-  name: string;
+  readonly name: string;
   readonly title: "PROFESSOR" | "PHD" | "MSC" | "UNDERGRADUATE" | "POSTDOC" | "RESEARCH ASSISTANT" | "VISITING RESEARCHER";
   portrait: string | null;
-  status: "member" | "alumni";
+  readonly status: "member" | "alumni";
   alumniSince: string | null;
 }
 
 export interface PublicPerson {
   id: string;
   englishName: string | null;
-  name: string;
+  readonly name: string;
   readonly title: "PROFESSOR" | "PHD" | "MSC" | "UNDERGRADUATE" | "POSTDOC" | "RESEARCH ASSISTANT" | "VISITING RESEARCHER";
   portrait: string | null;
-  status: "member" | "alumni";
+  readonly status: "member" | "alumni";
   alumniSince: string | null;
   bioMarkdown: string | null;
   interests: Array<string>;

@@ -36,14 +36,19 @@ Pydantic的`str | None`表示可空值，`Literal`限制選項，`Annotated/Fiel
 python scripts/sync_contracts.py --check  # 僅比對兩份OpenAPI及前端型別
 python scripts/sync_contracts.py          # 模型／路由變更後，明確重新生成
 python scripts/check_basics.py            # 僅檢查匯入、契約及設定，不改檔
+node public_frontend/contracts/check.mjs  # 比對合成回應及官網頁面資料
+node tests/legacy_source/check.mjs         # 檢查舊初始化來源的合成樣例
 ```
 
 這些工具不啟動服務或讀取業務資料。生成會更新public_frontend/contracts/public-api.d.ts；該檔與前後端程式由同一Git倉庫管理，可一起提交，不能手改生成型別。
+
+前端回歸可用 `node --test tests/*.test.cjs` 執行。跨前後端用例透過 [測試程式](tests/sqlite11_bridge.py) 將合成 SQLite10 雙庫複製升級，把程序內 ASGI 回應交給兩端的頁面函式，再以實際表單 JSON 驗證儲存結果。Node 會使用 `PYTHON` 指定的直譯器，或專案的 `.venv/bin/python`，兩者均無時使用 `python3`。測試資料和授權憑據只在本機測試程序及暫存目錄內使用，登入憑據不傳給 Node。
 
 ## 資料與交易
 
 SQLite是業務內容唯一執行來源，每次API請求開新快照，只讀呼叫端明確要求的表，無靜態JSON回退或回應快取。content/content.db保存assets、people、publications；private/admin.db保存users、audit，共5表46欄。users為登入身份，people為網站成員，兩者不自動綁定。
 
+- 每次交易先固定快照，核對已掛載資料庫的 `application_id`、`user_version` 與 `sqlite_schema` 中的建表定義。只快取程式預期的結構。欄位順序有差異時按實際順序重新比對，缺少約束或混入舊欄位就拒絕使用該庫。公開服務只檢查內容庫，單獨查帳戶無須掛載內容庫。內部 `/readyz` 檢查本入口需要的庫，`/healthz` 只檢查程序。
 - init只建空庫；內容經管理頁或明確CSV匯入。根目錄lab.json是真實私人參考，不讀取、複製、提交Git或放進Docker。使用者指定public_frontend/dist/data/lab.json及dist/assets為首次來源，seed僅在明確執行時掛唯讀來源，轉成CSV與公開檔案bundle；原始JSON不入Git，兩者不入映像、不在啟動時讀取。檢查只用合成資料。
 - seed診斷只輸出例外類型、固定錯誤代碼及白名單提示；JSON語法錯誤可附行／欄數，不輸出原始例外、姓名、ID、來源中的實際檔名／路徑或Pydantic輸入。未知錯誤維持泛化；診斷改善不放寬來源驗證、檔案型別或既有輸出不得覆寫的規則。
 - 靜態引用檔以lstat檢查型別及符號連結，讓權限錯誤保留為permission_denied；避免Python3.14的is_file回傳False而將目錄不可進入誤認為缺檔。seed掛載的dist本身及其子目錄須讓UID10001可進入，檔案可讀；不自動更改主機權限。

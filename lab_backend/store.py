@@ -186,10 +186,10 @@ def exclusive_lock(path, *, create=False, wait=False, timeout=0):
 
 
 # ── SQL 識別字只能來自模型；使用者的值一律用參數綁定。 ──
-def table_schema(resource):
+def table_schema(resource, order=None):
     """由已確認的模型建立 STRICT 表，避免另外維護一份重複欄位定義。"""
     definitions = []
-    for key in columns(resource):
+    for key in order or columns(resource):
         kind, nullable = field_type(resource, key)
         sql_type = 'INTEGER' if kind in ('integer', 'boolean') else 'REAL' if kind == 'number' else 'TEXT'
         item = f'"{key}" {sql_type}' + ('' if nullable else ' NOT NULL')
@@ -207,6 +207,35 @@ def table_schema(resource):
             item += ' CHECK ("version" >= 1)'
         definitions.append(item)
     return ', '.join(definitions)
+
+
+@cache
+def expected_table(resource):
+    """只缓存建表定义，不缓存某次请求看到的数据库结构或内容。"""
+    return f'CREATE TABLE "{TABLES[resource]}" ({table_schema(resource)}) STRICT'
+
+
+def check_schema(conn, schema, *, content):
+    """在本次交易中核对版本、表及约束。只读 SQLite 目录，不扫描未请求的业务行。"""
+    if (conn.execute(f'PRAGMA {schema}.user_version').fetchone()[0] != DB_VERSION
+            or conn.execute(f'PRAGMA {schema}.application_id').fetchone()[0] != APP_ID):
+        raise StoreError('資料庫版本不符，請核對程式版本與資料卷，舊庫須先離線複製升級')
+    tables = {name: key for key, name in TABLES.items() if (key in MODELS) == content}
+    definitions = dict(conn.execute(f"""SELECT name, sql FROM {schema}.sqlite_schema
+                                        WHERE type='table' AND name NOT GLOB 'sqlite_*'"""))
+    if definitions.keys() != tables.keys():
+        raise StoreError('資料表與 SQLite11 不符，請核對程式版本與資料卷')
+    for name, key in tables.items():
+        sql = definitions[name]
+        if sql == expected_table(key):
+            continue
+        # 兼容列顺序、双引号和排版差异。校验白名单后才按实际顺序重建预期定义。
+        order = [r[1] for r in conn.execute(f'PRAGMA {schema}.table_xinfo("{name}")')]
+        if set(order) != set(columns(key)):
+            raise StoreError('資料表欄位與 SQLite11 不符')
+        expected = f'CREATE TABLE {name} ({table_schema(key, order)}) STRICT'
+        if ''.join(sql.replace('"', '').split()) != ''.join(expected.replace('"', '').split()):
+            raise StoreError('資料表約束與 SQLite11 不符')
 
 
 class Store:
@@ -263,9 +292,6 @@ class Store:
                 if conn.execute(f'PRAGMA {schema}.journal_mode').fetchone()[0] != 'delete':
                     raise StoreError('兩庫原子交易只允許 DELETE journal，不可使用 WAL/OFF')
                 conn.execute(f'PRAGMA {schema}.synchronous=FULL')
-                if not initializing and (conn.execute(f'PRAGMA {schema}.user_version').fetchone()[0] != DB_VERSION
-                                        or conn.execute(f'PRAGMA {schema}.application_id').fetchone()[0] != APP_ID):
-                    raise StoreError('資料庫版本不符，請核對程式版本與資料卷，舊庫須先離線複製升級')
             if not write:
                 conn.execute('PRAGMA query_only=ON')
             conn.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
@@ -275,9 +301,10 @@ class Store:
                 conn.execute('SELECT name FROM main.sqlite_schema LIMIT 1').fetchone()
                 if self.content_path.with_name('content.db-journal').exists():
                     raise StoreError('內容交易日誌尚未清理，請等待管理服務恢復')
-            elif not initializing:
-                # 先固定主庫讀取版本，跨庫備份不能一半讀到更新前、一半讀到更新後。
-                conn.execute('SELECT id FROM main.users LIMIT 1').fetchone()
+            if not initializing:
+                # 先固定主库快照，再校验已挂载的内容库。只查账号时不会挂载内容库。
+                for schema in schemas:
+                    check_schema(conn, schema, content=self.public or schema == 'content')
             yield conn
             conn.commit()
         except sqlite3.Error as exc:
@@ -310,10 +337,17 @@ class Store:
                         if value not in (0, 1):
                             raise ValueError('布林欄位損壞')
                         row[key] = bool(value)
-                model.model_validate({k: v for k, v in row.items() if k in model.model_fields})
+                validated = model.model_validate({k: v for k, v in row.items() if k in model.model_fields})
             except (ValueError, TypeError) as exc:
                 raise StoreError('資料欄位損壞') from exc
-            size += json_size(row)
+            # 嵌套 JSON 可以省略选填键。反查和 API 都使用完整对象，补齐前后均受容量限制。
+            row_size = json_size(row)
+            if 'authors' in row or 'metadata' in row:
+                nested = validated.model_dump(include={'authors', 'metadata'})
+                if any(row[key] != value for key, value in nested.items()):
+                    row.update(nested)
+                    row_size = max(row_size, json_size(row))
+            size += row_size
             limit = ROW_LIMITS.get(resource)
             if size > MAX_FILE or (limit is not None and len(rows) >= limit):
                 raise StoreError('資料讀取超限；請先匯出封存歷史審計')

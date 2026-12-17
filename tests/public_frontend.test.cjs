@@ -89,10 +89,12 @@ test('PDF僅允許同源assets路徑且產生download連結', async () => {
 });
 
 test('照片地址與署名跳脫；不需全體成員即可生成作者連結', async () => {
-  const {pageData} = await api, {render} = await renderers();
+  const {pageData} = await api, {render,element} = await renderers();
   const row = person({portrait: '/assets/合照.jpg'});
   const data = pageData(base(), 'member', undefined, [row]); render.setData(data);
-  const html = render.image(data.people[0].portraitAssetId);
+  assert.deepEqual(data.assets, []);
+  render.people();
+  const html = element('#content').innerHTML;
   assert.doesNotMatch(html, /\balt=/); assert.match(html, /\/assets\/合照.jpg/);
   assert.doesNotMatch(html, /width=|height=/);
   render.setData({...base(), people: [], publications: []});
@@ -105,7 +107,7 @@ test('照片地址與署名跳脫；不需全體成員即可生成作者連結',
   }
 });
 
-test('個人頁與單頁列表維持API論文順序，全部展示且沒有篩選或分頁', async () => {
+test('個人頁與單頁列表維持API論文順序，初始展示全部且不分頁', async () => {
   const {pageData} = await api, {render, element} = await renderers();
   const papers = [paper('new', 2020), ...Array.from({length: 12}, (_, i) => paper('middle-' + i)), paper('old', 2026)];
   const detail = pageData(base(), 'member', 'amy', {person: person(), publications: papers});
@@ -132,7 +134,7 @@ test('個人頁與單頁列表維持API論文順序，全部展示且沒有篩�
 test('首頁保留全部合照且不顯示近期論文，英文名可空且不改作者署名', async () => {
   const {pageData} = await api, {render, element} = await renderers();
   render.setData(pageData(base(), 'home', undefined, {
-    assets: [{id: 'a', url: '/assets/合照.jpg', metadata: {caption: 'Group A'}}, {id: 'b', url: '/assets/b.jpg', metadata: {caption: 'Group B'}}],
+    assets: [{id: 'a', url: '/assets/合照.jpg', metadata: {caption: 'Group A',purpose:'group_photo',mimeType:'image/jpeg'}}, {id: 'b', url: '/assets/b.jpg', metadata: {caption: 'Group B',purpose:'group_photo',mimeType:'image/jpeg'}}],
   }));
   render.home(); const html = element('#content').innerHTML;
   assert.match(html, /\/assets\/合照.jpg/); assert.match(html, /\/assets\/b.jpg/);
@@ -179,7 +181,7 @@ test('同英文名校友的身份英文来自各自记录，列表和详情都�
   const {pageData} = await api;
   for (const englishName of ['Molly','Brian']) {
     const rows=['RESEARCH ASSISTANT','MSC'].map((title,i)=>person({id:'example'+i, englishName, title,
-      status:'alumni'}));
+      status:'alumni',alumniSince:'2025-06'}));
     assert.deepEqual(pageData(base(),'member',null,rows).people.map(p=>p.title),rows.map(p=>p.title));
     for (const row of rows) {
       const detail=pageData(base(),'member',row.id,{person:row,publications:[]});
@@ -193,7 +195,7 @@ test('校友年月在列表和個人頁一致；在讀成員不誤判校友；�
   const alum = person({status: 'alumni', alumniSince: '2025-06'});
   const active = person({id: 'new-person', status: 'member', englishName: null});
   const data = pageData(base(), 'member', undefined, [alum, active]); render.setData(data);
-  assert.deepEqual(data.people.map(p => p.state), ['alumni', 'member']);
+  assert.deepEqual(data.people.map(p => p.status), ['alumni', 'member']);
   assert.deepEqual(data.people.map(p => p.id), ['amy', 'new-person']);
   render.people(); assert.match(element('#content').innerHTML, /datetime="2025-06">June 2025/);
   assert.match(element('#content').innerHTML, /<p class="eyebrow">Synthetic<\/p><h1>Members<\/h1>/);
@@ -265,4 +267,47 @@ test('论文标签可部分搜索或精确筛选，保留原顺序并转义标�
   assert.ok(list.innerHTML.indexOf('>recent<')<list.innerHTML.indexOf('>first<'));
   query.value='PRIV';query.oninput();assert.equal(element('#paper-count').textContent,'1 publication');
   query.value='missing';query.oninput();assert.match(list.innerHTML,/No matching publications/);
+});
+
+test('SQLite11 升级后的四个实际 GET 响应可直接显示成员、合照、论文与站内链接',async t=>{
+  const pages=require('./sqlite11_bridge.cjs')();
+  t.mock.method(globalThis,'fetch',async url=>{
+    assert.ok(Object.hasOwn(pages,url),url);
+    return response(pages[url]);
+  });
+  const {render,element,context}=await renderers();
+  await render.start();
+  const html=()=>element('#content').innerHTML;
+  assert.match(html(),/\/assets\/group.png/);
+  for(const [hash,pattern] of [['#news',/Lab photo/],['#member',/Ben Chon Kit LAO/],
+    ['#member\/m1',/Nora Sinong LU/],['#member\/m0',/C\. Lao/],['#publications',/Example Workshop/],
+    ['#publications\/paper',/Synthetic research/]]) {
+    context.location.hash=hash;
+    await render.route();
+    assert.match(html(),pattern);
+    assert.doesNotMatch(html(),/ALUMNUS|\balt=|\[object Object\]|undefined|>null</);
+    if(hash==='#member/m1') assert.match(html(),/March 2024/);
+    if(hash==='#member/m0') {
+      assert.match(html(),/src="\/assets\/person.png"/);
+      assert.match(html(),/href="\/assets\/paper.pdf"[^>]*>Local PDF/);
+    }
+    if(hash.startsWith('#publications')) {
+      assert.match(html(),/href="#member\/m0"[^>]*>C\. Lao/);
+      assert.match(html(),/download>Download PDF/);
+      assert.match(html(),/>AI<.*>Systems</);
+    }
+  }
+  context.location.hash='#contact';
+  await render.route();
+  assert.doesNotMatch(html(),/id="copy-email"/);
+});
+
+test('旧式照片、缺失标签、错误成员详情和状态冲突不会当作有效页面',async()=>{
+  const {pageData}=await api;
+  for(const row of [person({portrait:{url:'/assets/a.png'}}),person({status:'alumni'}),
+                     person({alumniSince:'2025-03'}),person({status:undefined})])
+    assert.throws(()=>pageData(base(),'member',null,[row]));
+  assert.throws(()=>pageData(base(),'member','other',{person:person(),publications:[]}));
+  assert.throws(()=>pageData(base(),'publications',null,[{...paper('p'),tags:undefined}]));
+  assert.throws(()=>pageData(base(),'home',null,{assets:[{metadata:{mimeType:'application/pdf',purpose:'group_photo'}}]}));
 });

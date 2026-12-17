@@ -243,7 +243,7 @@ def create_app(admin=False):
                   413: '正文、文件或请求超过限制', 415: '不支持的格式', 422: '字段、关联或文件无效',
                   429: '请求过于频繁或转换忙碌', 503: '存储或服务暂不可用'}
     app = FastAPI(title='Lab Admin API' if admin else 'Lab Public API', version='9.0.0' if admin else '8.0.0',
-                  description='管理契约：17 个操作模板，Cookie 账号密码登录。' if admin else '修訂版公開契約：4 個 GET；匿名唯讀 SQLite，儲存即公開，僅供 Docker 內網。',
+                  description='SQLite11 管理契约，17 个操作模板，Cookie 账号密码登录。' if admin else 'SQLite11 公开契约，4 个 GET，匿名只读，保存即公开，仅供 Docker 内网。',
                   servers=[{'url': '/', 'description': '管理頁同源 gateway'}] if admin else [{'url': 'http://lab-public-api:8000', 'description': 'Docker lab-content 內網；瀏覽器不可直連'}],
                   responses={code: {'model': AdminError if admin else ApiError, 'description': detail} for code, detail in errors.items()},
                   docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -260,26 +260,33 @@ def create_app(admin=False):
     async def validation_error(request: Request, exc):
         # Pydantic errors() 可能包含原始 password/token，不可直接回傳或記錄。
         """只回傳錯誤欄位位置，避免 Pydantic 原始輸入洩漏秘密。"""
-        errors = exc.errors()
-        model = {'people': 'Person', 'assets': 'Asset', 'publications': 'Publication'}.get(request.path_params.get('resource'))
+        resource = request.path_params.get('resource')
+        body = getattr(exc, 'body', None)
+        data = body.get('data') if isinstance(body, dict) else None
+        if (resource == 'people' and request.method == 'PUT' and isinstance(data, dict)
+                and data.keys() == {'removePortraitId'}):
+            resource = 'removePortrait'
         fields = []
-        for error in errors:
+        for error in exc.errors():
             loc = list(error['loc'])
-            # 排除其他两种业务模型的验证噪声，保留数组索引供前端定位。
-            if model and len(loc) > 2 and loc[1] == 'data' and 'function-after[' in str(loc[2]):
-                if model not in loc[2]:
+            # 联合类型的 Tag 不是表单字段。只保留当前资源，不能回显未知字段名或验证器名称。
+            if resource and len(loc) > 2 and loc[:2] == ['body', 'data']:
+                if loc.pop(2) != resource:
                     continue
-                loc.pop(2)
             if error['type'] == 'extra_forbidden':
                 loc = loc[:-1]
-            fields.append(loc)
+            if 'metadata' in loc:
+                branch = loc.index('metadata') + 1
+                if len(loc) > branch and loc[branch] in ('image', 'document'):
+                    loc.pop(branch)
+            if loc and loc[-1] == 'alumniSince' and FUTURE_MONTH in error['msg']:
+                return problem(422, FUTURE_MONTH, admin, fields=[loc])
+            if len(fields) < 20 and loc not in fields:
+                fields.append(loc)
         password_error = any(path and path[-1] in ('newPassword', 'password') for path in fields)
         message = ('请输入 8–128 位密码，大小写字母、数字和符号至少包含三类，并避免常见弱密码'
                    if password_error and not request.url.path.endswith('/login') else '请检查必填项、格式和长度')
-        if any(error['loc'] and error['loc'][-1] == 'alumniSince' and FUTURE_MONTH in error['msg'] for error in errors):
-            message = FUTURE_MONTH
-            fields = [loc for loc in fields if loc and loc[-1] == 'alumniSince']
-        return problem(422, message, admin, fields=fields[:20])
+        return problem(422, message, admin, fields=fields)
 
     @app.exception_handler(ValueError)
     async def value_error(request: Request, exc):

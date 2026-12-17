@@ -25,7 +25,7 @@ for source in (ROOT / 'lab_backend').glob('*.py'):
 ast.parse(Path(__file__).read_text())
 tomllib.loads((ROOT / 'pyproject.toml').read_text())
 
-from lab_backend.models import ALL_MODELS, MODELS, FILES
+from lab_backend.models import ALL_MODELS, MODELS, FILES, IMAGE_TYPES, MEMBER_ROLES
 from lab_backend.store import TABLES, columns, field_type
 for model in ALL_MODELS.values():
     model.model_json_schema()
@@ -60,6 +60,28 @@ assert set(public['paths']) == expected_paths, '公開僅保留四個頁面端�
 for route in public['paths'].values():
     assert set(route) == {'get'}
 assert set(public['components']['schemas']['Home']['properties']) == {'assets'}
+# 核对公开输出及管理输入与 SQLite11 的差异，防止把可空的返回字段误标为可省略。
+outputs = public['components']['schemas']
+for name, schema in outputs.items():
+    if name != 'ApiError':
+        assert set(schema['required']) == set(schema['properties']), name
+photo = outputs['AssetMetadata']['properties']
+assert set(photo['mimeType']['enum']) == set(IMAGE_TYPES)
+assert photo['purpose']['const'] == 'group_photo'
+for name in ('PersonSummary', 'PublicPerson'):
+    fields = outputs[name]['properties']
+    assert all(fields[key]['readOnly'] for key in ('name', 'title', 'status'))
+    assert set(fields['title']['enum']) == set(MEMBER_ROLES.values())
+management = admin['components']['schemas']
+for resource, model in MODELS.items():
+    assert set(management[model.__name__]['properties']) == set(columns(resource, private=False))
+assert set(management['UserInfo']['properties']) == set(columns('users')) - {'passwordHash'}
+for name in ('ContentRecord', 'ListedRecord', 'UserInfo'):
+    assert management[name]['properties']['version']['readOnly']
+for name in ('Edit', 'Access'):
+    assert 'version' in management[name]['required']
+    assert not management[name]['properties']['version'].get('readOnly')
+assert 'fileSize' in management['ListedRecord']['required']
 assert set(public['components']['schemas']['PersonDetail']['properties']) == {'person', 'publications'}
 assert 'publicationIds' not in public['components']['schemas']['PersonSummary']['properties']
 assert set(public['components']['schemas']['PersonSummary']['properties']) == {
@@ -364,7 +386,6 @@ for directory in ('public_frontend', 'personal_frontend', 'deploy', 'admin_front
 gateway_docker = (ROOT / 'deploy/Dockerfile.gateway').read_text()
 assert '--with-http_auth_request_module' in gateway_docker
 admin_js = (ROOT / 'admin_frontend/admin/app.js').read_text()
-from lab_backend.models import MEMBER_ROLES
 for key, label in MEMBER_ROLES.items():
     assert re.search(rf"{key}:'[^']+（{label}）'", admin_js), '身份中英文选项须与官网一致'
 assert 'sha256sum -c -' in gateway_docker and 'registry.npmjs.org/pdfjs-dist/' in gateway_docker
@@ -381,7 +402,15 @@ for source in (ROOT / 'scripts').glob('*.py'):
     ast.parse(source.read_text(), filename=str(source))
 assert 'lab.json' not in (ROOT / 'deploy/Dockerfile').read_text()
 
+# 首次来源转换及升级测试可以识别旧格式。网页、当前示例和验收脚本只对接 SQLite11。
+for path in ('public_frontend/dist/api.js', 'public_frontend/dist/lab.js', 'public_frontend/qa-lab.mjs',
+             'public_frontend/contracts/models.ts', 'public_frontend/contracts/example.ts',
+             'public_frontend/contracts/example.json', 'admin_frontend/admin/app.js'):
+    text = (ROOT / path).read_text()
+    assert not re.search(r'\b(?:memberships|isCurrent|authVersion|_version|portraitAssetId|pdfAssetId|publishState)\b', text), path
 subprocess.run(['node', '--check', str(ROOT / 'admin_frontend/admin/app.js')], check=True)
+for path in ('public_frontend/qa-lab.mjs', 'public_frontend/contracts/check.mjs'):
+    subprocess.run(['node', '--check', str(ROOT / path)], check=True)
 for source in (ROOT / 'public_frontend/dist').glob('*.js'):
     subprocess.run(['node', '--check', str(source)], check=True)
 for source in (ROOT / 'deploy').glob('*.sh'):
