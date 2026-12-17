@@ -57,6 +57,7 @@ check_build() {
 compose() {
     # 固定已使用的專案名稱／volume；不讀取.env，避免舊Host或端口繼續影響部署。
     LAB_DATA_VOLUME=lab-backend_lab_data
+    LAB_IMAGE_TAG=demo
     # 權限不足或壞連結時須停止，否則可能誤掛回初始卷。
     if [ -d "$PROJECT_ROOT/secrets" ] && [ ! -x "$PROJECT_ROOT/secrets" ]; then
         echo '無法核對資料卷設定，請用部署管理帳戶執行' >&2
@@ -69,6 +70,13 @@ compose() {
     if [ -e "$PROJECT_ROOT/secrets/active-volume" ]; then
         [ -f "$PROJECT_ROOT/secrets/active-volume" ] || return 1
         LAB_DATA_VOLUME=$(cat "$PROJECT_ROOT/secrets/active-volume")
+        # 单个私有指针同时选择程序版本和数据卷，兼容过去仅写卷名的格式。
+        case "$LAB_DATA_VOLUME" in
+            *@sqlite10|*@sqlite11)
+                LAB_IMAGE_TAG=${LAB_DATA_VOLUME##*@}
+                LAB_DATA_VOLUME=${LAB_DATA_VOLUME%@*}
+                ;;
+        esac
         case "$LAB_DATA_VOLUME" in
             *[!a-z0-9_-]*|'') echo '資料卷名稱無效' >&2; return 1 ;;
             lab-restore-?*|lab-backend_lab_data) ;;
@@ -76,7 +84,10 @@ compose() {
         esac
         set -- -f "$PROJECT_ROOT/deploy/compose.recovery.yml" "$@"
     fi
-    export LAB_DATA_VOLUME
+    if [ "$LAB_IMAGE_TAG" = sqlite10 ]; then
+        case " $* " in *' build '*|*' --build '*) echo '请保留回退映像，禁止覆盖 sqlite10' >&2; return 1;; esac
+    fi
+    export LAB_DATA_VOLUME LAB_IMAGE_TAG
     if [ "$LAB_HTTP_MODE" = true ]; then
         set -- -f "$PROJECT_ROOT/deploy/compose.http.yml" "$@"
     fi

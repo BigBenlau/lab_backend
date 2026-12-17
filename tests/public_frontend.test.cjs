@@ -8,8 +8,8 @@ const root = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'public_frontend/dist/api.js'), 'utf8');
 const api = import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 const base = () => ({siteSettings: {name: 'Synthetic Lab', fullName: 'Example Lab', institution: 'Example', links: []}, assets: [], opportunities: []});
-const person = changes => ({id: 'amy', name: 'An Example', familyName: 'Example', givenName: 'An', englishName: 'Avery', title: 'Student', portrait: null, memberships: [{role: 'student', isCurrent: true}], alumniSince: null, ...changes});
-const paper = (id, year=2026) => ({id, title: id, year, type: 'journal', venue: {name: 'Synthetic Venue', shortName: 'SV'}, authors: [{personId: 'amy', name: 'Exact signature'}, {personId: null, name: 'External'}], sourceUrl: 'https://example.invalid/paper', pdfPath: null});
+const person = changes => ({id: 'amy', name: 'An EXAMPLE', englishName: 'Avery', title: 'PHD', portrait: null, status: 'member', alumniSince: null, ...changes});
+const paper = (id, year=2026) => ({id, title: id, year, type: 'journal', venueName:'Synthetic Venue', venueShortName:'SV', tags:[], authors: [{personId: 'amy', name: 'Exact signature'}, {personId: null, name: 'External'}], sourceUrl: 'https://example.invalid/paper', pdfPath: null});
 function response(body, status=200, type='application/json') {
   return {ok: status === 200, status, headers: {get: () => type}, json: async () => body};
 }
@@ -88,19 +88,19 @@ test('PDF僅允許同源assets路徑且產生download連結', async () => {
   assert.match(render.paperActions(paper('a')), /href="https:\/\/example.invalid\/paper"/);
 });
 
-test('照片metadata與署名跳脫；不需全體成員即可生成作者連結', async () => {
+test('照片地址與署名跳脫；不需全體成員即可生成作者連結', async () => {
   const {pageData} = await api, {render} = await renderers();
-  const row = person({portrait: {url: '/assets/合照.jpg', metadata: {alt: '<name>'}}});
+  const row = person({portrait: '/assets/合照.jpg'});
   const data = pageData(base(), 'member', undefined, [row]); render.setData(data);
   const html = render.image(data.people[0].portraitAssetId);
-  assert.match(html, /alt="&lt;name&gt;"/); assert.match(html, /\/assets\/合照.jpg/);
+  assert.doesNotMatch(html, /\balt=/); assert.match(html, /\/assets\/合照.jpg/);
   assert.doesNotMatch(html, /width=|height=/);
   render.setData({...base(), people: [], publications: []});
   assert.match(render.paperLink({pageUrl: '#publications/PAPER_1', title: 'Paper'}), /href="#publications\/PAPER_1"/);
   const authors = render.authors({authors: [{name: '<Author>', personId: 'amy'}, {name: 'External', personId: null}]});
   assert.match(authors, /href="#member\/amy"/); assert.match(authors, /&lt;Author&gt;/); assert.match(authors, /External/);
   for (const url of ['/assets/../secret.jpg', '/assets/%2e%2e/secret.jpg', '//evil/a.jpg', 'javascript:alert(1)', 'https://name:password@example.invalid/a.jpg']) {
-    render.setData({...base(), assets: [{id: 'unsafe', url, alt: ''}]});
+    render.setData({...base(), assets: [{id: 'unsafe', url}]});
     assert.equal(render.image('unsafe'), '');
   }
 });
@@ -132,8 +132,7 @@ test('個人頁與單頁列表維持API論文順序，全部展示且沒有篩�
 test('首頁保留全部合照且不顯示近期論文，英文名可空且不改作者署名', async () => {
   const {pageData} = await api, {render, element} = await renderers();
   render.setData(pageData(base(), 'home', undefined, {
-    assets: [{id: 'a', url: '/assets/合照.jpg', metadata: {alt: 'Group A'}}, {id: 'b', url: '/assets/b.jpg', metadata: {alt: 'Group B'}}],
-    recentPublications: [paper('third'), paper('second'), paper('first')], counts: {publications: 55},
+    assets: [{id: 'a', url: '/assets/合照.jpg', metadata: {caption: 'Group A'}}, {id: 'b', url: '/assets/b.jpg', metadata: {caption: 'Group B'}}],
   }));
   render.home(); const html = element('#content').innerHTML;
   assert.match(html, /\/assets\/合照.jpg/); assert.match(html, /\/assets\/b.jpg/);
@@ -142,16 +141,45 @@ test('首頁保留全部合照且不顯示近期論文，英文名可空且不�
   assert.doesNotMatch(html, /View all 55 publications|>third<\/a>|>second<\/a>|>first<\/a>/);
   for (const englishName of ['Avery', null, '', '   ']) {
     const data = pageData(base(), 'member', undefined, [person({englishName})]); render.setData(data);
-    assert.equal(data.people[0].name, englishName === 'Avery' ? 'An Example (Avery)' : 'An Example');
+    assert.equal(data.people[0].name, englishName === 'Avery' ? 'Avery An EXAMPLE' : 'An EXAMPLE');
     assert.match(render.authors(paper('a')), />Exact signature<\/a>/);
   }
 });
 
-test('同英文名校友的职衔来自各自记录，列表和详情都保留空值与原文', async () => {
+test('列表和详情统一把选填英文名放在最前，忽略重复前缀，区分相近名字', async () => {
+  const {pageData} = await api;
+  for(const [englishName,name,expected] of [
+    ['Ben','Chon Kit LAO','Ben Chon Kit LAO'], ['Nora','Sinong LU','Nora Sinong LU'],
+    ['Maggie','Yongqi GUAN','Maggie Yongqi GUAN'], ['','Zhuangtong HUANG','Zhuangtong HUANG'],
+    ['ben','Ben Chon Kit LAO','Ben Chon Kit LAO'], ['Ben','Benny LAO','Ben Benny LAO']
+  ]) {
+    const row=person({name,englishName});
+    assert.equal(pageData(base(),'member',null,[row]).people[0].name,expected);
+    assert.equal(pageData(base(),'member',row.id,{person:row,publications:[]}).people[0].name,expected);
+  }
+});
+
+test('校友卡片只显示身份英文，列表和详情均不生成图片替代文字',async()=>{
+  const {pageData}=await api, {render,element}=await renderers();
+  const rows=['PHD','MSC'].map((title,i)=>person({id:'alum'+i,status:'alumni',title,
+    alumniSince:'2026-10',portrait:'/assets/person'+i+'.jpg'}));
+  render.setData(pageData(base(),'member',undefined,rows));
+  render.people();
+  const html=element('#content').innerHTML;
+  for(const [i,row] of rows.entries()) {
+    assert.ok(html.includes('<span class="news-type">'+row.title+'</span>'));
+    assert.doesNotMatch(html,/\balt=|ALUMNUS/);
+    render.setData(pageData(base(),'member',row.id,{person:row,publications:[]}));
+    render.people(row.id);
+    assert.doesNotMatch(element('#content').innerHTML,/\balt=|ALUMNUS/);
+  }
+});
+
+test('同英文名校友的身份英文来自各自记录，列表和详情都一致', async () => {
   const {pageData} = await api;
   for (const englishName of ['Molly','Brian']) {
-    const rows=['Research Associate',''].map((title,i)=>person({id:'example'+i, englishName, title,
-      memberships:[{role:'research_assistant', isCurrent:false}]}));
+    const rows=['RESEARCH ASSISTANT','MSC'].map((title,i)=>person({id:'example'+i, englishName, title,
+      status:'alumni'}));
     assert.deepEqual(pageData(base(),'member',null,rows).people.map(p=>p.title),rows.map(p=>p.title));
     for (const row of rows) {
       const detail=pageData(base(),'member',row.id,{person:row,publications:[]});
@@ -160,16 +188,16 @@ test('同英文名校友的职衔来自各自记录，列表和详情都保留�
   }
 });
 
-test('校友年月在列表和個人頁一致；空身份不誤判校友；保留API人名排序', async () => {
+test('校友年月在列表和個人頁一致；在讀成員不誤判校友；保留API人名排序', async () => {
   const {pageData} = await api, {render, element} = await renderers();
-  const alum = person({memberships: [{role: 'student', isCurrent: false}], alumniSince: '2025-06'});
-  const unclassified = person({id: 'new-person', memberships: [], englishName: null});
-  const data = pageData(base(), 'member', undefined, [alum, unclassified]); render.setData(data);
-  assert.deepEqual(data.people.map(p => p.state), ['alumni', 'unclassified']);
+  const alum = person({status: 'alumni', alumniSince: '2025-06'});
+  const active = person({id: 'new-person', status: 'member', englishName: null});
+  const data = pageData(base(), 'member', undefined, [alum, active]); render.setData(data);
+  assert.deepEqual(data.people.map(p => p.state), ['alumni', 'member']);
   assert.deepEqual(data.people.map(p => p.id), ['amy', 'new-person']);
   render.people(); assert.match(element('#content').innerHTML, /datetime="2025-06">June 2025/);
   assert.match(element('#content').innerHTML, /<p class="eyebrow">Synthetic<\/p><h1>Members<\/h1>/);
-  assert.match(element('#content').innerHTML, /Other members/);
+  assert.doesNotMatch(element('#content').innerHTML, /Other members/);
   render.setData(pageData(base(), 'member', 'amy', {person: alum, publications: []}));
   render.people('amy'); assert.match(element('#content').innerHTML, /datetime="2025-06">June 2025/);
 });
@@ -179,7 +207,7 @@ test('啟動先讀固定設定，再讀home；換頁重新讀API且無原始快�
   t.mock.method(globalThis, 'fetch', async url => {
     calls.push(url);
     if (url === '/data/site.json') return response(base());
-    if (url === '/api/home') return response({assets: [], recentPublications: [], counts: {publications: 0}});
+    if (url === '/api/home') return response({assets: []});
     return response([person()]);
   });
   const {render, context} = await renderers(); await render.start();
@@ -198,7 +226,7 @@ test('首次固定設定讀取失敗仍可點 Retry 載入首頁', async t => {
   let failed = true;
   t.mock.method(globalThis, 'fetch', async url => {
     if (url === '/data/site.json') return failed ? response({}, 503) : response(base());
-    return response({assets: [], recentPublications: [], counts: {publications: 0}});
+    return response({assets: []});
   });
   await render.start();
   assert.match(element('#content').innerHTML, /Retry/);
@@ -218,4 +246,23 @@ test('简介显示Markdown链接和粗体，保留列表且不会执行HTML或�
   assert.doesNotMatch(unsafe, /<img|href="(?:javascript:|data:|https:\/\/user:)/);
   assert.match(unsafe, /&lt;img/);
   assert.match(unsafe, /Bad/);
+});
+
+test('论文标签可部分搜索或精确筛选，保留原顺序并转义标签',async()=>{
+  const {render,element}=await renderers();
+  const rows=[{...paper('recent'),tags:['Media','<privacy>']},{...paper('next'),tags:['Multimedia']},
+    {...paper('first'),tags:['MEDIA'],venueName:null,venueShortName:null}];
+  render.setData((await api).pageData(base(),'publications',undefined,rows));render.publications();
+  const page=element('#content').innerHTML;
+  assert.equal((page.match(/value="media"/g)||[]).length,1);
+  assert.match(page,/&lt;privacy&gt;/);assert.doesNotMatch(page,/<privacy>|>null</);
+  const query=element('#paper-query'),tag=element('#paper-tag'),list=element('#paper-results');
+  query.value=' EdIA ';query.oninput();
+  assert.equal(element('#paper-count').textContent,'3 publications');
+  tag.value='media';tag.onchange();
+  assert.equal(element('#paper-count').textContent,'2 publications');
+  assert.doesNotMatch(list.innerHTML,/>next</);
+  assert.ok(list.innerHTML.indexOf('>recent<')<list.innerHTML.indexOf('>first<'));
+  query.value='PRIV';query.oninput();assert.equal(element('#paper-count').textContent,'1 publication');
+  query.value='missing';query.oninput();assert.match(list.innerHTML,/No matching publications/);
 });

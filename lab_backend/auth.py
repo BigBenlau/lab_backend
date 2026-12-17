@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
+import math
 import secrets
 import threading
 import time
@@ -14,10 +15,11 @@ from argon2.exceptions import VerificationError, InvalidHashError
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import Field
 
-from .models import Audit, Id, Items, LoginName, Model, Name, NewPassword, Ok, Password, Role, Short, User, now
+from .models import Audit, Id, Items, LoginName, Model, Name, NewPassword, Ok, Password, Short, User, now
 
 PASSWORDS = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=1)
 SESSION_SECONDS = 8 * 60 * 60
+IDLE_SECONDS = 30 * 60
 
 
 def deny(detail='没有操作权限', status=403, *, code=None, **info):
@@ -26,7 +28,7 @@ def deny(detail='没有操作权限', status=403, *, code=None, **info):
 
 
 def audit(state, actor, action, target='', result='success'):
-    """只記動作及 ID，與內容在同一交易提交，不記錄請求內容。"""
+    """内容移除及恢复可附短名称，和业务同事务提交。禁止记录请求正文或凭据。"""
     state['audit'].append({'id': uuid.uuid4().hex, 'at': now(), 'actor': actor,
                            'action': action, 'target': target, 'result': result})
 
@@ -45,12 +47,18 @@ def strong_password(value):
     return TypeAdapter(NewPassword).validate_python(value)
 
 
-@dataclass
+@dataclass(slots=True, repr=False)
 class Session:
+    """tokenHash 是 sessions 的字典键。所有时间都使用同一单调时钟。"""
     user_id: str
-    auth_version: int
     csrf: str
-    expires: float
+    issued_at: float
+    last_active_at: float
+    expires_at: float
+    version: int
+
+    def remaining(self, stamp):
+        return min(self.expires_at, self.last_active_at + IDLE_SECONDS) - stamp
 
 
 class Security:
@@ -62,6 +70,8 @@ class Security:
         self.sessions: dict[str, Session] = {}
         self.failures = {}
         self.lock = threading.RLock()
+        # 只串行化账号提交和会话替换，不在持有 sessions 锁时等待 SQLite。
+        self.account_lock = threading.Lock()
         self.password_slots = threading.BoundedSemaphore(2)
         # 查无此账号时也执行一次 Argon2 验证，减少通过响应耗时猜测账号的机会。
         self.dummy_hash = PASSWORDS.hash(secrets.token_urlsafe(32))
@@ -96,35 +106,44 @@ class Security:
         """Session 索引只保存 Cookie 的雜湊。"""
         return hashlib.sha256(token.encode()).hexdigest()
 
-    def _prune(self):
-        """在 Session 存取時移除已超過八小時的項目。"""
-        stamp = time.monotonic()
-        self.sessions = {k: s for k, s in self.sessions.items() if s.expires > stamp}
+    def _prune(self, stamp):
+        """任一时限到达即失效，边界不提供宽限。"""
+        self.sessions = {k: s for k, s in self.sessions.items() if s.remaining(stamp) > 0}
 
     def issue(self, user):
-        """只為啟用的 admin 建立 Session，不建立公開讀者帳戶。"""
-        if user['role'] != 'admin':
-            deny()
+        """成功验证后才替换同账号的旧登录，其他账号不受影响。"""
+        if 'role' in user:
+            deny()  # 登录只允许已验证的新版账号结构，拒绝意外的旧权限字段。
         if not user['active']:
             deny('请重新登录', 401)
-        token = secrets.token_urlsafe(48)
-        session = Session(user['id'], user['authVersion'], secrets.token_urlsafe(32), time.monotonic() + SESSION_SECONDS)
+        token, csrf = secrets.token_urlsafe(48), secrets.token_urlsafe(32)
         with self.lock:
-            self._prune()
-            if len(self.sessions) >= 1000:
-                deny('登录会话数量已达上限', 503)
+            stamp = time.monotonic()
+            self._prune(stamp)
+            session = Session(user['id'], csrf, stamp, stamp, stamp + SESSION_SECONDS, user['version'])
+            self.revoke(user['id'])
             self.sessions[self.digest(token)] = session
         return token, session
+
+    def lifetime(self, session, *, activity=False):
+        """后台检查只读倒计时。成功的业务请求可以延长闲置期限，不能延长绝对期限。"""
+        with self.lock:
+            stamp = time.monotonic()
+            if session.remaining(stamp) <= 0:
+                return 0
+            if activity:
+                session.last_active_at = stamp
+            return math.ceil(session.remaining(stamp))
 
     def actor(self, request, state):
         """每次讀最新帳戶；停用或改密碼後，舊 Session 不可繼續寫入。"""
         with self.lock:
-            self._prune()
+            self._prune(time.monotonic())
             session = self.sessions.get(self.digest(request.cookies.get(self.cookie, '')))
             user = next((u for u in state['users'] if session and u['id'] == session.user_id), None)
-            if not user or not user['active'] or user['authVersion'] != session.auth_version:
+            if not user or not user['active'] or user['version'] != session.version:
                 deny('请重新登录', 401)
-            if user['role'] != 'admin':
+            if 'role' in user:
                 deny()
             if request.method not in ('GET', 'HEAD', 'OPTIONS'):
                 supplied = request.headers.get('x-csrf-token', '')
@@ -135,7 +154,7 @@ class Security:
     def preflight(self, request, store):
         """匿名請求在解析 body 及讀資料庫前拒絕；寫交易仍要重查 actor。"""
         with self.lock:
-            self._prune()
+            self._prune(time.monotonic())
             if self.digest(request.cookies.get(self.cookie, '')) not in self.sessions:
                 deny('请重新登录', 401)
         return self.actor(request, store.read(('users',)))
@@ -148,7 +167,8 @@ class Security:
     def logout(self, request):
         """只移除這次瀏覽器登入的 Session。"""
         with self.lock:
-            self.sessions.pop(self.digest(request.cookies.get(self.cookie, '')), None)
+            if self.sessions.pop(self.digest(request.cookies.get(self.cookie, '')), None) is None:
+                deny('请重新登录', 401)
 
 
 class Credentials(Model):
@@ -176,7 +196,6 @@ class UserInfo(Model):
     id: Id
     displayName: Name
     login: LoginName
-    role: Role
     active: bool
     version: int = Field(ge=1)
     createdAt: str
@@ -185,7 +204,7 @@ class UserInfo(Model):
 class Identity(Model):
     user: UserInfo
     csrf: str
-    expiresIn: int
+    expiresIn: int = Field(ge=0, le=IDLE_SECONDS, description='闲置 30 分钟或登录满 8 小时即失效。查询会话不会延期。')
 
 
 class PasswordChanged(Ok):
@@ -199,14 +218,14 @@ class AuditPage(Items[Audit]):
 
 
 def public_user(user):
-    """管理畫面可讀帳戶資料，不包含密碼雜湊或授權版本。"""
+    """管理畫面可讀帳戶資料，不包含密碼雜湊或 Session 內部資料。"""
     return {key: user[key] for key in UserInfo.model_fields}
 
 
 def same_credentials(current, checked):
     """驗密碼後確認帳戶沒有被停用或並行修改憑證。"""
-    return bool(current and checked and current['active'] and current['role'] == checked['role'] == 'admin'
-                and current['authVersion'] == checked['authVersion'] and current['passwordHash'] == checked['passwordHash'])
+    return bool(current and checked and current['active']
+                and current['version'] == checked['version'] and current['passwordHash'] == checked['passwordHash'])
 
 
 def build_user(body: NewLocalUser):
@@ -241,13 +260,14 @@ def login(body: Credentials, request: Request, response: Response):
             deny('账号或密码错误', 401, code='invalid_credentials')
         audit(state, user['id'], 'auth.login')
         return user
-    user = store.change(operation, resources=('users',))
-    token, session = sec.issue(user)
-    with sec.lock:
-        sec.failures.pop(sec.digest(body.login), None)
+    with sec.account_lock:
+        user = store.change(operation, resources=('users',))
+        token, session = sec.issue(user)
+        with sec.lock:
+            sec.failures.pop(sec.digest(body.login), None)
     response.set_cookie(sec.cookie, token, secure=sec.config.secure_cookie, httponly=True,
                         samesite='strict', path='/', max_age=SESSION_SECONDS)
-    return {'user': public_user(user), 'csrf': session.csrf, 'expiresIn': SESSION_SECONDS}
+    return {'user': public_user(user), 'csrf': session.csrf, 'expiresIn': sec.lifetime(session)}
 
 
 @router.get('/session', response_model=Identity)
@@ -255,7 +275,7 @@ def session(request: Request):
     """重新整理管理頁時恢復登入狀態。"""
     user, session = request.app.state.security.actor(request, request.app.state.store.read(('users',)))
     return {'user': public_user(user), 'csrf': session.csrf,
-            'expiresIn': max(0, int(session.expires - time.monotonic()))}
+            'expiresIn': request.app.state.security.lifetime(session)}
 
 
 @router.post('/logout', response_model=Ok)
@@ -279,14 +299,15 @@ def password(body: ChangePassword, request: Request):
             deny('密码不能与账号相同', 422, code='password_matches_login', fields=[['newPassword']])
         encoded = PASSWORDS.hash(body.newPassword)
     def operation(state):
-        """更新密碼與授權版本，讓其他已開啟頁面的舊 Session 失效。"""
+        """更新密碼與帳戶版本，讓其他已開啟頁面的舊 Session 失效。"""
         user, _ = sec.actor(request, state)
         if not same_credentials(user, checked):
             deny('账号已变更，请重新登录', 409)
-        user.update(passwordHash=encoded, authVersion=user['authVersion'] + 1, version=user['version'] + 1)
+        user.update(passwordHash=encoded, version=user['version'] + 1)
         audit(state, user['id'], 'auth.password')
         return user['id']
-    sec.revoke(store.change(operation, resources=('users',)))
+    with sec.account_lock:
+        sec.revoke(store.change(operation, resources=('users',)))
     return {'ok': True, 'signInRequired': True}
 
 
@@ -331,13 +352,14 @@ def update_user(user_id: Id, body: Access, request: Request):
             return public_user(user)
         if not body.active and sum(u['active'] for u in state['users']) == 1:
             deny('必须保留至少一位启用的管理员', 422, code='last_admin')
-        user.update(active=body.active, version=user['version'] + 1, authVersion=user['authVersion'] + 1)
+        user.update(active=body.active, version=user['version'] + 1)
         audit(state, actor['id'], 'user.access_changed', user_id)
         return public_user(user)
-    result = request.app.state.store.change(operation, resources=('users',))
-    # 事务提交后才撤销会话。重复提交相同的启用状态不会改变版本，也不应让用户掉线。
-    if result['version'] != body.version:
-        request.app.state.security.revoke(user_id)
+    with request.app.state.security.account_lock:
+        result = request.app.state.store.change(operation, resources=('users',))
+        # 重复提交相同状态不改变版本，不撤销现有会话。
+        if result['version'] != body.version:
+            request.app.state.security.revoke(user_id)
     return result
 
 

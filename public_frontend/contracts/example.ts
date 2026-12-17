@@ -9,8 +9,8 @@ const common = {
 export default {
   schemaVersion: '1.0',
   assets: [
-    { id: 'asset-logo', url: 'https://example.org/assets/casino-logo.svg', mimeType: 'image/svg+xml', alt: 'CASINO Lab', caption: null, credit: null, width: 1200, height: 1018 },
-    { id: 'asset-group', url: 'https://example.org/assets/group-photo.png', mimeType: 'image/png', alt: 'CASINO lab members together', caption: 'Our group', credit: 'CASINO Lab', width: 1177, height: 662 },
+    { id: 'asset-logo', url: 'https://example.org/assets/casino-logo.svg', mimeType: 'image/svg+xml', caption: null, width: 1200, height: 1018 },
+    { id: 'asset-group', url: 'https://example.org/assets/group-photo.png', mimeType: 'image/png', caption: 'Our group', width: 1177, height: 662 },
   ],
   researchAreas: [{
     ...common, id: 'area-privacy', slug: 'usable-security-privacy',
@@ -25,7 +25,6 @@ export default {
       title: 'Doctoral researcher', affiliation: 'Example University', portraitAssetId: null,
       bioMarkdown: 'Sample profile for API integration.', researchAreaIds: ['area-privacy'], interests: ['Privacy'],
       memberships: [
-        { role: 'research_assistant', isCurrent: false, startedOn: '2024-09-01', endedOn: '2025-08-31' },
         { role: 'phd_student', isCurrent: true, startedOn: '2025-09-01', endedOn: null },
       ],
       state: 'member', alumniSince: null, alumniDestination: null, publicEmail: null, links: [{ label: 'Website', url: 'https://example.org/alex' }], sortOrder: 1,
@@ -47,7 +46,7 @@ export default {
       { personId: 'person-sam', name: 'Sam Example', affiliation: 'Example Research Institute', isCorresponding: false, equalContribution: false },
     ],
     year: 2026, publicationDate: null, type: 'conference', publicationStatus: 'accepted',
-    venue: { name: 'Example Conference', shortName: null }, abstract: 'Sample abstract for integration testing, not a real publication.',
+    venue: { name: 'Example Conference', shortName: null }, tags: ['Privacy'], abstract: 'Sample abstract for integration testing, not a real publication.',
     researchAreaIds: ['area-privacy'], keywords: ['Privacy'], thumbnailAssetId: null,
     doi: null, pdfAssetId: null, pdfUrl: null, projectUrl: null, codeUrl: null, videoUrl: null,
     volume: null, issue: null, pages: null, awards: [], bibtex: null, featured: false,

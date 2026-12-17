@@ -6,7 +6,7 @@ def sample_data():
     """以目前模型產生小型合成資料，避免測試契約隨真實資料漂移。"""
     return {
         'assets': [Asset(id='logo', url='/assets/logo.svg').model_dump()],
-        'people': [Person(id=f'person{i}', familyName='Example', givenName=f'Member{i}').model_dump() for i in range(3)],
+        'people': [Person(role='phd_student', id=f'person{i}', familyName='Example', givenName=f'Member{i}').model_dump() for i in range(3)],
         'publications': [Publication(id=f'paper{i}', title=f'Synthetic Paper {i}', year=2026-i,
                                     authors=[{'personId': 'person0', 'name': 'Example Author'}]).model_dump() for i in range(3)],
     }

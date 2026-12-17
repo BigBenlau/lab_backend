@@ -1,11 +1,11 @@
 """SQLite 與 API 的明確契約；不讀取本機參考資料。"""
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Annotated, Generic, Literal, TypeVar
 from urllib.parse import unquote, urlsplit
 import re
 import unicodedata
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Id = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$")]
 Short = Annotated[str, Field(max_length=500)]
@@ -27,15 +27,41 @@ def check_password(value):
 
 NewPassword = Annotated[str, Field(min_length=8, max_length=128,
     description='大小写字母、数字和符号四类中至少包含三类，不能为常见弱密码或账号名。'), AfterValidator(check_password)]
-MEMBER_ROLES = ('professor', 'phd_student', 'masters_student', 'undergraduate',
-                'postdoc', 'research_assistant', 'visiting_researcher')
+# 身份是唯一来源，官网职衔与校友状态分开计算。
+MEMBER_ROLES = {'professor': 'PROFESSOR', 'phd_student': 'PHD', 'masters_student': 'MSC',
+                'undergraduate': 'UNDERGRADUATE', 'postdoc': 'POSTDOC',
+                'research_assistant': 'RESEARCH ASSISTANT', 'visiting_researcher': 'VISITING RESEARCHER'}
+FUTURE_MONTH = '毕业／离组年月不能晚于当前月份'
+
+
+def lab_now():
+    """统一实验室月界，不受容器时区影响。"""
+    return datetime.now(timezone(timedelta(hours=8)))
+
+
+def lab_month():
+    return lab_now().isoformat()[:7]
+
+
+def check_month(value):
+    """格式由 AlumniSince 校验，固定宽度的年月可以直接比较。"""
+    if value > lab_month():
+        raise ValueError(FUTURE_MONTH)
+    return value
+
+
 # 僅保存年月，不補造畢業日；限制有效月份及非零的四位年份。
 AlumniSince = Annotated[str, Field(min_length=7, max_length=7,
     pattern=r'^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$',
-    description='畢業年月YYYY-MM或null；只有memberships非空且全部isCurrent=false的校友可填，其他必須null。')]
+    description='毕业或离组年月为 YYYY-MM，不能晚于 UTC+8 当月，null 表示在组。'), AfterValidator(check_month)]
 PDF_PATH_PATTERN = r'/assets/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[pP][dD][fF]'
-# public 是匿名讀取身分，不是 users 表中的帳戶；登入帳戶只允許 admin。
-Role = Literal['admin']
+MemberRole = Literal[*MEMBER_ROLES]
+Portrait = Annotated[str, Field(min_length=1, max_length=2048)]
+
+
+def blank_as_null(value):
+    """只把空白选填文字折叠为 null，保留非空原文。"""
+    return None if isinstance(value, str) and not value.strip() else value
 
 
 def now() -> str:
@@ -69,18 +95,15 @@ class Model(BaseModel):
                 if datetime.fromisoformat(value).tzinfo is None:
                     raise ValueError(f'{key} 需要時區')
             if isinstance(value, str) and value:
-                if key == 'url' or key.endswith('Url'):
-                    safe_url(value, relative=(key == 'url'))
+                if key in ('url', 'portrait') or key.endswith('Url'):
+                    safe_url(value, relative=key in ('url','portrait'))
                 if key == 'pdfPath' and not re.fullmatch(PDF_PATH_PATTERN, value):
                     # 同源靜態路徑才能直接下載；不接受主機路徑、外站、跳脫或查詢字串。
                     raise ValueError('pdfPath 須為 /assets/ 下的 PDF 路徑，檔名使用英數字、底線或連字號')
                 if key.endswith('Email') and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', value):
                     raise ValueError(f'{key} 格式不正確')
-        if getattr(self, 'alumniSince', None) is not None:
-            # 無身份資料不能確認為校友；任何現任身份（即使同時有舊身份）都不可填。
-            memberships = self.memberships
-            if not memberships or any(member.isCurrent for member in memberships):
-                raise ValueError('只有已填身份且全部isCurrent=false的校友可設定alumniSince，其他成員請填null')
+        if hasattr(self, 'alumniSince') and hasattr(self, 'status') and self.status != person_status(vars(self)):
+            raise ValueError('成员状态和毕业或离组年月不一致')
         return self
 
 
@@ -111,33 +134,18 @@ class Items(Model, Generic[Item]):
     items: list[Item]
 
 
-class Membership(Model):
-    role: Name
-    isCurrent: bool = True
-
-
 class Author(Model):
     personId: Id | None = None
     name: Name
 
 
-class Venue(Model):
-    name: str = ''
-    shortName: Short = ''
-
-
-class ImageMetadata(Model):
-    """圖片描述集中為一個物件；寬高由前端 CSS 與圖片本身決定。"""
-    mimeType: Literal['image/svg+xml', 'image/png', 'image/jpeg', 'image/webp'] = 'image/png'
-    alt: Short = ''
-    caption: str | None = None
-    credit: Short = ''
-
-
-class AssetMetadata(ImageMetadata):
-    """用途決定是否進首頁相簿；不依檔名或固定 ID 猜測合照。"""
+class AssetMetadata(Model):
+    """图片只有格式、说明和用途。文档或外部链接可另存显示名称和来源。"""
     mimeType: Literal['image/svg+xml', 'image/png', 'image/jpeg', 'image/webp', 'application/pdf'] = 'image/png'
+    caption: str | None = None
     purpose: Literal['group_photo', 'other'] = 'other'
+
+    _caption = field_validator('caption', mode='before')(blank_as_null)
 
     @model_validator(mode='after')
     def check_group_photo(self):
@@ -147,16 +155,40 @@ class AssetMetadata(ImageMetadata):
         return self
 
 
-class Photo(Model):
-    """照片直接儲存在 people.portrait；沿用網址＋metadata 的形狀。"""
-    url: Annotated[str, Field(min_length=1, max_length=2048)]
-    metadata: ImageMetadata = Field(default_factory=ImageMetadata)
+class DocumentMetadata(AssetMetadata):
+    """PDF 和普通外链需要独立的显示名称，照片不保存此字段。"""
+    displayName: Short | None = None
+    credit: Short | None = None
+
+    _optional = field_validator('displayName','credit',mode='before')(blank_as_null)
 
 
 class Asset(Model):
     id: Id
     url: Annotated[str, Field(min_length=1, max_length=2048)]
-    metadata: AssetMetadata = Field(default_factory=AssetMetadata)
+    metadata: AssetMetadata | DocumentMetadata = Field(default_factory=AssetMetadata)
+
+    @model_validator(mode='after')
+    def check_display_name(self):
+        if isinstance(self.metadata, DocumentMetadata) and is_image(self.model_dump()):
+            raise ValueError('图片只需填写说明')
+        return self
+
+
+def is_image(row):
+    """外部普通链接归入其他，只有标为合照的外部链接按图片管理。"""
+    return (row['metadata']['mimeType'].startswith('image/') and not row['url'].lower().endswith('.pdf')
+            and (row['metadata']['purpose'] == 'group_photo' or not re.match('https?://', row['url'], re.I)))
+
+
+def asset_name(row):
+    """管理列表、回收站和操作记录共用一套名称，避免显示服务器路径。"""
+    meta = row['metadata']
+    if is_image(row):
+        kind = '首页合照' if meta['purpose'] == 'group_photo' else '一般图片'
+    else:
+        kind = '外部链接' if row['url'].lower().startswith(('http:', 'https:')) else 'PDF'
+    return (meta.get('displayName') or '').strip() or (meta.get('caption') or '').strip() or f"{kind} · {row['id']}"
 
 
 class Person(Model):
@@ -164,26 +196,54 @@ class Person(Model):
     familyName: Name
     givenName: Name
     englishName: Short | None = Field(default=None, description='英文名，可留空；null 或空字串表示不顯示，不改變姓／名排序。')
-    title: Short = ''
-    portrait: Photo | None = None
-    bioMarkdown: str = ''
+    portrait: Portrait | None = None
+    bioMarkdown: str | None = None
     interests: Annotated[list[Short], Field(max_length=100)] = []
-    memberships: Annotated[list[Membership], Field(max_length=30)] = []
+    role: MemberRole = Field(description='唯一身份，旧 faculty 规范为 professor')
     alumniSince: AlumniSince | None = None
     publicEmail: Short | None = None
     links: Annotated[list[Link], Field(max_length=30)] = []
 
+    _optional = field_validator('englishName','alumniSince','portrait','bioMarkdown','publicEmail',mode='before')(blank_as_null)
+
+    @field_validator('role', mode='before')
+    @classmethod
+    def legacy_professor(cls, value):
+        return 'professor' if value == 'faculty' else value
+
+    @field_validator('familyName', mode='before')
+    @classmethod
+    def uppercase_family(cls, value):
+        """先转大写再验证长度，统一表单、CSV 和升级工具的写入结果。"""
+        return value.strip().upper() if isinstance(value, str) and value.strip() else value
+
 
 class Publication(Model):
     id: Id
-    sourceUrl: str = ''
+    sourceUrl: str | None = None
     title: Name
     authors: Annotated[list[Author], Field(min_length=1, max_length=100)]
     year: Annotated[int, Field(ge=1800, le=2200)]
     type: Literal['conference', 'journal', 'workshop'] = 'conference'
-    venue: Venue = Field(default_factory=Venue)
+    venueName: str | None = None
+    venueShortName: Short | None = None
+    tags: list[Name] = []
     pdfPath: Annotated[str, Field(min_length=1, max_length=2048, pattern=f'^{PDF_PATH_PATTERN}$',
         description='官網同源 /assets/ 下的 PDF 路徑；null 表示無下載檔案。檔案由公開前端提供。')] | None = None
+
+    _optional = field_validator('venueName','venueShortName','sourceUrl','pdfPath',mode='before')(blank_as_null)
+
+    @field_validator('tags', mode='before')
+    @classmethod
+    def unique_tags(cls, values):
+        """按首次出现顺序保留拼写，搜索与精确筛选不区分大小写。"""
+        if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
+            return values
+        seen = {}
+        for item in values:
+            if text := item.strip():
+                seen.setdefault(text.casefold(), text)
+        return list(seen.values())
 
 
 class ChangeStamp(Model):
@@ -216,41 +276,43 @@ class PersonView(Person):
     publicationIds: list[Id] = Field(json_schema_extra={'readOnly': True})
 
 
+def person_status(row):
+    """只用毕业或离组年月判定状态。"""
+    return 'alumni' if row['alumniSince'] is not None else 'member'
+
+
 class PersonSummary(Model):
-    """成員目錄只帶名片與簡介；完整履歷、聯絡方式及論文由詳情取得。"""
+    """公开名片不包含原始身份、拆分姓名或简介。"""
     id: Id
-    familyName: Name
-    givenName: Name
     englishName: Short | None
     name: str
-    title: Short
-    portrait: Photo | None
-    bioMarkdown: str
-    memberships: list[Membership]
+    title: Literal[*MEMBER_ROLES.values()] = Field(json_schema_extra={'readOnly': True})
+    portrait: Portrait | None
+    status: Literal['member', 'alumni']
     alumniSince: AlumniSince | None
 
 
 class PublicPerson(PersonSummary):
-    """只增加個人頁實際使用的欄位；論文清單由外層 publications 提供。"""
+    """详情附加履历，关联论文由外层 publications 提供。"""
+    bioMarkdown: str | None
     interests: list[Short]
     publicEmail: Short | None
     links: list[Link]
 
 
-class PublicationSummary(Model):
-    """首頁論文卡片；作者、PDF 與來源連結留給論文列表／詳情。"""
+class PublicPublication(Model):
+    """论文列表和个人页面使用相同的完整论文投影。"""
     id: Id
     title: Name
     year: Annotated[int, Field(ge=1800, le=2200)]
     type: Literal['conference', 'journal', 'workshop']
-    venue: Venue
+    venueName: str | None
+    venueShortName: Short | None
+    tags: list[Name]
 
-
-class PublicPublication(PublicationSummary):
-    """列表與站內論文頁共用，不附加儲存時間或網址別名。"""
     authors: list[Author]
     pdfPath: Annotated[str, Field(min_length=1, max_length=2048, pattern=f'^{PDF_PATH_PATTERN}$')] | None
-    sourceUrl: str
+    sourceUrl: str | None
 
 
 class PersonDetail(Model):
@@ -259,25 +321,24 @@ class PersonDetail(Model):
     publications: list[PublicPublication]
 
 
-class Counts(Model):
-    publications: int = Field(ge=0)
+class GroupPhoto(Model):
+    """公开合照不含非图片的显示名称字段。"""
+    id: Id
+    url: str
+    metadata: AssetMetadata
 
 
 class Home(Model):
-    """首頁僅提供全部合照、最近三篇摘要及論文總數。"""
-    assets: list[Asset]
-    recentPublications: list[PublicationSummary] = Field(max_length=3)
-    counts: Counts
+    """Home 和 News 共用合照，无须读取论文表。"""
+    assets: list[GroupPhoto]
 
 
 class User(Model):
     id: Id
     displayName: Name
     login: LoginName
-    role: Role = 'admin'
     active: bool = True
     passwordHash: str
-    authVersion: Annotated[int, Field(ge=1)] = 1
     version: Annotated[int, Field(ge=1)] = 1
     createdAt: str = Field(default_factory=now)
 
@@ -294,7 +355,7 @@ MODELS = {'assets': Asset, 'people': Person, 'publications': Publication}
 ALL_MODELS = {'assets': StoredAsset, 'people': StoredPerson, 'publications': StoredPublication,
               'users': User, 'audit': Audit}
 FILES = {key: f'{key}.csv' for key in ALL_MODELS}
-META = {'_version': 1}
+META = {'version': 1}
 # 30人／300篇是性能估算，沒有成員或論文筆數上限。
 ROW_LIMITS = {'assets': 1000, 'users': 1000}
 
@@ -371,7 +432,7 @@ def validate_state(state: dict) -> None:
             if resource in MODELS:
                 if set(row) != fields | META.keys():
                     raise ValueError('管理欄位不完整')
-                if type(row['_version']) is not int or row['_version'] < 1:
+                if type(row['version']) is not int or row['version'] < 1:
                     raise ValueError('版本無效')
                 model.model_validate({k: row[k] for k in fields})
             else:
@@ -398,8 +459,5 @@ def public_row(resource: str, row: dict) -> dict:
     """唯讀資料不附帶未使用的反查清單；頁面需要關聯時才建立索引。"""
     data = data_only(resource, row)
     if resource == 'people':
-        # 只在输出和管理员保存时转换旧身份，避免读取或恢复快照时篡改原始数据。
         data['name'] = person_name(row)
-        data['memberships'] = [dict(m, role='professor') if m['role'] == 'faculty' else m
-                               for m in row['memberships']]
     return data

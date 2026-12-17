@@ -272,6 +272,13 @@ esac
         pointer.write_text('lab-restore-demo\n')
         self.assertEqual(self.run_command('config', '--quiet').returncode, 0)
         self.assertIn(override, self.calls.read_text().splitlines())
+        docker = self.root / 'bin/docker'
+        docker.write_text('#!/bin/sh\necho "$LAB_DATA_VOLUME $LAB_IMAGE_TAG" > "$LAB_DOCKER_CALLS"\n')
+        self.env['LAB_IMAGE_TAG'] = 'foreign'
+        for tag in ('sqlite10','sqlite11'):
+            pointer.write_text(f'lab-restore-demo@{tag}\n')
+            self.assertEqual(self.run_command('config','--quiet').returncode,0)
+            self.assertEqual(self.calls.read_text().strip(),f'lab-restore-demo {tag}')
         pointer.write_text('foreign\n')
         self.assertNotEqual(self.run_command('config', '--quiet').returncode, 0)
 
@@ -294,11 +301,11 @@ if [ -e secrets/active-volume ]; then v=$(cat secrets/active-volume); fi
 echo "$v $*" >> "$TEST_STATE/trace"
 case "$1" in
   ps) echo watch ;;
-  exec) if [ "$v" = lab-restore-broken ] && [ "$3" = public-api ]; then exit 1; fi ;;
+  exec) if [ "${v%@*}" = lab-restore-broken ] && [ "$3" = public-api ]; then exit 1; fi ;;
 esac
 ''')
-        def activate(name):
-            return subprocess.run(['sh', str(wrapper), 'activate', name], env={**self.env, 'TEST_STATE': str(private)},
+        def activate(name, command='activate'):
+            return subprocess.run(['sh', str(wrapper), command, name], env={**self.env, 'TEST_STATE': str(private)},
                                   capture_output=True, timeout=10).returncode
         self.assertNotEqual(activate('lab-restore-broken'), 0)
         self.assertEqual((secrets / 'active-volume').read_text().strip(), 'lab-backend_lab_data')
@@ -306,6 +313,19 @@ esac
         self.assertEqual(activate('lab-restore-good'), 0)
         self.assertEqual((secrets / 'active-volume').read_text().strip(), 'lab-restore-good')
         self.assertEqual((secrets / 'previous-volume').read_text().strip(), 'lab-backend_lab_data')
+
+        (self.root / 'versions').mkdir()
+        # 新版健康检查失败时，原卷须连同旧 API 和 gateway 标签一起恢复。
+        self.assertNotEqual(activate('lab-restore-broken','activate11'), 0)
+        self.assertEqual((secrets / 'active-volume').read_text().strip(), 'lab-restore-good@sqlite10')
+        trace = (private / 'trace').read_text()
+        self.assertIn('lab-restore-broken@sqlite11 up -d --no-build', trace)
+        self.assertIn('lab-restore-good@sqlite10 watch', trace)
+        self.assertEqual(activate('lab-restore-next','activate11'), 0)
+        self.assertEqual((secrets / 'active-volume').read_text().strip(), 'lab-restore-next@sqlite11')
+        self.assertNotEqual(activate('lab-restore-wrong','rollback10'), 0)
+        self.assertEqual(activate('lab-restore-good','rollback10'), 0)
+        self.assertEqual((secrets / 'active-volume').read_text().strip(), 'lab-restore-good@sqlite10')
 
     def test_verify_uses_password_file_only_for_legacy_versions(self):
         """主機上沒有備份密碼時也能驗證新版本。兩種封裝同時存在則拒絕。"""
@@ -332,6 +352,21 @@ esac
         self.assertEqual(verify(), 0)
         self.assertIn(f'type=bind,src={bundle},dst=/input,readonly', self.calls.read_text())
         self.assertIn('/input/database.zip', self.calls.read_text())
+        def offline(*args):
+            return subprocess.run(['sh',str(script),*args], capture_output=True,timeout=10,
+                                  env={**self.env,'TEST_ROOT':str(state)}).returncode
+        self.assertEqual(offline('verify10','demo'),0)
+        self.assertIn('lab-api:sqlite10',self.calls.read_text())
+        self.assertEqual(offline('rebuild10','demo'),0)
+        self.assertIn('lab-api:sqlite10',self.calls.read_text())
+        self.assertIn('--apply',self.calls.read_text())
+        self.assertEqual(offline('preview11','demo'),0)
+        self.assertIn('dst=/source,readonly,volume-nocopy',self.calls.read_text())
+        self.assertNotIn('--apply',self.calls.read_text())
+        self.assertEqual(offline('upgrade11','demo'),0)
+        self.assertIn('src=lab-restore-synthetic,dst=/data',self.calls.read_text())
+        self.assertIn('--target /data --versions /versions --apply',self.calls.read_text())
+        self.assertNotEqual(offline('upgrade11','../bad'),0)
         (bundle / 'database.enc').touch()
         self.assertNotEqual(verify(), 0)
         (bundle / 'database.zip').unlink()
@@ -398,7 +433,7 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_import_preview_apply_and_single_record_share_limits(self):
         batch = self.root / 'batch'; batch.mkdir()
-        person = MODELS['people'](id='large', familyName='Test', givenName='Large', bioMarkdown='X' * 12000).model_dump()
+        person = MODELS['people'](role='phd_student', id='large', familyName='Test', givenName='Large', bioMarkdown='X' * 12000).model_dump()
         (batch / 'people.csv').write_text(encode_csv('people', [person], private=False))
         before = self.store.read(include_audit=True)
         # CSV大小本身合法，但單筆不能大到管理HTTP表單無法編輯。
@@ -431,7 +466,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertTrue(check_files(self.store, self.web)['ok'])
         def update(state):
             state['publications'][0]['pdfPath'] = '/assets/papers/missing.pdf'
-            state['people'][0]['portrait'] = {'url': 'https://example.invalid/photo.jpg', 'metadata': {'mimeType': 'image/jpeg', 'alt': '', 'caption': None, 'credit': ''}}
+            state['people'][0]['portrait'] = 'https://example.invalid/photo.jpg'
         self.store.change(update)
         report = check_files(self.store, self.web)
         self.assertEqual(report['missing'], ['assets/papers/missing.pdf'])
@@ -600,7 +635,7 @@ class MaintenanceTests(unittest.TestCase):
         with self.assertRaises(ValueError): backup_static(self.store, self.web, self.root / 'wrong.zip', 'wrong', db)
         self.assertFalse(backup_state(self.store)['static']['ok'])
         with self.assertRaises(ValueError): backup_static(self.store, self.web, self.web / 'assets/self.zip', 'release-1', db)
-        self.store.change(lambda s: s['people'][0].update(title='Changed'))
+        self.store.change(lambda s: s['people'][0].update(bioMarkdown='Changed'))
         with self.assertRaises(ValueError): backup_static(self.store, self.web, self.root / 'changed.zip', 'release-1', db)
         corrupted = self.root / 'bad.zip'
         with zipfile.ZipFile(static) as src, zipfile.ZipFile(corrupted, 'w') as dst:

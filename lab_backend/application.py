@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .config import Config
-from .models import ApiError, AdminError
+from .models import ApiError, AdminError, FUTURE_MONTH, lab_now
 from .store import Store, StoreError, MAX_REQUEST, json_loads
 
 MIB = 1024 * 1024
@@ -54,7 +54,7 @@ async def upload_form(scope, receive):
                 or not isinstance(form.get('payload'), str)
                 or any(not isinstance(form[k], str) for k in form if k != 'file')
                 or 'file' in form and 'restoreId' in form):
-            raise HTTPException(422, '请检查上传项目，每次只能选择一个文件或回收站项目')
+            raise HTTPException(422, '请检查上传项目，上传新文件与选用已有文件不能同时进行')
         data = json_loads(form['payload'])
         if not isinstance(data, dict) or not isinstance(data.get('data'), dict):
             raise HTTPException(422, '表单信息不完整')
@@ -101,6 +101,8 @@ class Boundary:
         request_id = supplied.decode() if re.fullmatch(b'[a-f0-9]{32}', supplied) else uuid.uuid4().hex
         scope.setdefault('state', {})['request_id'] = request_id
 
+        session = None
+
         async def secured(message):
             """错误和成功响应统一禁止缓存。日志不包含请求内容、账号或文件名。"""
             if message['type'] == 'http.response.start':
@@ -110,6 +112,12 @@ class Boundary:
                              (b'referrer-policy', b'no-referrer'), (b'x-frame-options', b'DENY'),
                              (b'x-request-id', request_id.encode()),
                              (b'content-security-policy', b"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")]
+                if self.admin:
+                    additions.append((b'x-lab-time', str(int(lab_now().timestamp()*1000)).encode()))
+                # 成功业务请求同步剩余秒数，后台轮询不算活动，不传输其他 Session 数据。
+                if session and 200 <= message['status'] < 300 and path.startswith('/api/v1/admin/'):
+                    seconds = app.security.lifetime(session, activity=True)
+                    additions.append((b'x-session-expires-in', str(seconds).encode()))
                 message['headers'] = [(k, v) for k, v in message.get('headers', []) if k.lower() not in {a[0] for a in additions}] + additions
             await send(message)
 
@@ -124,7 +132,7 @@ class Boundary:
         if self.admin and path.startswith('/api/') and (path, method) != ('/api/v1/auth/login', 'POST'):
             app = scope['app'].state
             try:
-                await run_in_threadpool(app.security.preflight, Request(scope), app.store)
+                _, session = await run_in_threadpool(app.security.preflight, Request(scope), app.store)
             except HTTPException as exc:
                 return await reject(exc.status_code, exc.detail)
             except (StoreError, ValueError, OSError):
@@ -234,8 +242,8 @@ def create_app(admin=False):
                   404: '内容或文件不存在', 405: '此操作不可用', 409: '修改冲突、文件名或账号重复',
                   413: '正文、文件或请求超过限制', 415: '不支持的格式', 422: '字段、关联或文件无效',
                   429: '请求过于频繁或转换忙碌', 503: '存储或服务暂不可用'}
-    app = FastAPI(title='Lab Admin API' if admin else 'Lab Public API', version='8.0.0' if admin else '7.1.0',
-                  description='管理契约：16 个操作模板，Cookie 账号密码登录。' if admin else '修訂版公開契約：4 個 GET；匿名唯讀 SQLite，儲存即公開，僅供 Docker 內網。',
+    app = FastAPI(title='Lab Admin API' if admin else 'Lab Public API', version='9.0.0' if admin else '8.0.0',
+                  description='管理契约：17 个操作模板，Cookie 账号密码登录。' if admin else '修訂版公開契約：4 個 GET；匿名唯讀 SQLite，儲存即公開，僅供 Docker 內網。',
                   servers=[{'url': '/', 'description': '管理頁同源 gateway'}] if admin else [{'url': 'http://lab-public-api:8000', 'description': 'Docker lab-content 內網；瀏覽器不可直連'}],
                   responses={code: {'model': AdminError if admin else ApiError, 'description': detail} for code, detail in errors.items()},
                   docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -268,6 +276,9 @@ def create_app(admin=False):
         password_error = any(path and path[-1] in ('newPassword', 'password') for path in fields)
         message = ('请输入 8–128 位密码，大小写字母、数字和符号至少包含三类，并避免常见弱密码'
                    if password_error and not request.url.path.endswith('/login') else '请检查必填项、格式和长度')
+        if any(error['loc'] and error['loc'][-1] == 'alumniSince' and FUTURE_MONTH in error['msg'] for error in errors):
+            message = FUTURE_MONTH
+            fields = [loc for loc in fields if loc and loc[-1] == 'alumniSince']
         return problem(422, message, admin, fields=fields[:20])
 
     @app.exception_handler(ValueError)
@@ -316,10 +327,6 @@ def create_app(admin=False):
         # 驗證已由 Boundary 統一執行；在同一處描述 OpenAPI 的 Cookie／Header，
         # 避免只寫在文件，或為每個 handler 重複建立一套驗證 dependency。
         spec = app.openapi()
-        # 旧版自定义身份仍可读取，写入的可选项由同一份常量提供。
-        role = spec['components']['schemas']['Membership']['properties']['role']
-        role.update(description='旧 faculty 读取为 professor。历史自定义值可原样保留，修改身份时只能使用正式选项。',
-                    examples=list(content.MEMBER_ROLES))
         spec['components']['securitySchemes'] = {'CookieSession': {
             'type': 'apiKey', 'in': 'cookie',
             'name': config.session_cookie}}
@@ -340,11 +347,22 @@ def create_app(admin=False):
                         'properties': {
                             'payload': {'type': 'string', 'description': '原业务 JSON 字符串，上传资产时可省略 url'},
                             'file': {'type': 'string', 'format': 'binary', 'description': '单个文件 ≤10 MiB，与 restoreId 互斥'},
-                            'restoreId': {'type': 'string', 'pattern': '^[a-f0-9]{32}$'},
+                            'restoreId': {'type': 'string', 'pattern': '^[a-f0-9]{32}$',
+                                'description': '成员仅可选本人历史照片 ID。论文和资产使用对应的回收站文件 ID。'},
                             'pdfName': {'type': 'string', 'description': '论文文件名；省略时上传自动命名，单独传入可改名'},
                             'confirmDuplicate': {'type': 'string', 'const': 'true',
                                 'description': '仅限论文上传。收到 409 pdf_duplicate 后由管理员确认，重新提交文件时携带。'}
                         }}}
+                for status, response in operation['responses'].items():
+                    if not status.startswith('2'):
+                        continue
+                    headers = response.setdefault('headers', {})
+                    headers['X-Lab-Time'] = {'description':'服务器 Unix 毫秒，用于校准 UTC+8 月份上限',
+                                              'schema':{'type':'integer'}}
+                    if path.startswith('/api/v1/admin/'):
+                        headers['X-Session-Expires-In'] = {
+                            'description':'成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者',
+                            'schema':{'type':'integer','minimum':0,'maximum':1800}}
                 if method not in ('get', 'head', 'options'):
                     names = ['Origin'] if login else ['Origin', 'X-CSRF-Token']
                     operation.setdefault('parameters', []).extend({

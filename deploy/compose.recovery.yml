@@ -1,4 +1,12 @@
 # 資料卷已由恢復工具建立；Compose 只掛載指定的既有卷。
+# 同一个指针同时选择两个 API、工具和网关的镜像，避免新旧结构混用。
+services:
+  public-api: &api
+    image: lab-api:${LAB_IMAGE_TAG:?missing validated image tag}
+  admin-api: *api
+  tools: *api
+  gateway:
+    image: lab-gateway:${LAB_IMAGE_TAG:?missing validated image tag}
 volumes:
   lab_data: !override
     external: true

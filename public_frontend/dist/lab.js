@@ -4,7 +4,7 @@ const content = document.querySelector('#content');
 const dialog = document.querySelector('#detail-dialog');
 let baseData, data, previousFocus, galleryIndex=0, routeVersion=0;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const label = value => ({faculty:'Faculty',phd_student:'PhD students',masters_student:'Master’s students',research_assistant:'Research assistants',postdoc:'Postdocs',undergraduate:'Undergraduates',visiting_researcher:'Visitors',conference:'Conference',journal:'Journal',workshop:'Workshop',preprint:'Preprint',book_chapter:'Book chapter',thesis:'Thesis',other:'Other',lab_news:'Lab news',lab_life:'Lab life',publication:'Publication',event:'Event',award:'Award'}[value] || value);
+const label = value => ({conference:'Conference',journal:'Journal',workshop:'Workshop'}[value] || value);
 function safeUrl(value, asset=false) {
   if (!value) return '';
   try {
@@ -18,7 +18,7 @@ const link = (url, title, cls='text-link') => safeUrl(url) ? `<a class="${cls}" 
 const asset = id => data.assets.find(a => a.id === id);
 function image(id, cls='', priority=false) {
   const a=asset(id), url=safeUrl(a?.url,true);
-  return url ? `<img class="${cls}" src="${esc(url)}" alt="${esc(a.alt)}" ${priority?'fetchpriority="high"':'loading="lazy"'}>` : '';
+  return url ? `<img class="${cls}" src="${esc(url)}" ${priority?'fetchpriority="high"':'loading="lazy"'}>` : '';
 }
 // 只解析正文需要的粗体与链接；文本和属性分别跳脱，不接受原始 HTML。
 function inlineMarkdown(value, allowLinks = true) {
@@ -117,7 +117,8 @@ function paperActions(p) {
   const pdf=pdfPath(p.pdfPath);
   return [pdf?`<a href="${esc(pdf)}" download>Download PDF</a>`:'',link(p.sourceUrl,'Source')].join('');
 }
-const paperRow = p => `<article class="paper"><span class="paper-year">${p.year}</span><div><div class="paper-meta">${esc(label(p.type))} ${p.venue.shortName?'· '+esc(p.venue.shortName):''}</div><h3>${paperLink(p)}</h3><p>${authors(p)}</p><p>${esc(p.venue.name)}</p><div class="paper-actions">${paperActions(p)}</div></div></article>`;
+const paperTags = p => p.tags?.length ? `<div class="tag-row">${p.tags.map(tag=>`<span class="tag">${esc(tag)}</span>`).join('')}</div>` : '';
+const paperRow = p => `<article class="paper"><span class="paper-year">${p.year}</span><div><div class="paper-meta">${esc(label(p.type))} ${p.venueShortName?'· '+esc(p.venueShortName):''}</div><h3>${paperLink(p)}</h3><p>${authors(p)}</p><p>${esc(p.venueName)}</p>${paperTags(p)}<div class="paper-actions">${paperActions(p)}</div></div></article>`;
 function home() {
   const s=data.siteSettings;
   const about=prose(s.aboutMarkdown || s.introduction);
@@ -129,20 +130,40 @@ function people(id) {
   if(id){
     const p=data.people.find(p=>p.id===id);if(!p)return notFound();
     const related=data.publications;
-    content.innerHTML=`<a class="breadcrumb" href="#member">← Members</a>${heading(p.name,p.title,p.state==='alumni'?'ALUMNI':'MEMBER')}<div class="profile-layout"><aside>${image(p.portraitAssetId,'profile-portrait')}</aside><section><div class="prose">${prose(p.bioMarkdown)}</div>${p.interests.length?`<h2>Research interests</h2><div class="tag-row">${p.interests.map(i=>`<span class="tag">${esc(i)}</span>`).join('')}</div>`:''}${emailLink(p.publicEmail)}<div class="profile-links">${p.links.map(l=>link(l.url,l.label)).join('')}</div>${p.alumniSince?`<p class="alumni-date"><time datetime="${esc(p.alumniSince)}">${esc(alumniDate(p.alumniSince))}</time></p>`:''}</section></div><section class="member-papers bottom-space"><div class="section-heading"><h2>Publications</h2><span>${related.length} papers</span></div>${related.length?related.map(paperRow).join(''):'<p>No publications listed yet.</p>'}</section>`;return;
+    content.innerHTML=`<a class="breadcrumb" href="#member">← Members</a>${heading(p.name,p.title,p.state==='alumni'?'ALUMNI':'MEMBER')}<div class="profile-layout"><aside>${image(p.portraitAssetId,'profile-portrait')}</aside><section><div class="prose">${prose(p.bioMarkdown||'')}</div>${p.interests.length?`<h2>Research interests</h2><div class="tag-row">${p.interests.map(i=>`<span class="tag">${esc(i)}</span>`).join('')}</div>`:''}${emailLink(p.publicEmail)}<div class="profile-links">${p.links.map(l=>link(l.url,l.label)).join('')}</div>${p.alumniSince?`<p class="alumni-date"><time datetime="${esc(p.alumniSince)}">${esc(alumniDate(p.alumniSince))}</time></p>`:''}</section></div><section class="member-papers bottom-space"><div class="section-heading"><h2>Publications</h2><span>${related.length} papers</span></div>${related.length?related.map(paperRow).join(''):'<p>No publications listed yet.</p>'}</section>`;return;
   }
   const cards=state=>data.people.filter(p=>p.state===state)
-    .map(p=>`<article class="person"><div class="avatar">${image(p.portraitAssetId)}</div>${state!=='unclassified'&&p.title?`<span class="news-type">${esc(p.title)}</span>`:''}<h3>${memberLink(p)}</h3>${state==='alumni'&&p.alumniSince?`<p class="alumni-date"><time datetime="${esc(p.alumniSince)}">${esc(alumniDate(p.alumniSince))}</time></p>`:''}</article>`).join('');
-  content.innerHTML=`<section aria-label="Members">${heading('Members')}<div class="people-grid" id="current-members">${cards('member')}</div></section><section aria-labelledby="alumni-heading"><h2 id="alumni-heading">Alumni</h2><div class="people-grid" id="alumni-members">${cards('alumni')}</div></section>${data.people.some(p=>p.state==='unclassified')?`<section><h2>Other members</h2><div class="people-grid">${cards('unclassified')}</div></section>`:''}`;
+    .map(p=>`<article class="person"><div class="avatar">${image(p.portraitAssetId)}</div>${p.title?`<span class="news-type">${esc(p.title)}</span>`:''}<h3>${memberLink(p)}</h3>${state==='alumni'&&p.alumniSince?`<p class="alumni-date"><time datetime="${esc(p.alumniSince)}">${esc(alumniDate(p.alumniSince))}</time></p>`:''}</article>`).join('');
+  content.innerHTML=`<section aria-label="Members">${heading('Members')}<div class="people-grid" id="current-members">${cards('member')}</div></section><section aria-labelledby="alumni-heading"><h2 id="alumni-heading">Alumni</h2><div class="people-grid" id="alumni-members">${cards('alumni')}</div></section>`;
 }
 
 function publications(id) {
   if(id){
     const p=data.publications.find(p=>p.id===id);if(!p)return notFound();
-    content.innerHTML=`<a class="breadcrumb" href="#publications">← All publications</a>${heading(p.title,`${p.year} · ${p.venue.name}`,label(p.type))}<article class="prose"><p>${authors(p)}</p><div class="paper-actions">${paperActions(p)}</div></article>`;return;
+    content.innerHTML=`<a class="breadcrumb" href="#publications">← All publications</a>${heading(p.title,`${p.year}${p.venueName?' · '+p.venueName:''}`,label(p.type))}<article class="prose"><p>${authors(p)}</p>${paperTags(p)}<div class="paper-actions">${paperActions(p)}</div></article>`;return;
   }
   const count=data.publications.length;
-  content.innerHTML=heading('Publications')+`<div class="results-line"><span id="paper-count" aria-live="polite">${count} publication${count===1?'':'s'}</span></div><div id="paper-results">${count?data.publications.map(paperRow).join(''):'<div class="empty"><h3>No publications listed yet.</h3></div>'}</div>${data.siteSettings.publicationArchiveUrl?`<p class="source-note">Before 2023: ${link(data.siteSettings.publicationArchiveUrl,'Earlier publication archive')}</p>`:''}`;
+  const tags=new Map();
+  for(const p of data.publications) for(const tag of p.tags||[]) {
+    const key=tag.toLowerCase();
+    if(!tags.has(key)) tags.set(key,tag);
+  }
+  const search=count?`<div class="paper-search"><input type="search" id="paper-query" aria-label="Search publications" placeholder="Search publications or tags">${tags.size?`<select id="paper-tag" aria-label="Filter by tag"><option value="">All tags</option>${Array.from(tags,([key,tag])=>`<option value="${esc(key)}">${esc(tag)}</option>`).join('')}</select>`:''}</div>`:'';
+
+  content.innerHTML=heading('Publications')+search+`<div class="results-line"><span id="paper-count" aria-live="polite">${count} publication${count===1?'':'s'}</span></div><div id="paper-results">${count?data.publications.map(paperRow).join(''):'<div class="empty"><h3>No publications listed yet.</h3></div>'}</div>${data.siteSettings.publicationArchiveUrl?`<p class="source-note">Before 2023: ${link(data.siteSettings.publicationArchiveUrl,'Earlier publication archive')}</p>`:''}`;
+  if(!count) return;
+  const query=document.querySelector('#paper-query'), tag=tags.size?document.querySelector('#paper-tag'):null;
+  // 只筛选当前响应，保留服务端入库倒序和署名。
+  const filter=()=>{
+    const q=query.value.trim().toLowerCase();
+    const matches=data.publications.filter(p=>(!tag?.value||p.tags?.some(t=>t.toLowerCase()===tag.value))&&
+      [p.title,p.venueName,p.venueShortName,p.year,p.type,...p.authors.map(a=>a.name),...p.tags||[]]
+        .some(v=>String(v??'').toLowerCase().includes(q)));
+    document.querySelector('#paper-count').textContent=matches.length+' publication'+(matches.length===1?'':'s');
+    document.querySelector('#paper-results').innerHTML=matches.map(paperRow).join('')||'<p>No matching publications.</p>';
+  };
+  query.oninput=filter;
+  if(tag) tag.onchange=filter;
 }
 
 // News 保留相簿展示；本系統沒有新聞管理或新聞 API。

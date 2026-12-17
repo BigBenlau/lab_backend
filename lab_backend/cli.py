@@ -62,7 +62,7 @@ def local_admin(store, recover=False):
                 if not existing:
                     raise ValueError('找不到本地帳戶；建立請用 create-admin')
                 existing.update(displayName=name, passwordHash=user['passwordHash'],
-                                active=True, authVersion=existing['authVersion'] + 1, version=existing['version'] + 1)
+                                active=True, version=existing['version'] + 1)
                 target = existing['id']
             else:
                 if existing:
@@ -271,6 +271,12 @@ def read_backup(path: Path, password: str | None = None):
             raise ValueError('備份內容超限')
         state = {key: decode_csv(key, archive.read(name).decode('utf-8')) for key, name in FILES.items()}
     validate_state(state)
+    for key, model in MODELS.items():
+        for row in state[key]:
+            data = model.model_validate({field:row[field] for field in model.model_fields}).model_dump()
+            if blank_content_field(key, data):
+                raise ValueError('备份中有空白必填内容')
+            row.update(data)
     validate_capacity(state)
     return state
 
@@ -279,7 +285,6 @@ def restore(store, path: Path, apply=False):
     """先預覽驗證，明確套用才替換資料並撤銷舊登入版本。"""
     state = read_backup(path)
     for user in state['users']:
-        user['authVersion'] += 1
         user['version'] += 1
     audit(state, operator(), 'storage.restored')
     with store.maintenance():

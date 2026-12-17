@@ -1,20 +1,12 @@
-// 自動產生自docs/public-openapi.json，契約7.1.0；請勿手改。
+// 自動產生自docs/public-openapi.json，契約8.0.0；請勿手改。
 export interface ApiError {
   detail: string;
   fields?: Array<Array<string | number>> | null;
 }
 
-export interface Asset {
-  id: string;
-  url: string;
-  metadata: AssetMetadata;
-}
-
 export interface AssetMetadata {
   mimeType: "image/svg+xml" | "image/png" | "image/jpeg" | "image/webp" | "application/pdf";
-  alt: string;
   caption: string | null;
-  credit: string;
   purpose: "group_photo" | "other";
 }
 
@@ -23,31 +15,19 @@ export interface Author {
   name: string;
 }
 
-export interface Counts {
-  publications: number;
+export interface GroupPhoto {
+  id: string;
+  url: string;
+  metadata: AssetMetadata;
 }
 
 export interface Home {
-  assets: Array<Asset>;
-  recentPublications: Array<PublicationSummary>;
-  counts: Counts;
-}
-
-export interface ImageMetadata {
-  mimeType: "image/svg+xml" | "image/png" | "image/jpeg" | "image/webp";
-  alt: string;
-  caption: string | null;
-  credit: string;
+  assets: Array<GroupPhoto>;
 }
 
 export interface Link {
   label: string;
   url: string;
-}
-
-export interface Membership {
-  role: string;
-  isCurrent: boolean;
 }
 
 export interface PersonDetail {
@@ -57,33 +37,23 @@ export interface PersonDetail {
 
 export interface PersonSummary {
   id: string;
-  familyName: string;
-  givenName: string;
   englishName: string | null;
   name: string;
-  title: string;
-  portrait: Photo | null;
-  bioMarkdown: string;
-  memberships: Array<Membership>;
+  readonly title: "PROFESSOR" | "PHD" | "MSC" | "UNDERGRADUATE" | "POSTDOC" | "RESEARCH ASSISTANT" | "VISITING RESEARCHER";
+  portrait: string | null;
+  status: "member" | "alumni";
   alumniSince: string | null;
-}
-
-export interface Photo {
-  url: string;
-  metadata: ImageMetadata;
 }
 
 export interface PublicPerson {
   id: string;
-  familyName: string;
-  givenName: string;
   englishName: string | null;
   name: string;
-  title: string;
-  portrait: Photo | null;
-  bioMarkdown: string;
-  memberships: Array<Membership>;
+  readonly title: "PROFESSOR" | "PHD" | "MSC" | "UNDERGRADUATE" | "POSTDOC" | "RESEARCH ASSISTANT" | "VISITING RESEARCHER";
+  portrait: string | null;
+  status: "member" | "alumni";
   alumniSince: string | null;
+  bioMarkdown: string | null;
   interests: Array<string>;
   publicEmail: string | null;
   links: Array<Link>;
@@ -94,21 +64,10 @@ export interface PublicPublication {
   title: string;
   year: number;
   type: "conference" | "journal" | "workshop";
-  venue: Venue;
+  venueName: string | null;
+  venueShortName: string | null;
+  tags: Array<string>;
   authors: Array<Author>;
   pdfPath: string | null;
-  sourceUrl: string;
-}
-
-export interface PublicationSummary {
-  id: string;
-  title: string;
-  year: number;
-  type: "conference" | "journal" | "workshop";
-  venue: Venue;
-}
-
-export interface Venue {
-  name: string;
-  shortName: string;
+  sourceUrl: string | null;
 }

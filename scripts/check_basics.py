@@ -3,6 +3,7 @@ from pathlib import Path
 import argparse
 import ast
 import importlib
+import json
 import re
 import subprocess
 import sys
@@ -28,7 +29,7 @@ from lab_backend.models import ALL_MODELS, MODELS, FILES
 from lab_backend.store import TABLES, columns, field_type
 for model in ALL_MODELS.values():
     model.model_json_schema()
-assert len(FILES) == 5
+assert len(FILES) == 5 and sum(len(columns(key)) for key in FILES) == 46
 assert all('publishState' not in model.model_fields and 'publishedAt' not in model.model_fields for model in MODELS.values())
 assert not {'slug', 'sourceUrl', 'affiliation'} & MODELS['people'].model_fields.keys()
 assert 'slug' not in MODELS['publications'].model_fields
@@ -38,7 +39,9 @@ public, admin = specs['public'], specs['admin']
 assert not any('/admin/' in p or '/auth/' in p for p in public['paths'])
 assert '/api/v1/public/home' in public['paths']
 assert '/api/v1/admin/content/{resource}' in admin['paths']
-for name, contract, count in [('public', public, 4), ('admin', admin, 16)]:
+assert sum(len(operations) * (len(MODELS) if '{resource}' in path else 1)
+           for path, operations in admin['paths'].items()) == 25
+for name, contract, count in [('public', public, 4), ('admin', admin, 17)]:
     assert sum(len(operations) for operations in contract['paths'].values()) == count
     for operations in contract['paths'].values():
         for operation in operations.values():
@@ -56,10 +59,26 @@ expected_paths = {'/api/v1/public/' + name for name in ('home', 'people', 'peopl
 assert set(public['paths']) == expected_paths, '公開僅保留四個頁面端點'
 for route in public['paths'].values():
     assert set(route) == {'get'}
-assert set(public['components']['schemas']['Home']['properties']) == {'assets', 'recentPublications', 'counts'}
+assert set(public['components']['schemas']['Home']['properties']) == {'assets'}
 assert set(public['components']['schemas']['PersonDetail']['properties']) == {'person', 'publications'}
 assert 'publicationIds' not in public['components']['schemas']['PersonSummary']['properties']
-assert set(public['components']['schemas']['Counts']['properties']) == {'publications'}
+assert set(public['components']['schemas']['PersonSummary']['properties']) == {
+    'id', 'name', 'englishName', 'title', 'status', 'portrait', 'alumniSince'}
+assert public['components']['schemas']['PersonSummary']['properties']['portrait']['anyOf'][0]['type'] == 'string'
+assert 'title' not in admin['components']['schemas']['Person']['properties']
+assert 'role' in admin['components']['schemas']['Person']['required']
+assert set(admin['components']['schemas']['AssetMetadata']['properties']) == {'mimeType','purpose','caption'}
+assert all('alt' not in shape.get('properties', {}) for contract in (admin,public)
+           for shape in contract['components']['schemas'].values())
+for path in ('admin_frontend/admin/index.html','admin_frontend/admin/app.js','public_frontend/dist/lab.html',
+             'public_frontend/dist/lab.js','public_frontend/dist/api.js'):
+    assert not re.search(r"""\balt\s*=|\.alt\b|['"`]alt['"`]""", (ROOT / path).read_text()), path
+identity = admin['components']['schemas']['Person']['properties']['role']
+assert len(identity['enum']) == 7 and 'memberships' not in admin['components']['schemas']['Person']['properties']
+assert '/api/v1/admin/schema' not in admin['paths']
+assert set(admin['components']['schemas']['DashboardCounts']['properties']) == {
+    'members', 'alumni', 'publications', 'images', 'trash'}
+assert '/api/v1/admin/trash/{id}/restore' in admin['paths']
 assert 'englishName' in public['components']['schemas']['PersonSummary']['properties']
 for model in ('PersonSummary', 'PublicPerson'):
     assert 'alumniSince' in public['components']['schemas'][model]['properties']
@@ -68,7 +87,19 @@ assert 'alumniSince' not in admin['components']['schemas']['Person']['required']
 assert MODELS['people'].model_fields['alumniSince'].default is None
 assert 'graduationDate' not in MODELS['people'].model_fields
 assert not {'preferredName', 'slug', 'createdAt', 'updatedAt', 'affiliation', 'publicationIds'} & public['components']['schemas']['PublicPerson']['properties'].keys()
-assert set(public['components']['schemas']['PublicationSummary']['properties']) == {'id', 'title', 'year', 'type', 'venue'}
+assert set(public['components']['schemas']['PublicPublication']['properties']) == {
+    'id', 'title', 'year', 'type', 'venueName', 'venueShortName', 'tags', 'authors', 'pdfPath', 'sourceUrl'}
+# 不再运行时下载整份 Schema。编译检查会发现管理页与后端年月规则不一致。
+month_pattern = admin['components']['schemas']['Person']['properties']['alumniSince']['anyOf'][0]['pattern']
+assert f"pattern:'{month_pattern}'" in (ROOT / 'admin_frontend/admin/app.js').read_text()
+from lab_backend.models import Home, PersonSummary, PersonDetail, PublicPublication
+samples = json.loads((ROOT / 'docs/public-api.samples.json').read_text())
+Home.model_validate(samples['/api/v1/public/home'])
+PersonDetail.model_validate(samples['/api/v1/public/people/member-example'])
+for person in samples['/api/v1/public/people']:
+    PersonSummary.model_validate(person)
+for paper in samples['/api/v1/public/publications']:
+    PublicPublication.model_validate(paper)
 assert set(admin['components']['schemas']['Access']['properties']) == {'active', 'version'}
 assert not any('/umpass/' in path for path in admin['paths'])
 assert not any('enrollment' in path or 'reauthenticate' in path for path in admin['paths'])
@@ -79,6 +110,10 @@ for model, field in [('ChangePassword', 'newPassword'), ('NewLocalUser', 'passwo
     assert (definition['minLength'], definition['maxLength']) == (8, 128)
 for path, methods in admin['paths'].items():
     for method, operation in methods.items():
+        for status, response in operation['responses'].items():
+            if status.startswith('2'):
+                assert 'X-Lab-Time' in response['headers']
+                assert ('X-Session-Expires-In' in response['headers']) == path.startswith('/api/v1/admin/')
         if 'requestBody' not in operation:
             continue
         allowed = {'application/json'}
@@ -90,7 +125,7 @@ resource_parameter = next(p for p in admin['paths']['/api/v1/admin/content/{reso
 assert set(resource_parameter['schema']['enum']) == set(MODELS), '路徑資源白名單須與內容模型一致'
 assert set(admin['components']['schemas']['Edit']['required']) == {'data', 'version'}
 assert set(admin['components']['schemas']['ContentRecord']['properties']) == {'data', 'version', 'created', 'updated'}
-assert set(admin['components']['schemas']['UserInfo']['properties']) == {'id', 'displayName', 'login', 'role', 'active', 'version', 'createdAt'}
+assert set(admin['components']['schemas']['UserInfo']['properties']) == {'id', 'displayName', 'login', 'active', 'version', 'createdAt'}
 assert set(admin['components']['schemas']['CreateContent']['properties']['data']['anyOf'][i]['$ref'].split('/')[-1]
            for i in range(3)) == {model.__name__ for model in MODELS.values()}
 # 管理契約表也是功能清單：新增 HTTP 操作時必須補上 UI 對應入口。
@@ -292,6 +327,9 @@ assert '${' not in compose_text
 recovery_volume = (ROOT / 'deploy/compose.recovery.yml').read_text()
 assert 'lab_data: !override' in recovery_volume and 'external: true' in recovery_volume
 assert 'name: ${LAB_DATA_VOLUME:?' in recovery_volume
+assert recovery_volume.count('${LAB_IMAGE_TAG:?') == 2
+assert 'LAB_IMAGE_TAG=demo' in lab_command and '*@sqlite10|*@sqlite11)' in lab_command
+assert 'export LAB_DATA_VOLUME LAB_IMAGE_TAG' in lab_command
 assert not (ROOT / '.env.example').exists()
 assert 'ADMIN_HTTP_PORT' not in (ROOT / 'deploy/compose.yml').read_text()
 for config in (common,):
@@ -303,7 +341,7 @@ build_ignore = [line for line in (ROOT / '.dockerignore').read_text().splitlines
 build_dirs = {'lab_backend', 'scripts', 'admin_frontend', 'admin_frontend/admin', 'deploy',
               'personal_frontend', 'personal_frontend/dist', 'personal_frontend/dist/assets', 'personal_frontend/dist/assets/fonts',
               'public_frontend', 'public_frontend/dist', 'public_frontend/deliverables', 'public_frontend/deliverables/logo'}
-build_files = {'public_frontend/deliverables/logo/casino-symbol.svg', 'requirements.lock', 'scripts/convert_media.py', 'scripts/maintenance.py', 'scripts/prepare_initial_data.py', 'deploy/acme-stream.conf', 'deploy/https-redirect.conf',
+build_files = {'public_frontend/deliverables/logo/casino-symbol.svg', 'requirements.lock', 'scripts/convert_media.py', 'scripts/maintenance.py', 'scripts/upgrade_sqlite.py', 'scripts/prepare_initial_data.py', 'deploy/acme-stream.conf', 'deploy/https-redirect.conf',
                'deploy/Dockerfile', 'deploy/Dockerfile.gateway', 'deploy/nginx.conf.template', 'deploy/gateway-entrypoint.sh'}
 build_files.update(str(path.relative_to(ROOT)) for path in (ROOT / 'lab_backend').glob('*.py'))
 build_files.update('admin_frontend/admin/' + name for name in ('index.html', 'app.js', 'style.css'))
@@ -326,6 +364,9 @@ for directory in ('public_frontend', 'personal_frontend', 'deploy', 'admin_front
 gateway_docker = (ROOT / 'deploy/Dockerfile.gateway').read_text()
 assert '--with-http_auth_request_module' in gateway_docker
 admin_js = (ROOT / 'admin_frontend/admin/app.js').read_text()
+from lab_backend.models import MEMBER_ROLES
+for key, label in MEMBER_ROLES.items():
+    assert re.search(rf"{key}:'[^']+（{label}）'", admin_js), '身份中英文选项须与官网一致'
 assert 'sha256sum -c -' in gateway_docker and 'registry.npmjs.org/pdfjs-dist/' in gateway_docker
 for path in ('/pdfjs/pdf.js', '/pdfjs/pdf.worker.js', '/pdfjs/cmaps/'):
     assert path in admin_js and '/srv/admin' + path in gateway_docker

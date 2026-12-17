@@ -12,12 +12,49 @@ cd -- "$(cat "$state/project")"
 # 不讓另一次 cron 或切換動作同時處理資料卷。
 exec 9>"$state/backup.lock"
 flock -w 60 9
+pointer=secrets/active-volume
+previous=lab-backend_lab_data
+valid_volume() {
+    case "$1" in *[!a-z0-9_-]*|'') return 1;; lab-restore-?*|lab-backend_lab_data) ;; *) return 1;; esac
+}
+[ ! -L "$pointer" ] || exit 1
+if [ -e "$pointer" ]; then previous=$(cat "$pointer"); fi
+source_volume=${previous%@*}
+tag=demo
+case "$previous" in
+    *@sqlite10|*@sqlite11) tag=${previous##*@} ;;
+    *@*) exit 2 ;;
+esac
+valid_volume "$source_volume" || exit 2
+# 旧卷只读，执行环境独立于两套常驻服务。升级期间不调用 init。
+upgrade_tool() {
+    docker volume inspect "$source_volume" >/dev/null
+    docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+        --user 10001:10001 --mount "type=volume,src=$source_volume,dst=/source,readonly,volume-nocopy" "$@"
+}
 case "${1:-}" in
     run)
         [ "$#" = 1 ] || exit 2
         sh deploy/lab.sh snapshot
         ;;
-    verify|rebuild)
+    preview11|upgrade11)
+        [ "$#" = 2 ] && [ "$tag" != sqlite11 ] || exit 2
+        case "$2" in ''|*[!a-zA-Z0-9_-]*) exit 2;; esac
+        [ -d versions ] && [ ! -L versions ] || exit 1
+        review="/versions/upgrade-$2.json"
+        if [ "$1" = preview11 ]; then
+            upgrade_tool --mount "type=bind,src=$PWD/versions,dst=/versions" lab-api:sqlite11 \
+                python scripts/upgrade_sqlite.py /source --review "$review"
+        else
+            target=lab-restore-$(cat /proc/sys/kernel/random/uuid)
+            docker volume create --driver local "$target" >/dev/null
+            echo "volume=$target"
+            upgrade_tool --mount "type=bind,src=$PWD/versions,dst=/versions" \
+                --mount "type=volume,src=$target,dst=/data" lab-api:sqlite11 \
+                python scripts/upgrade_sqlite.py /source --review "$review" --target /data --versions /versions --apply
+        fi
+        ;;
+    verify|rebuild|verify10|rebuild10)
         [ "$#" = 2 ] || { echo '請指定一個備份版本' >&2; exit 2; }
         case "$2" in ''|.*|*[!a-zA-Z0-9_-]*) echo '版本名稱無效' >&2; exit 2;; esac
         # 腳本已切換至已登記的專案根目錄；Docker 的 bind mount 需要絕對路徑。
@@ -43,53 +80,70 @@ case "${1:-}" in
         docker volume create --driver local "$target" >/dev/null
         keep=false
         trap 'if [ "$keep" = false ]; then docker volume rm "$target" >/dev/null; fi' EXIT
-        mode=$1
+        mode=${1%10}
+        if [ "$mode" != "$1" ]; then tag=sqlite10; fi
         set -- python scripts/maintenance.py rebuild /input/public.zip "/input/$database" --site /input/site.json --expected-version "$2"
         if [ "$mode" = rebuild ]; then set -- "$@" --apply; fi
         docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user 10001:10001 --env LAB_STORAGE=/data --mount "type=volume,src=$target,dst=/data" \
-            --mount "type=bind,src=$bundle,dst=/input,readonly" lab-api:demo "$@" < "$input"
+            --mount "type=bind,src=$bundle,dst=/input,readonly" "lab-api:$tag" "$@" < "$input"
         if [ "$mode" = rebuild ]; then
             keep=true
             echo "volume=$target"
         fi
         ;;
-    activate)
-        [ "$#" = 2 ] || exit 2
-        case "$2" in *[!a-z0-9_-]*|'') exit 2;; lab-restore-?*|lab-backend_lab_data) ;; *) exit 2;; esac
+    activate|activate11|rollback10)
+        [ "$#" = 2 ] && valid_volume "$2" || exit 2
         lab() { sh deploy/lab.sh "$@"; }
         # 與自動續期互斥；備份和切卷亦不能交錯。
         exec 8>"$state/lock"
         flock -w 360 8
-        pointer=secrets/active-volume
-        previous=lab-backend_lab_data
-        if [ -e "$pointer" ]; then previous=$(cat "$pointer"); fi
-        [ "$previous" != "$2" ] || { echo '已選用此資料卷'; exit 0; }
+        [ "$source_volume" != "$2" ] || { echo '已選用此資料卷'; exit 0; }
         docker volume inspect "$2" >/dev/null
+        case "$1" in
+            activate11)
+                [ "$tag" != sqlite11 ] || exit 2
+                docker image inspect lab-api:sqlite10 lab-gateway:sqlite10 lab-api:sqlite11 lab-gateway:sqlite11 >/dev/null
+                [ -d versions ] && [ ! -L versions ] || exit 1
+                upgrade_tool --mount "type=volume,src=$2,dst=/data,readonly,volume-nocopy" \
+                    --mount "type=bind,src=$PWD/versions,dst=/versions,readonly" lab-api:sqlite11 \
+                    python scripts/upgrade_sqlite.py /source --target /data --versions /versions --verify
+                previous="$source_volume@sqlite10"
+                printf '%s\n' "$source_volume" > secrets/sqlite10-volume
+                tag=sqlite11
+                ;;
+            rollback10)
+                [ "$tag" = sqlite11 ] && [ "$2" = "$(cat secrets/sqlite10-volume)" ] || exit 2
+                tag=sqlite10
+                ;;
+        esac
+        next="$2"
+        if [ "$tag" != demo ]; then next="$2@$tag"; fi
         docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-            --user 10001:10001 --env LAB_STORAGE=/data --mount "type=volume,src=$2,dst=/data,readonly" \
-            lab-api:demo python scripts/maintenance.py check-files /data/public
+            --user 10001:10001 --env LAB_STORAGE=/data --mount "type=volume,src=$2,dst=/data,readonly,volume-nocopy" \
+            "lab-api:$tag" python scripts/maintenance.py check-files /data/public
         select_volume() {
             printf '%s\n' "$1" > "$pointer.next" && mv -f -- "$pointer.next" "$pointer"
         }
         start_site() {
-            lab up -d --wait --wait-timeout 100 --force-recreate public-api admin-api gateway &&
+            lab up -d --no-build --wait --wait-timeout 100 --force-recreate public-api admin-api gateway &&
             lab exec -T gateway nginx -t -c /tmp/nginx.conf &&
             lab exec -T public-api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=5)" &&
             lab exec -T admin-api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=5)"
         }
         watch=$(lab ps --status running -q tools)
         printf '%s\n' "$previous" > secrets/previous-volume
-        if lab stop tools gateway admin-api public-api && select_volume "$2" && start_site; then
+        if lab stop tools gateway admin-api public-api && select_volume "$next" && start_site; then
             if [ -n "$watch" ]; then lab watch; fi
             echo "已啟用 $2；原資料卷 $previous 已保留"
         else
             echo '新卷啟動失敗，正在切回先前資料卷' >&2
+            lab stop tools gateway admin-api public-api || true
             select_volume "$previous"
             start_site
             if [ -n "$watch" ]; then lab watch; fi
             exit 1
         fi
         ;;
-    *) echo '用法：lab-backup run | verify 版本 | rebuild 版本 | activate 卷名' >&2; exit 2;;
+    *) echo '用法：lab-backup run | verify[10] 版本 | rebuild[10] 版本 | activate 卷名 | preview11 编号 | upgrade11 编号 | activate11 新卷 | rollback10 原卷' >&2; exit 2;;
 esac

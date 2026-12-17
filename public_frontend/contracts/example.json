@@ -5,9 +5,7 @@
       "id": "asset-logo",
       "url": "https://example.org/assets/casino-logo.svg",
       "mimeType": "image/svg+xml",
-      "alt": "CASINO Lab",
       "caption": null,
-      "credit": null,
       "width": 1200,
       "height": 1018
     },
@@ -15,9 +13,7 @@
       "id": "asset-group",
       "url": "https://example.org/assets/group-photo.png",
       "mimeType": "image/png",
-      "alt": "CASINO lab members together",
       "caption": "Our group",
-      "credit": "CASINO Lab",
       "width": 1177,
       "height": 662
     }
@@ -68,12 +64,6 @@
         "Privacy"
       ],
       "memberships": [
-        {
-          "role": "research_assistant",
-          "isCurrent": false,
-          "startedOn": "2024-09-01",
-          "endedOn": "2025-08-31"
-        },
         {
           "role": "phd_student",
           "isCurrent": true,
@@ -172,6 +162,9 @@
         "name": "Example Conference",
         "shortName": null
       },
+      "tags": [
+        "Privacy"
+      ],
       "abstract": "Sample abstract for integration testing, not a real publication.",
       "researchAreaIds": [
         "area-privacy"

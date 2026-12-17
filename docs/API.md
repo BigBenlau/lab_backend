@@ -1,12 +1,12 @@
 # API v1 与后台对接
 
-[公开契约 7.1.0](public-openapi.json)和[管理契约 8.0.0](admin-openapi.json)共用 `/api/v1` 前缀。业务字段见[数据字典](DATABASE.md)，官网对接见[公开 API](PUBLIC_API.md)。
+[公开契约 8.0.0](public-openapi.json)和[管理契约 9.0.0](admin-openapi.json)共用 `/api/v1` 前缀。业务字段见[数据字典](DATABASE.md)，官网对接见[公开 API](PUBLIC_API.md)。
 
 | 入口 | 方法与路径组合 | 路径模板 | 展开内容资源后 |
 |---|---:|---:|---:|
 | public | 4 | 4 | 4 |
-| admin/auth | 16 | 13 | 24 |
-| 合计 | 20 | 17 | 28 |
+| admin/auth | 17 | 14 | 25 |
+| 合计 | 21 | 18 | 29 |
 
 第三列计数去除方法差异。最后一列只展开内容增删改查的 `{resource}`，不按 ID、媒体类别或请求编码重复计数。内网探测 `/healthz`、`/readyz` 及官网静态文件不计入业务接口。
 
@@ -18,14 +18,14 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 
 | 方法与路径 | 输入 | 成功输出 |
 |---|---|---|
-| GET /api/v1/public/home | 无 | {assets:Asset[],recentPublications:PublicationSummary[],counts:{publications:number}} |
+| GET /api/v1/public/home | 无 | {assets:Asset[]} |
 | GET /api/v1/public/people | 无 | PersonSummary[] |
 | GET /api/v1/public/people/{person_id} | 成员 ID | {person:PublicPerson,publications:PublicPublication[]} |
 | GET /api/v1/public/publications | 无 | PublicPublication[] |
 
-首页接口返回合照和入库倒序前三篇摘要。当前官网首页展示合照。成员按姓、名、ID 排序。个人论文仅按作者的 `personId` 反查，成员不存在返回 404。`pdfPath` 由官网 Nginx 从同源 `/assets/` 提供。管理员专用预览和回收站不可通过官网访问。
+首页和 News 仅查询合照。成员名片使用 `status` 和 `portrait: {url} | null`，简介仅在详情返回。成员按姓、名、ID 排序。个人论文仅按作者的 `personId` 反查，成员不存在返回 404。`pdfPath` 由官网 Nginx 从同源 `/assets/` 提供。管理员专用预览和回收站不可通过官网访问。
 
-## 管理与登录的 16 个操作模板
+## 管理与登录的 17 个操作模板
 
 正式网关使用 HTTPS 27182，显式 HTTP 测试使用 27181。两个 Python API 均不发布主机端口。管理页和接口同源，管理入口的来源 IP 由云防火墙限制。[部署与维护](OPERATIONS.md)
 
@@ -35,50 +35,66 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 | GET /api/v1/auth/session | 无 | 200 {user,csrf,expiresIn} | 恢复和核对登录状态 |
 | POST /api/v1/auth/logout | 无请求体 | 200 {ok:true} | 退出 |
 | POST /api/v1/auth/password | {currentPassword,newPassword} | 200 {ok:true,signInRequired:true} | 账号与密码 |
-| GET /api/v1/admin/schema | 无 | 200 {assets,people,publications}，各为 JSON Schema | 表单规则 |
-| GET /api/v1/admin/references | 无 | 200 {assets,people,publications}，各为 [{id,label}] | 关联论文及操作对象 |
-| GET /api/v1/admin/content/{resource} | resource | 200 {items:ListedRecord[]} | 成员、论文、资产 |
+| GET /api/v1/admin/dashboard | 无 | 200 {counts,recentActions,warnings} | 工作台 |
+| GET /api/v1/admin/references | for、personId、file 可选 | 200 {assets,people,publications}，按用途补充字段 | 编辑、操作记录及恢复 |
+| GET /api/v1/admin/content/{resource} | resource，另可选 id 或 view | 200 {items}，常规 ListedRecord 或文件摘要 FileListing | 成员、论文、资产 |
 | POST /api/v1/admin/content/{resource} | resource 和新增表单 | 201 ContentRecord | 新增、上传、恢复到新记录 |
 | PUT /api/v1/admin/content/{resource}/{record_id} | resource、ID 和编辑表单 | 200 ContentRecord | 编辑、替换、改名、恢复 |
-| DELETE /api/v1/admin/content/{resource}/{record_id} | resource、ID、查询参数 version | 200 {ok:true} | 删除 |
-| GET /api/v1/admin/trash | offset 默认 0，limit 默认 25，范围 1–100 | 200 {items:TrashItem[],total,offset} | 回收站 |
-| GET /api/v1/admin/media/{kind}/{id} | kind 和记录或回收站 ID | 200 图片或 PDF 二进制 | 预览、下载 |
+| DELETE /api/v1/admin/content/{resource}/{record_id} | resource、ID、查询参数 version | 200 {ok:true} | 移至回收站 |
+| GET /api/v1/admin/trash | offset、limit、category、q、order，或单独指定 id | 200 {items:TrashItem[],total,offset} | 回收站列表和查看 |
+| POST /api/v1/admin/trash/{id}/restore | 回收 ID，可传 {confirm,pdfName} | 200 {ok:true} | 恢复记录和附件 |
+| GET /api/v1/admin/media/{kind}/{id} | kind 和记录或回收站 ID，成员历史照片另带 portraitId | 200 图片或 PDF 二进制 | 预览、下载 |
 | GET /api/v1/admin/users | 无 | 200 {items:UserInfo[]} | 管理员账号 |
 | POST /api/v1/admin/users | {displayName,login,password} | 201 UserInfo | 新增管理员 |
 | PATCH /api/v1/admin/users/{user_id} | 用户 ID 和 {active,version} | 200 UserInfo | 启用、停用 |
-| GET /api/v1/admin/audit | offset、limit、actor、action、start、end 均可选 | 200 {items,total,offset,warnings} | 工作台、操作记录 |
+| GET /api/v1/admin/audit | offset、limit、actor、action、start、end 均可选 | 200 {items,total,offset,warnings} | 操作记录 |
 
 ### 会话与账号
 
 除登录外均需要有效 Cookie。所有写操作，包括登录，要求 `Origin` 与部署协议及实际 Host 含端口完全一致。登录后的写操作还需 `X-CSRF-Token`，取自登录或会话响应的 `csrf`。忽略转发的 Host、协议和 IP。使用 `credentials: 'same-origin'`，由浏览器管理 Cookie。
 
-正式 Cookie 为 `__Host-lab_session`，启用 Secure、HttpOnly、SameSite=Strict、Path=/。HTTP 测试用 `lab_session_http_test`，本地开发用 `lab_session_dev`，均无 Secure。会话固定八小时，`expiresIn` 是剩余秒数，读取不会延期。退出、到期或管理进程重启后需重新登录。修改密码、实际改变账号状态会撤销该账号的全部会话。重复设置相同状态不改版本，不撤销会话。最后一名有效管理员不可停用。
+正式 Cookie 为 `__Host-lab_session`，启用 Secure、HttpOnly、SameSite=Strict、Path=/。HTTP 测试用 `lab_session_http_test`，本地开发用 `lab_session_dev`，均无 Secure。每个账号最多一个有效会话。新登录成功后替换上一次登录，登录失败不撤销旧会话。登录满 8 小时或闲置满 30 分钟即失效。`expiresIn` 取两者剩余时间的较短值。后台 `GET /api/v1/auth/session` 只读倒计时。成功的 `/api/v1/admin/` 业务操作刷新闲置时间，并在 `X-Session-Expires-In` 返回剩余秒数。`X-Lab-Time` 为服务器 Unix 毫秒，用于校准 UTC+8 月份上限。退出、到期或管理进程重启后需重新登录。修改密码、实际改变账号状态会撤销该账号的全部会话。重复设置相同状态不改版本，不撤销会话。最后一名有效管理员不可停用。
 
 - `login` 为 3–80 个字符，小写英文字母或数字开头，其余可加点、下划线、连字符。`displayName` 为 1–500 个字符，不能全为空白。
 - 登录密码与当前密码允许 1–128 个字符。新密码要求 8–128 个字符，大写字母、小写字母、十进制数字、符号四类至少三类。拒绝已列出的常见弱密码及与账号相同的值。账号连续失败 6 次后，在本次 10 分钟窗口结束前返回 429。网关还按来源限制登录频率。
-- `UserInfo` 只含 `{id,displayName,login,role,active,version,createdAt}`，role 固定 admin。首位管理员由离线命令创建。网页新增账号初始启用，版本为 1，不能指定 ID 或角色。密码只保存 Argon2id 加盐哈希。
+- `UserInfo` 只含 `{id,displayName,login,active,version,createdAt}`。全部账号均为管理员。`version` 用于并发校验和撤销旧登录，不能用作登录凭据。首位管理员由离线命令创建。网页新增账号初始启用，版本为 1，不能指定 ID 或角色。密码只保存 Argon2id 加盐哈希。
+
+### 工作台、列表和关联选项
+
+- 工作台一次读取 `counts` 的 `members`、`alumni`、`publications`、`images` 与 `trash`。成员按 alumniSince 为空或有值分别计入前两项。图片统计包含成员当前照片和图片资产。回收站统计未过期项目。最近五条 `recentActions` 按新到旧排列，除审计字段外含 `actorLabel` 和 `targetLabel`。容量提醒保留在 `warnings`。
+- 内容列表不带筛选时保持原包装。`?id=记录ID` 只取一条完整记录，未命中返回空数组。`?view=images` 用于 people 和 assets，`?view=papers` 只列 publications 中带 PDF 的论文，`?view=other` 用于其他 assets。id 与 view 不可同时指定。文件视图下的成员和论文仅返回 `{data,fileSize}`，成员视图带姓名、照片、历史照片数 historyCount 和 ID，论文视图带标题、PDF 路径和 ID。点编辑时按 ID 重新读取完整记录。普通论文列表仍在浏览器每页显示 25 篇。
+- `references` 始终返回三个资源数组，无需的分组为 `[]`。默认 `for=audit` 返回 ID 和显示名 `{id,label}`。`for=person&personId=成员ID` 限定关联论文并附上该成员的 `portraitHistory` 选项，省略 personId 时列全部论文选项。`for=publication` 的成员项另含 familyName、givenName、englishName、单一 role 和 aliases，论文项另含 year、sourceUrl、tags 和 hasPdf。仅提取已经过确认的成员署名，省去全体简介和外部作者清单。`for=restore&file=image` 或 `file=pdf` 选取可关联目标。
+- 登录完成直接进入目标页，不请求运行时 JSON Schema。年月控件及格式规则和 OpenAPI 同步核对，后端保存时仍独立校验。
 
 ### 业务表单和并发修改
 
 `resource` 只接受 `people`、`publications`、`assets`。`ContentRecord` 包含 `{data,version,created,updated}`，两个时间戳均为 `{at,by}`。`ListedRecord` 另含 `fileSize`，以字节为单位，无可读本地文件时为 null。新增和修改成功后有本地文件时返回 `X-File-Size` 响应头。
 
-普通表单使用 `application/json`。新增时 version 可省略或为 null，ID 由管理页生成。编辑传完整业务数据和当前正整数 version，省略选填项会重置为默认值。删除只带查询参数 version。版本过期返回 409。数据库仅保留当前内容，成功修改后版本加一。ID、创建时间和论文入库顺序不变。
+普通表单使用 `application/json`。新增时 version 可省略或为 null，ID 由管理页生成。编辑传完整业务数据和当前正整数 version，省略选填项会重置为默认值。删除只带查询参数 version。版本过期返回 409。数据库仅保留当前内容，实质修改后版本加一。相同内容重复保存不会更新版本或审计。ID、创建时间和论文入库顺序不变。
 
 ```json
-{"data":{"id":"example","familyName":"Chen","givenName":"Alex","englishName":null,"memberships":[{"role":"masters_student","isCurrent":false}],"alumniSince":"2026-06"},"version":null}
+{"data":{"id":"example","familyName":"Chen","givenName":"Alex","englishName":null,"role":"masters_student","alumniSince":"2026-06"},"version":null}
 ```
 
-成员响应里的 `name` 和 `publicationIds` 只读，不得写回。身份为七个固定值，旧 faculty 读取为 professor，保存后更新。旧自定义身份仅可原样保留。只有身份非空且全部为过去身份才可填写 `alumniSince`，格式 YYYY-MM。调整身份涉及清空日期时，管理页要求确认。作者署名独立保存，只有 `authors[].personId` 建立关联。删除被引用的成员或指定不存在的成员会返回 422。
+成员响应里的 `name` 和 `publicationIds` 只读，不得写回。姓氏存储为大写，名字和选填英文名保留原大小写。管理请求不接受成员 `title`。必填 `role` 只接受单一[身份代码](DATABASE.md#成员身份和账号规则)，旧 faculty 规范为 professor。状态只由 `alumniSince` 决定。清空为 null 即恢复在组，已毕业或离组须提供年月。限 0001-01 至 UTC+8 当月，月份为 01–12。未来年月返回 422，`fields` 指向 `alumniSince`，提示“毕业／离组年月不能晚于当前月份”。上传和选照使用相同验证。作者署名独立保存，只有 `authors[].personId` 建立关联。指定不存在的成员会返回 422。删除成员时自动解除关联，保留论文及署名顺序。
 
 ### 成员简介与照片
 
-管理页 `#/people` 通过 `GET /api/v1/admin/content/people` 读取成员，编辑时读取 `references` 和 `assets` 列表。简介 `bioMarkdown` 和照片 `portrait` 与其他成员资料一起保存，新增用 POST，修改用 `PUT /api/v1/admin/content/people/{id}` 并带原版本。选用已有图片时去掉仅属于资产的 `metadata.purpose`。上传新照片或恢复旧照片使用下方的单文件表单。
+管理页 `#/people` 通过 `GET /api/v1/admin/content/people` 读取成员，编辑时按成员 ID 读取关联选项。简介 `bioMarkdown` 和照片 `portrait` 与其他成员资料一起保存，新增用 POST，修改用 `PUT /api/v1/admin/content/people/{id}` 并带原版本。上传新照片或重新选用本人历史照片使用下方的单文件表单。历史照片由 `GET /api/v1/admin/media/people/{id}?portraitId=历史照片ID` 预览。单独删除历史照片使用同一成员 PUT，传 `{"version":3,"data":{"removePortraitId":"历史照片ID"}}`，当前头像不变。
 
-单人 JSON 文件只在浏览器中读取，不直接传到服务端。已有站内图片可在管理入口的 `/assets/` 路径预览，先验证会话。该静态路径和内部鉴权请求不增加 API 操作模板。
+单人 JSON 文件只在浏览器中读取简介，忽略照片路径，不直接传到服务端。已有站内图片可在管理入口的 `/assets/` 路径预览，先验证会话。该静态路径和内部鉴权请求不增加 API 操作模板。
+
+- 图片均不接受 `alt`。成员 `portrait` 是路径、已有 URL 或 null。历史照片的私有说明仅含 `id`、`at`、`suffix`。合照和一般图片的 `metadata` 仅含 `mimeType`、`caption` 和 `purpose`，以说明或类型加 ID 显示。PDF 和普通外链保留 `displayName`、`caption` 和 `credit`。
+- `portraitHistory` 按换下时间从新到旧返回本人的 `{id,at}`。预览或选用缺失、属于他人的照片返回 404 `portrait_missing`。普通 JSON 可保留原照片地址及来源，或传 null 移除照片。新地址由服务器生成，直接指定其他可用图片会返回 422 `portrait_owner`。
+- 选用的照片转为当前照片，换下或移除的本人站内照片进入历史。仅有历史照片的成员仍列在 `people?view=images` 中。历史照片删除和恢复都会更新成员版本。原成员已删除或 ID 被重用时，恢复返回 409 `portrait_owner`。
 
 ### 论文预填和重复提醒
 
-管理页编辑论文时读取 `GET /api/v1/admin/content/people` 与 `GET /api/v1/admin/content/publications`。浏览器按成员姓名、英文名配姓和过往已关联署名提示候选，管理员选定后才提交 `personId`。预填和初步查重不会上传 PDF。
+管理页编辑论文时读取 `GET /api/v1/admin/references?for=publication`。浏览器按成员姓名、英文名配姓和过往已关联署名提示候选，管理员选定后才提交 `personId`。预填和初步查重不会上传 PDF。
+
+会议或期刊名称和简称分别使用 `venueName`、`venueShortName`。管理页显示 Conference、Journal、Workshop，传输小写代码。标签用 `tags` 字符串数组，按 Enter 添加，× 移除。已有标签来自关联选项。去除首尾空白后忽略大小写去重，保留首次拼写。管理页和官网在当前列表搜索部分文字，标签下拉按完整标签筛选，均不区分大小写，顺序不变。
+
+选填文字只有空白时存为 null，包含英文名、年月、照片、邮箱、简介、来源、PDF 地址、会议名称及简称和图片说明。没有兴趣、链接或标签时使用空数组。
 
 仅当论文新增或编辑带新 PDF 时，服务器比较本地论文文件、规范化标题、DOI 和 arXiv 编号。编辑时排除本条记录的标题和来源，重新上传本条记录的相同 PDF 仍会提醒。首次发现重复返回 `409`，错误码为 `pdf_duplicate`，`detail` 说明原因和已有论文。此时未提交文件及记录。管理员可返回修改，或核对后用相同表单与文件附加 `confirmDuplicate=true` 重试一次。不得自动确认或保存为默认选项。重试仍需通过权限、安全、版本及文件名检查。
 
@@ -90,14 +106,14 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 |---|---|
 | payload | 必填，上述 JSON 的字符串。上传或恢复资产时可以省略 data.url |
 | file | 单个非空文件，原件最多 10 MiB。和 restoreId 互斥 |
-| restoreId | 回收站项目的 32 位小写十六进制 ID |
+| restoreId | 32 位小写十六进制 ID。编辑成员时只能使用其本人的历史照片 ID，其他资源使用相应的回收站文件 ID |
 | pdfName | 仅限论文，手动保存名。编辑时单独传入表示改名。支持省略 .pdf 后缀 |
 | confirmDuplicate | 可选字符串 `true`，仅用于确认重复后再次上传论文 PDF，必须带 file |
 
 ```js
 const form = new FormData()
 form.set('payload', JSON.stringify({
-  data: {id:'paper-1', title:'Example Paper', year:2026, venue:{shortName:'CCS'},
+  data: {id:'paper-1', title:'Example Paper', year:2026, venueName:null, venueShortName:'CCS', tags:['Privacy'],
          authors:[{name:'A. Chen', personId:'example'}, {name:'External', personId:null}]},
   version:null
 }))
@@ -113,13 +129,21 @@ const response = await fetch('/api/v1/admin/content/publications', {
 - 姓、名、链接名称、论文标题和每位作者的署名均不可只含空白。管理 API、CSV 新增和首次内容转换共用此规则。
 - JPG、JPEG、PNG、WebP 和受限静态 SVG 转为 WebP。单图最多 2500 万像素，头像最长边 1200，其他图片最长边 3200。管理媒体 API 只按 ID 读本地文件，不请求外链。
 - 论文上传省略 pdfName 时按 `年份_会议简称_标题前四个英文或数字词.pdf` 生成，缺简称用论文类型，无有效标题词用 Paper。重名顺延 `_1`、`_2`。手动名称主体限 1–190 个英文字母、数字、下划线、连字符或点，禁止首尾点及连续点。手动重名返回 409 和 suggestion，确认后重新提交。普通编辑请带回原有 pdfPath，设为 null 移除。成员照片同理使用 portrait。
-- `TrashItem` 包含 `{id,kind,name,size,expiresAt}`。其中 kind 是 portraits、groups、images、papers 或 documents。预览接口的路径参数 kind 则是 people、publications、assets 或 trash，ID 对应各自来源。PDF 与旧 SVG 以附件提供。回收站按到期时间倒序，只显示未过期的文件。恢复时提交至目标内容接口，成功后消耗该项目。回收站不恢复数据库记录。
+
+### 回收站与冲突确认
+
+1. 删除需要当前记录版本。删除成员会对每篇关联论文清除相应的 personId，原署名和作者次序不变，受影响论文版本加一。删除论文后成员页的反查结果自动移除该文。内容、关联和审计同一事务提交。
+2. 列表按删除时间排序，`order=desc` 默认最新优先，`asc` 最早优先。可用 `q` 搜索名称（最多 200 个字符），`category` 取 people、publications、images、pdf 或 other。offset 默认 0，limit 默认 25，范围 1–100。条目含 id、kind、category、name、size、deletedAt、deletedBy 和 expiresAt。记录另含 groupPhoto。旧文件的删除人可能为 null。
+3. `GET /api/v1/admin/trash?id=回收ID` 只用于整条记录，返回一项，另含业务 data、原关联论文标题 relatedPapers 及可选的 attachment（image 或 pdf）。`GET /api/v1/admin/media/trash/{id}` 可读取受管主附件或独立文件。媒体只按 ID 读本地文件，PDF 和旧 SVG 以附件返回。
+4. 整条记录使用 `POST /api/v1/admin/trash/{id}/restore`，首次请求体用 `{}`。恢复保留原业务 ID 和创建标记，更新版本，成功后消费回收项目。只恢复仍对应同一成员的作者关联。成员已不存在时保留署名。恢复的论文按重新入库时间排序。原记录 ID 已占用则返回 `409 record_exists`，不覆盖。
+5. 成员恢复遇到署名顺序或关联冲突时，返回 `409 restore_authors_changed`。管理员明确同意后传 `{"confirm":true}`，只跳过冲突论文，其他关联照常恢复。论文 PDF 同名时，返回 `409 pdf_name_taken` 和 suggestion。确认后以 `{"pdfName":"建议名称.pdf"}` 重试。任何失败都不可自动确认。
+6. 单独删除的历史照片通过同一 POST 恢复到原成员的历史列表，必须能核实原成员身份。缺少归属记录的旧版照片返回 `recoverable: false`，只能预览。其他独立文件沿用表单的 restoreId 关联到目标记录。所有回收项保留 30 天，到期立即禁止访问，日常清理由管理进程执行，无永久删除接口。
 
 ### 操作记录和报错
 
 `warnings` 中的容量提示按全部记录计算。操作记录解码达到 24 MiB 或累计达到 100,000 条时，工作台和操作记录页均会提示。筛选条件只影响 `total` 和 `items`。
 
-`offset` 是非负整数。操作记录的 `limit` 默认 100，范围 1–200。actor 为操作者 ID，action 为操作代码，按值精确匹配。start 和 end 为带时区的 ISO 时间，包含起点、不含终点。按插入倒序返回 `{items:[{id,at,actor,action,target,result}],total,offset,warnings}`。total 为本次匹配数量，超出范围时 items 为空。没有网页修改或删除审计接口。
+`offset` 是非负整数。操作记录的 `limit` 默认 100，范围 1–200。actor 为操作者 ID，action 为操作代码，按值精确匹配。start 和 end 为带时区的 ISO 时间，包含起点、不含终点。按插入倒序返回 `{items:[{id,at,actor,action,target,result}],total,offset,warnings}`。total 为本次匹配数量，超出范围时 items 为空。内容操作的 target 使用 `资源/ID|名称摘要`，按第一个竖线拆分。旧记录仍可仅含资源和 ID。删除和恢复分别使用 `content.deleted`、`content.restored`。没有网页修改或删除审计接口。
 
 管理应用错误包括 `detail` 和稳定的 `code`，可附带字段路径数组 `fields` 或建议文件名 `suggestion`。例如 `{"detail":"当前文件名已被使用，请确认建议名称或自行修改","code":"pdf_name_taken","suggestion":"Example_1.pdf","fields":[["pdfName"]]}`。网关错误也可能返回纯文本或 HTML，须检查状态码及 Content-Type。技术详情只复制操作、时间、错误代码、HTTP 状态和 X-Request-ID。
 

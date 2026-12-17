@@ -20,13 +20,13 @@ from lab_backend.content import maintain_media, pdf_fingerprint
 from lab_backend.models import Person, new_metadata
 from lab_backend.store import PendingMedia, Store, exclusive_lock
 from scripts.convert_media import optimize_pdf
-from scripts.maintenance import snapshot, rebuild
+from scripts.maintenance import check_files, restore_static, snapshot, rebuild
 
 ADMIN = '/api/v1/admin/'
 CONTENT = ADMIN + 'content/'
 PAPER = {'id': 'test', 'year': 2026, 'title': 'Secure Communication in Mobile Networks',
-         'venue': {'shortName': 'CCS'}, 'authors': [{'name': 'A. Researcher'}]}
-PERSON = {'id': 'alex', 'givenName': 'Alex', 'familyName': 'Test'}
+         'venueShortName': 'CCS', 'authors': [{'name': 'A. Researcher'}]}
+PERSON = {'id': 'alex', 'givenName': 'Alex', 'familyName': 'Test', 'role':'phd_student'}
 GROUP = {'id': 'group', 'metadata': {'purpose': 'group_photo'}}
 request = base.request
 
@@ -226,19 +226,21 @@ class MediaTests(unittest.TestCase):
         self.with_app(run)
 
     def test_shared_files_trash_restore_and_expiry(self):
+        """通用图片仍允许多条资产引用，个人照另走专用历史。"""
         async def run(app):
             auth = self.auth(app)
-            status, row = await send(app, auth, 'people', PERSON, 'profile.png', image_data())
+            status, row = await send(app, auth, 'assets', {'id':'first'}, 'profile.png', image_data())
             self.assertEqual(status, 201, row)
-            photo = row['data']['portrait']
+            photo = row['data']
             path = self.store.root / 'public' / photo['url'][1:]
             with Image.open(path) as im:
-                self.assertEqual(im.size, (1200,600))
+                self.assertEqual(im.size, (1800,900))
                 self.assertEqual(im.format, 'WEBP')
-            await request(app, CONTENT+'people', method='POST', body={'data': dict(PERSON, id='shared',portrait=photo)}, **auth)
-            for ident in ('alex','shared'):
-                self.assertEqual((await request(app, CONTENT+'people/'+ident+'?version=1',method='DELETE', **auth))[0],200)
-                self.assertEqual(path.exists(), ident=='alex')
+            await request(app, CONTENT+'assets', method='POST', body={'data': dict(photo,id='shared')}, **auth)
+            for ident in ('first','shared'):
+                self.assertEqual((await request(app, CONTENT+'assets/'+ident, method='PUT',
+                    body={'data': dict(photo,id=ident,url='https://example.org/image.jpg'), 'version': 1}, **auth))[0], 200)
+                self.assertEqual(path.exists(), ident=='first')
             _, trash = await request(app, ADMIN+'trash', **auth)
             self.assertEqual(trash['total'], 1)
             item = trash['items'][0]
@@ -248,7 +250,8 @@ class MediaTests(unittest.TestCase):
             self.assertEqual(status, 201, row)
             self.assertEqual((await request(app, ADMIN+'trash', **auth))[1]['items'],[])
             self.assertEqual((await request(public_app(), '/api/v1/public/home'))[1]['assets'][0]['url'],row['data']['url'])
-            await request(app, CONTENT+'assets/group?version=1',method='DELETE', **auth)
+            await request(app, CONTENT+'assets/group', method='PUT',
+                          body={'data': dict(GROUP, url='https://example.org/group.jpg'), 'version': 1}, **auth)
             meta = next((self.store.root/'private/trash').glob('*.json'))
             entry = json.loads(meta.read_text())
             entry['expiresAt'] = (datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat()
@@ -258,6 +261,379 @@ class MediaTests(unittest.TestCase):
             self.assertFalse(meta.with_suffix('').exists())
         self.with_app(run)
 
+    def test_portrait_history_is_private_scoped_and_reversible(self):
+        """同名成员相互隔离，旧版本、通用资产及回收站均不能跨人写入。"""
+        async def run(app):
+            auth = self.auth(app)
+            refs = ADMIN+'references?for=person&personId='
+            path = CONTENT+'people/alex'
+            other = dict(PERSON, id='other')
+            first = dict(PERSON, portrait=None)
+            status, row = await send(app, auth, 'people', first, 'portrait.png', image_data())
+            self.assertEqual(status, 201, row)
+            current = row['data']['portrait']
+            self.assertRegex(current, r'^/assets/portraits/alex/[0-9a-f]{32}\.webp$')
+            file = self.store.root/'public'/current[1:]
+            original = file.read_bytes()
+            with Image.open(file) as im:
+                self.assertEqual(im.size, (1200,600))
+                self.assertEqual(im.format, 'WEBP')
+            for key, data in [('people',dict(other,portrait=current)), ('assets',dict(id='copy',url='.'+current))]:
+                status, err = await request(app, CONTENT+key, method='POST', body={'data':data}, **auth)
+                self.assertEqual((status,err['code']), (422,'portrait_owner'))
+            self.assertEqual((await request(app, CONTENT+'people', method='POST', body={'data':other}, **auth))[0],201)
+            status, row = await send(app, auth, 'people/alex', PERSON, 'second.png', image_data(), version=1)
+            self.assertEqual(status, 200, row)
+            self.assertFalse(file.exists())
+            self.assertEqual((await request(app, ADMIN+'trash', **auth))[1]['total'],0)
+            self.assertEqual((await request(app, refs+'other', **auth))[1]['portraitHistory'],[])
+            item, = (await request(app, refs+'alex', **auth))[1]['portraitHistory']
+            self.assertEqual(set(item), {'id','at'})
+            ident = item['id']
+            preview = ADMIN+'media/people/alex?portraitId='+ident
+            self.assertEqual((await request(app,preview))[0],401)
+            self.assertEqual((await request(app,preview.replace('/alex?', '/other?'), **auth))[0],404)
+            self.assertEqual((await request(app,preview, **auth)), (200,original))
+            self.assertNotIn(ident,json.dumps((await request(public_app(),'/api/v1/public/people'))[1]))
+            before = self.store.read(include_audit=True)
+            self.assertEqual((await send(app,auth,'people/other',other,version=1,restoreId=ident))[0],404)
+            self.assertEqual((await send(app,auth,'people/alex',PERSON,version=1,restoreId=ident))[0],409)
+            remove = {'data':{'removePortraitId':ident},'version':1}
+            self.assertEqual((await request(app,CONTENT+'people/other',method='PUT',body=remove,**auth))[0],404)
+            self.assertEqual((await request(app,path,method='PUT',body=remove,**auth))[0],409)
+            self.assertEqual(self.store.read(include_audit=True), before)
+            status, row = await send(app,auth,'people/alex',PERSON,version=2,restoreId=ident)
+            self.assertEqual(status,200,row)
+            self.assertEqual((self.store.root/'public'/row['data']['portrait'][1:]).read_bytes(),original)
+            self.assertEqual((await request(app,preview,**auth))[0],404)
+            replaced, = (await request(app, refs+'alex', **auth))[1]['portraitHistory']
+            self.assertNotEqual(replaced['id'],ident)
+            remove = {'data':{'removePortraitId':replaced['id']},'version':3}
+            status, removed = await request(app,path,method='PUT',body=remove,**auth)
+            self.assertEqual(status,200,removed)
+            self.assertEqual(removed['data']['portrait'],row['data']['portrait'])
+            self.assertEqual((await request(app,refs+'alex',**auth))[1]['portraitHistory'],[])
+            deleted, = (await request(app,ADMIN+'trash',**auth))[1]['items']
+            self.assertEqual(deleted['kind'],'portraits')
+            self.assertNotIn('owner',deleted)
+            self.assertNotIn('photo',deleted)
+            self.assertEqual((await send(app,auth,'assets',GROUP,restoreId=deleted['id']))[0],422)
+            self.assertEqual((await send(app,auth,'people/other',other,version=1,restoreId=deleted['id']))[0],404)
+            dest = ADMIN+'trash/'+deleted['id']+'/restore'
+            self.assertEqual((await request(app,dest,method='POST',**auth))[0],200)
+            self.assertEqual((await request(app,refs+'alex',**auth))[1]['portraitHistory'],[replaced])
+            self.assertEqual((await request(app,CONTENT+'people?id=alex',**auth))[1]['items'][0]['data']['portrait'],row['data']['portrait'])
+            self.assertEqual((await request(app,path,method='PUT',body=dict(remove,version=5),**auth))[0],200)
+            meta, = (self.store.root/'private/trash').glob('*.json')
+            entry = json.loads(meta.read_text())
+            self.assertEqual((datetime.fromisoformat(entry['expiresAt'])-datetime.fromisoformat(entry['deletedAt'])).days,30)
+            entry['expiresAt'] = (datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat()
+            meta.write_text(json.dumps(entry))
+            self.assertEqual((await request(app,ADMIN+'trash/'+meta.stem+'/restore',method='POST',**auth))[0],404)
+            maintain_media(self.store)
+            self.assertFalse(meta.exists() or meta.with_suffix('').exists())
+        self.with_app(run)
+
+    def test_missing_current_or_damaged_history_does_not_block_member_edit(self):
+        """缺档时允许补图，损坏的历史不作为选项，维护检查仍须报错。"""
+        async def run(app):
+            auth = self.auth(app)
+            web = self.store.root / 'public'
+            private = self.store.admin_path.parent
+            refs = ADMIN+'references?for=person&personId=alex'
+            status, row = await send(app, auth, 'people', PERSON, 'old.png', image_data())
+            self.assertEqual(status, 201, row)
+            (web / 'site.json').write_text('{"siteSettings":{"name":"Synthetic Lab"}}')
+            (web / row['data']['portrait'][1:]).unlink()
+            status, row = await send(app, auth, 'people/alex', PERSON, 'new.png', image_data(), version=1)
+            self.assertEqual(status, 200, row)
+            self.assertEqual((await request(app, refs, **auth))[1]['portraitHistory'], [])
+            self.assertFalse((private / 'upload-journal/pending.json').exists())
+            self.assertEqual((await request(app, CONTENT+'people/alex', method='PUT',
+                                            body={'version':2,'data':PERSON}, **auth))[0], 200)
+            saved, = (private / 'portraits').rglob('*.webp')
+            self.assertTrue(check_files(self.store, web, verify_types=True)['ok'])
+            saved.write_bytes(b'corrupted')
+            self.assertEqual((await request(app, refs, **auth))[1]['portraitHistory'], [])
+            self.assertEqual((await send(app, auth, 'people/alex', PERSON, version=3, restoreId=saved.stem))[0], 404)
+            self.assertTrue(check_files(self.store, web, verify_types=True)['invalidPortraitHistory'])
+            self.assertEqual((await request(app, CONTENT+'people/alex', method='PUT',
+                                            body={'version':3,'data':dict(PERSON,bioMarkdown='Changed')}, **auth))[0], 200)
+        self.with_app(run)
+
+    def test_old_recycled_portrait_without_owner_cannot_be_reassigned(self):
+        """旧回收记录没有创建标记，不能按照片名猜测成员。"""
+        async def run(app):
+            auth = self.auth(app)
+            self.assertEqual((await request(app, CONTENT+'people', method='POST', body={'data':PERSON}, **auth))[0], 201)
+            item = self.store.admin_path.parent / 'trash' / ('e'*32)
+            item.parent.mkdir(exist_ok=True)
+            item.write_bytes(image_data())
+            item.with_suffix('.json').write_text(json.dumps({
+                'id':item.name,'name':'old.png','size':item.stat().st_size,'kind':'portraits',
+                'expiresAt':(datetime.now(timezone.utc)+timedelta(days=1)).isoformat()}))
+            entry, = (await request(app, ADMIN+'trash', **auth))[1]['items']
+            self.assertFalse(entry['recoverable'])
+            self.assertEqual((await request(app, ADMIN+'trash/'+item.name+'/restore', method='POST', **auth))[0], 422)
+            self.assertEqual((await send(app, auth, 'people/alex', PERSON, version=1, restoreId=item.name))[0], 404)
+            self.assertEqual((await send(app, auth, 'assets', GROUP, restoreId=item.name))[0], 422)
+            self.assertTrue(item.exists())
+        self.with_app(run)
+
+    def test_portrait_history_seed_recovery_backup_and_reused_member_id(self):
+        """初始照片的原文件受保护。完整备份带回私人历史，重用成员 ID 无法看到旧照片。"""
+        base.RegressionTests.add_files(self,'people/initial.jpg')
+        web = self.store.root / 'public'
+        (web/'site.json').write_text('{"siteSettings":{"name":"Synthetic Lab"}}')
+        initial = Person(**PERSON,portrait='./assets/people/initial.jpg').model_dump()
+        self.store.change(lambda s:s['people'].append({**initial,**new_metadata()}))
+        async def run(app):
+            auth = self.auth(app)
+            refs = ADMIN+'references?for=person&personId=alex'
+            path = CONTENT+'people/alex'
+            with patch('lab_backend.content.history_change', side_effect=OSError('synthetic interruption')):
+                self.assertEqual((await request(app,path,method='PUT',body={'version':1,'data':PERSON},**auth))[0],503)
+            maintain_media(self.store)
+            maintain_media(self.store)
+            self.assertTrue((web/'assets/people/initial.jpg').is_file())
+            item, = (await request(app,refs,**auth))[1]['portraitHistory']
+            self.assertEqual(set(item), {'id','at'})
+            listing, = (await request(app,CONTENT+'people?view=images',**auth))[1]['items']
+            self.assertIsNone(listing['data']['portrait'])
+            self.assertEqual(listing['data']['historyCount'],1)
+            versions = self.root/'versions'
+            versions.mkdir()
+            bundle = versions/snapshot(self.store,versions)['version']
+            with self.assertRaisesRegex(ValueError, '私有历史照片'):
+                restore_static(bundle/'public.zip', bundle/'database.zip', self.root/'unsafe-public', apply=True)
+            self.assertFalse((self.root/'unsafe-public').exists())
+            target = Store(self.root/'restored')
+            target.root.mkdir()
+            rebuild(target,bundle/'public.zip',bundle/'database.zip',document=bundle/'site.json',apply=True)
+            self.assertFalse((target.root/'public/portraits').exists())
+            self.assertEqual(len(list((target.root/'private/portraits').rglob('*.jpg'))),1)
+            self.assertEqual((await request(app,path+'?version=2',method='DELETE',**auth))[0],200)
+            record, = (await request(app,ADMIN+'trash',**auth))[1]['items']
+            self.assertEqual((await request(app,CONTENT+'people',method='POST',body={'data':PERSON},**auth))[0],201)
+            self.assertEqual((await request(app,refs,**auth))[1]['portraitHistory'],[])
+            self.assertEqual((await request(app,path+'?version=1',method='DELETE',**auth))[0],200)
+            self.assertEqual((await request(app,ADMIN+'trash/'+record['id']+'/restore',method='POST',**auth))[0],200)
+            self.assertEqual((await request(app,refs,**auth))[1]['portraitHistory'],[item])
+            status,row = await send(app,auth,'people/alex',PERSON,version=3,restoreId=item['id'])
+            self.assertEqual(status,200,row)
+            self.assertTrue(row['data']['portrait'].endswith('.jpg'))
+            self.assertTrue(row['data']['portrait'].startswith('/assets/portraits/alex/'))
+            self.assertEqual((await request(app,ADMIN+'media/people/alex',**auth))[1],(web/'assets/people/initial.jpg').read_bytes())
+        self.with_app(run)
+
+    def test_text_only_member_recovers_after_restart_without_uploads(self):
+        """空库可先维护纯文字资料。重启后不依赖内存、静态初始化或回收站列表顺序。"""
+        async def remove(app):
+            auth = self.auth(app)
+            authors = [{'name': 'Original name', 'personId': 'alex'}, {'name': 'External'}]
+            for resource, row in [('people', PERSON), ('publications', dict(PAPER, authors=authors))]:
+                status, _ = await request(app, CONTENT+resource, method='POST', body={'data': row}, **auth)
+                self.assertEqual(status, 201)
+            status, _ = await request(app, CONTENT+'people/alex?version=1', method='DELETE', **auth)
+            self.assertEqual(status, 200)
+            item, = (await request(app, ADMIN+'trash', **auth))[1]['items']
+            return ADMIN+'trash/'+item['id']+'/restore'
+
+        dest = self.with_app(remove)
+
+        async def restore(app):
+            auth = self.auth(app)
+            self.assertEqual((await request(app, dest, method='POST', body={}, **auth))[0], 200)
+            self.assertEqual((await request(app, dest, method='POST', body={}, **auth))[0], 404)
+            person = (await request(public_app(), '/api/v1/public/people/alex'))[1]
+            self.assertEqual(person['publications'][0]['authors'],
+                             [{'name': 'Original name', 'personId': 'alex'}, {'name': 'External', 'personId': None}])
+            self.assertEqual((await request(app, ADMIN+'dashboard', **auth))[1]['counts']['trash'], 0)
+        self.with_app(restore)
+
+    def test_record_conflicts_auth_and_expiration(self):
+        """冲突和未授权尝试不能消费快照或部分恢复成员关系。"""
+        async def run(app):
+            auth = self.auth(app)
+            member = dict(PERSON, bioMarkdown='Only available on detail', publicEmail='test@example.org')
+            self.assertEqual((await send(app, auth, 'people', member, 'photo.png', image_data()))[0], 201)
+            preview = (await request(app, CONTENT+'people?view=images', **auth))[1]['items'][0]
+            self.assertEqual(set(preview['data']), {'id','name','portrait','historyCount'})
+            self.assertEqual(set(preview), {'data','fileSize'})
+            authors = [{'name': 'First'}, {'name': 'Alias', 'personId': 'alex'}]
+            for ident in ['p1', 'p2']:
+                status, _ = await request(app, CONTENT+'publications', method='POST',
+                                          body={'data': dict(PAPER, id=ident, authors=authors)}, **auth)
+                self.assertEqual(status, 201)
+            status, _ = await request(app, CONTENT+'people/alex?version=1', method='DELETE', **auth)
+            self.assertEqual(status, 200)
+            self.assertEqual((await request(public_app(), '/api/v1/public/people'))[1], [])
+            _, trash = await request(app, ADMIN+'trash?category=people&q=ALex&order=asc', **auth)
+            self.assertEqual(trash['total'], 1)
+            item = trash['items'][0]
+            self.assertEqual(item['deletedBy'], self.user['displayName'])
+            self.assertNotIn('data', item)
+            ident = item['id']
+            _, preview = await request(app, ADMIN+'trash?id='+ident, **auth)
+            self.assertEqual(preview['items'][0]['data']['bioMarkdown'], member['bioMarkdown'])
+            self.assertEqual(preview['items'][0]['attachment'], 'image')
+            self.assertEqual((await request(app, ADMIN+'media/trash/'+ident))[0], 401)
+            self.assertEqual((await request(app, ADMIN+'media/trash/'+ident, **auth))[0], 200)
+            self.assertEqual(len(preview['items'][0]['relatedPapers']), 2)
+            dest = ADMIN+'trash/'+ident+'/restore'
+            old = self.store.read(include_audit=True)
+            self.assertEqual((await request(app, dest, method='POST'))[0], 401)
+            self.assertEqual((await request(app, dest, method='POST', token=auth['token']))[0], 403)
+            self.assertEqual((await request(app, dest, method='POST', origin='https://example.org', **auth))[0], 403)
+            self.assertEqual(self.store.read(include_audit=True), old)
+            self.assertEqual((await request(app, CONTENT+'people', method='POST', body={'data': PERSON}, **auth))[0], 201)
+            self.assertEqual((await request(app, dest, method='POST', **auth))[1]['code'], 'record_exists')
+            await request(app, CONTENT+'people/alex?version=1', method='DELETE', **auth)
+            # 另一管理员改了其中一篇，首次恢复必须整体回滚。
+            edited = dict(PAPER, id='p2', authors=[{'name':'Different'}])
+            for version, expected in [(1,409),(2,200)]:
+                status, _ = await request(app, CONTENT+'publications/p2', method='PUT',
+                                          body={'data': edited, 'version': version}, **auth)
+                self.assertEqual(status, expected)
+            before = self.store.read(include_audit=True)
+            status, error = await request(app, dest, method='POST', body={}, **auth)
+            self.assertEqual((status, error['code']), (409,'restore_authors_changed'))
+            self.assertEqual(self.store.read(include_audit=True), before)
+            self.assertEqual((await request(app, dest, method='POST', body={'confirm':True}, **auth))[0], 200)
+            self.assertEqual((await request(app, dest, method='POST', body={}, **auth))[0], 404)
+            after = self.store.read(include_audit=True)
+            self.assertEqual(after['publications'][0]['authors'][1], authors[1])
+            self.assertEqual(after['publications'][1]['authors'], [{'name':'Different','personId':None}])
+            self.assertEqual(after['audit'][-1]['target'], 'people/alex|Alex TEST')
+            self.assertEqual(after['audit'][-1]['action'], 'content.restored')
+            self.assertNotIn(member['publicEmail'], json.dumps(after['audit']))
+            self.assertEqual(len(list((self.store.root / 'public').rglob('*.webp'))), 1)
+            # 即使还未运行每日清理，也不允许查看和恢复过期内容。
+            meta = next((self.store.root/'private/trash/records').glob('*/summary.json'))
+            info = json.loads(meta.read_text())
+            info['expiresAt'] = (datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat()
+            meta.write_text(json.dumps(info))
+            self.assertEqual((await request(app, ADMIN+'trash', **auth))[1]['total'], 0)
+            self.assertEqual((await request(app, ADMIN+'trash/'+info['id']+'/restore', method='POST', **auth))[0], 404)
+            maintain_media(self.store)
+            self.assertFalse(meta.parent.exists())
+        self.with_app(run)
+
+    def test_record_paper_recovery_name_collision_and_missing_member(self):
+        async def run(app):
+            auth = self.auth(app)
+            await request(app, CONTENT+'people', method='POST', body={'data': PERSON}, **auth)
+            data = dict(PAPER, authors=[{'name':'Alex T.', 'personId':'alex'}, {'name':'Other'}])
+            _, paper = await send(app, auth, 'publications', data, 'original.pdf', pdf_data(), pdfName='one')
+            self.assertEqual((await request(app, CONTENT+'publications/test?version=1', method='DELETE', **auth))[0], 200)
+            self.assertEqual((await request(public_app(), '/api/v1/public/people/alex'))[1]['publications'], [])
+            await request(app, CONTENT+'people/alex?version=1', method='DELETE', **auth)
+            self.assertEqual((await request(app, CONTENT+'people', method='POST', body={'data': PERSON}, **auth))[0], 201)
+            status, _ = await send(app, auth, 'publications', dict(PAPER, id='other'), 'other.pdf',
+                                   pdf_data(signed=True), pdfName='one')
+            self.assertEqual(status, 201)
+            files = (await request(app, CONTENT+'publications?view=papers', **auth))[1]['items']
+            self.assertEqual(len(files), 1)
+            self.assertEqual(set(files[0]['data']), {'id','title','pdfPath'})
+            original = self.store.root / 'public' / paper['data']['pdfPath'][1:]
+            keep = original.read_bytes()
+            _, trash = await request(app, ADMIN+'trash?category=publications', **auth)
+            dest = ADMIN+'trash/'+trash['items'][0]['id']+'/restore'
+            status, error = await request(app, dest, method='POST', body={}, **auth)
+            self.assertEqual((status, error['code'], error['suggestion']), (409,'pdf_name_taken','one_1.pdf'))
+            status, result = await request(app, dest, method='POST', body={'pdfName':error['suggestion']}, **auth)
+            self.assertEqual(status, 200, result)
+            self.assertEqual(keep, original.read_bytes())
+            self.assertNotEqual(keep, original.with_name('one_1.pdf').read_bytes())
+            restored = (await request(public_app(), '/api/v1/public/publications'))[1][0]
+            self.assertEqual(restored['id'], 'test')
+            self.assertTrue(restored['pdfPath'].endswith('one_1.pdf'))
+            self.assertEqual(restored['authors'], [{'name':'Alex T.','personId':None}, {'name':'Other','personId':None}])
+        self.with_app(run)
+
+    def test_record_file_and_sql_commit_interruption(self):
+        """提交前失败要撤销文件和审计；提交后中断由同一条日志完成收尾。"""
+        from lab_backend.content import stage_files, reconcile
+        def interrupt_stage(*args):
+            stage_files(*args)
+            raise OSError('synthetic rollback')
+
+        async def run(app):
+            auth = self.auth(app)
+            _, row = await send(app, auth, 'assets', GROUP, 'pic.png', image_data())
+            photo = self.store.root/'public'/row['data']['url'][1:]
+            backup = photo.read_bytes()
+            delete = CONTENT+'assets/group?version=1'
+            before = self.store.read(include_audit=True)
+            with patch('lab_backend.content.stage_files', side_effect=interrupt_stage):
+                self.assertEqual((await request(app, delete, method='DELETE', **auth))[0], 503)
+            self.assertEqual(self.store.read(include_audit=True), before)
+            self.assertEqual(photo.read_bytes(), backup)
+            self.assertEqual((await request(app, ADMIN+'trash', **auth))[1]['total'], 0)
+            private = self.store.admin_path.parent
+            def fail_after_commit(store):
+                if (private/'upload-journal/pending.json').exists():
+                    raise OSError('synthetic interruption')
+                reconcile(store)
+            with patch('lab_backend.content.reconcile', side_effect=fail_after_commit):
+                self.assertEqual((await request(app, delete, method='DELETE', **auth))[0], 503)
+            maintain_media(self.store)
+            self.assertFalse(photo.exists())
+            item = (await request(app, ADMIN+'trash?category=images', **auth))[1]['items'][0]
+            self.assertTrue(item['groupPhoto'])
+            dest = ADMIN+'trash/'+item['id']+'/restore'
+            with patch('lab_backend.content.stage_files', side_effect=interrupt_stage):
+                self.assertEqual((await request(app, dest, method='POST', **auth))[0], 503)
+            self.assertFalse(photo.exists())
+            self.assertFalse(self.store.read(('assets',))['assets'])
+            with patch('lab_backend.content.reconcile', side_effect=fail_after_commit):
+                self.assertEqual((await request(app, dest, method='POST', **auth))[0], 503)
+            maintain_media(self.store)
+            maintain_media(self.store)
+            self.assertEqual(photo.read_bytes(), backup)
+            self.assertEqual((await request(app, ADMIN+'trash', **auth))[1]['total'], 0)
+            self.assertEqual((await request(public_app(), '/api/v1/public/home'))[1]['assets'], [row['data']])
+            self.assertFalse((private/'upload-journal/pending.json').exists())
+        self.with_app(run)
+
+    def test_dashboard_and_scoped_queries(self):
+        async def run(app):
+            auth = self.auth(app)
+            people = [dict(PERSON, role='professor'), dict(PERSON, id='another',
+                role='phd_student', alumniSince='2025-09'), dict(PERSON, id='no-role', role=None)]
+            for p in people:
+                status, _ = await request(app, CONTENT+'people', method='POST', body={'data':dict(p,bioMarkdown='Private long text')}, **auth)
+                self.assertEqual(status, 201 if p['role'] else 422)
+            await send(app, auth, 'assets', GROUP, 'a.png', image_data())
+            await request(app, CONTENT+'assets', method='POST', body={'data':{'id':'link','url':'https://example.org/'}}, **auth)
+            paper = dict(PAPER, authors=[{'personId':'alex','name':'A. T.'},{'name':'External'}])
+            await request(app, CONTENT+'publications', method='POST', body={'data':paper}, **auth)
+            await request(app, CONTENT+'assets/link?version=1', method='DELETE', **auth)
+            status, dash = await request(app, ADMIN+'dashboard', **auth)
+            self.assertEqual(status, 200, dash)
+            self.assertEqual(dash['counts'], dict(members=1,alumni=1,publications=1,images=1,trash=1))
+            self.assertEqual(len(dash['recentActions']), 5)
+            self.assertEqual(dash['recentActions'][0]['targetLabel'], '外部链接 · link')
+            _, refs = await request(app, ADMIN+'references?for=publication', **auth)
+            self.assertEqual(refs['assets'], [])
+            self.assertNotIn('Private long text', json.dumps(refs))
+            self.assertNotIn('External', json.dumps(refs))
+            self.assertEqual(next(p for p in refs['people'] if p['id']=='alex')['aliases'], ['A. T.'])
+            self.assertEqual((await request(app, ADMIN+'references?for=person&personId=another', **auth))[1]['publications'], [])
+            _, refs = await request(app, ADMIN+'references?for=person&personId=alex', **auth)
+            self.assertEqual(refs, {'publications':[{'id':'test','label':PAPER['title']}],
+                                    'people':[], 'assets':[], 'portraitHistory':[]})
+            self.assertEqual((await request(app, ADMIN+'references?for=restore&file=image', **auth))[1]['publications'], [])
+            self.assertEqual((await request(app, CONTENT+'publications?view=papers', **auth))[1]['items'], [])
+            self.assertEqual((await request(app, CONTENT+'people?view=images', **auth))[1]['items'], [])
+            self.assertEqual(len((await request(app, CONTENT+'people?id=alex', **auth))[1]['items']), 1)
+            self.assertEqual((await request(app, CONTENT+'assets?view=other', **auth))[1]['items'], [])
+            item = (await request(app, ADMIN+'trash?category=other', **auth))[1]['items'][0]
+            dest = ADMIN+'trash/'+item['id']+'/restore'
+            self.assertEqual((await request(app, dest, method='POST', body={}, **auth))[0], 200)
+            self.assertEqual((await request(app, CONTENT+'assets?view=other', **auth))[1]['items'][0]['data']['id'], 'link')
+        self.with_app(run)
+
     def test_profile_reuses_member_version_and_shared_asset(self):
         """个人主页和成员表单操作同一条记录。换照片不能删掉资产、覆写并发编辑或破坏论文反查。"""
         async def run(app):
@@ -265,17 +641,20 @@ class MediaTests(unittest.TestCase):
             status, asset = await send(app, auth, 'assets', GROUP, 'group.png', image_data())
             self.assertEqual(status, 201, asset)
             url = asset['data']['url']
-            person = dict(PERSON, title='Professor', interests=['Example'],
-                          memberships=[{'role': 'professor', 'isCurrent': True}])
+            person = dict(PERSON, interests=['Example'],
+                          role='professor')
             status, row = await request(app, CONTENT + 'people', method='POST', body={'data': person}, **auth)
             self.assertEqual(status, 201, row)
             paper = dict(PAPER, authors=[{'personId': 'alex', 'name': 'A. Test'}])
             self.assertEqual((await request(app, CONTENT+'publications', method='POST', body={'data': paper}, **auth))[0], 201)
-            # 资产中的 purpose 不能写进成员照片。在两个入口上都用相同的提交版本。
-            photo = {'url': url, 'metadata': {'alt': 'Profile', 'mimeType': 'image/webp'}}
+            # 禁止新增共用关系。用旧卷中已经存在的共用照片检查兼容性。
+            photo = url
             updated = dict(person, bioMarkdown='**Example** [Link](https://example.org/)', portrait=photo)
             payload = {'version': row['version'], 'data': updated}
             path = CONTENT+'people/alex'
+            status, error = await request(app, path, method='PUT', body=payload, **auth)
+            self.assertEqual((status, error['code']), (422, 'portrait_owner'))
+            self.store.change(lambda s:s['people'][0].update(portrait=Person(**updated).model_dump()['portrait']))
             status, saved = await request(app, path, method='PUT', body=payload, **auth)
             self.assertEqual(status, 200, saved)
             self.assertEqual(saved['data']['publicationIds'], ['test'])
@@ -285,15 +664,16 @@ class MediaTests(unittest.TestCase):
             status, detail = await request(public_app(), '/api/v1/public/people/alex')
             self.assertEqual(status, 200)
             self.assertEqual(detail['person']['bioMarkdown'], updated['bioMarkdown'])
-            self.assertEqual(detail['person']['portrait']['url'], url)
+            self.assertEqual(detail['person']['portrait'], url)
             self.assertEqual(detail['publications'][0]['authors'][0]['personId'], 'alex')
-            updated['portrait'] = {'url': '/assets/pending', 'metadata': {'alt': 'New photo'}}
+            updated['portrait'] = None
             status, saved = await send(app, auth, 'people/alex', updated, 'new.png', image_data(), version=saved['version'])
             self.assertEqual(status, 200, saved)
             portrait = saved['data']['portrait']
-            self.assertTrue(portrait['url'].startswith('/assets/portraits/'))
-            self.assertEqual(portrait['metadata']['alt'], 'New photo')
+            self.assertTrue(portrait.startswith('/assets/portraits/'))
+            self.assertIsInstance(portrait,str)
             self.assertTrue((self.store.root / 'public' / url[1:]).is_file())
+            self.assertEqual((await request(app, ADMIN+'references?for=person&personId=alex', **auth))[1]['portraitHistory'], [])
             self.assertEqual((await request(app, ADMIN+'trash', **auth))[1]['total'], 0)
         self.with_app(run)
 
@@ -313,7 +693,14 @@ class MediaTests(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertEqual(path.is_file(), kept)
                 _, trash = await request(app, ADMIN + 'trash', **auth)
-                self.assertEqual([item['name'] for item in trash['items']], [] if kept else [path.name])
+                self.assertEqual([item['kind'] for item in trash['items']],
+                                 ['publications'] if kept else ['people', 'publications'])
+            for item in trash['items']:
+                status, body = await request(app, ADMIN+'trash/'+item['id']+'/restore', method='POST', body={}, **auth)
+                self.assertEqual(status, 200, body)
+                self.assertTrue(path.is_file())
+            self.assertEqual(list(path.parent.glob('*.pdf')), [path])
+            self.assertEqual(self.store.read(('people',))['people'][0]['links'], person['links'])
         self.with_app(run)
 
     def test_portrait_upload_checks_existing_profile_links_separately(self):
@@ -334,7 +721,7 @@ class MediaTests(unittest.TestCase):
             self.assertEqual((status, result['code']), (422, 'file_missing'))
             self.assertEqual(result['fields'], [['links', 1, 'url']])
             self.assertEqual(self.store.read(include_audit=True), before)
-            self.assertFalse(any(other.parent.glob('portraits/*.webp')))
+            self.assertFalse(any(other.parent.glob('portraits/**/*.webp')))
         self.with_app(run)
 
     def test_unauthorized_uploads_and_session_revocation(self):
@@ -391,19 +778,19 @@ class MediaTests(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 strong_password(bad)
         self.assertEqual(strong_password('Test1234'),'Test1234')
-        old = Person(**PERSON,memberships=[{'role':'faculty'}]).model_dump()
+        old = Person(**dict(PERSON,role='faculty')).model_dump()
         self.store.change(lambda s:s['people'].append({**old,**new_metadata()}))
         async def run(app):
             auth=self.auth(app)
             admin=(await request(app,CONTENT+'people',**auth))[1]['items'][0]
-            self.assertEqual(admin['data']['memberships'][0]['role'],'professor')
-            self.assertEqual(self.public.read(('people',))['people'][0]['memberships'][0]['role'],'professor')
-            self.assertEqual(self.store.read(('people',))['people'][0]['memberships'][0]['role'],'faculty')
-            status,_=await request(app, CONTENT+'people/alex',method='PUT',body={'data':old,'version':1},**auth)
+            self.assertEqual(admin['data']['role'],'professor')
+            self.assertEqual(self.public.read(('people',))['people'][0]['role'],'professor')
+            self.assertEqual(self.store.read(('people',))['people'][0]['role'],'professor')
+            status,_=await request(app, CONTENT+'people/alex',method='PUT',body={'data':dict(old,givenName='Revised'),'version':1},**auth)
             self.assertEqual(status,200)
-            self.assertEqual(self.store.read(('people',))['people'][0]['memberships'][0]['role'],'professor')
+            self.assertEqual(self.store.read(('people',))['people'][0]['role'],'professor')
             status,_=await request(app, CONTENT+'people/alex',method='PUT',
-                body={'data':dict(PERSON,memberships=[{'role':'unknown'}]),'version':2},**auth)
+                body={'data':dict(PERSON,role='unknown'),'version':2},**auth)
             self.assertEqual(status,422)
             self.assertEqual((await request(app,ADMIN+'audit?actor=admin1&action=content.updated',**auth))[1]['total'],1)
             self.assertEqual((await request(app,ADMIN+'audit?start=2099-01-01T00:00:00Z',**auth))[1]['total'],0)
@@ -460,7 +847,7 @@ class MediaTests(unittest.TestCase):
             maintain_media(self.store)
             maintain_media(self.store)
             row = self.store.read(('assets',))['assets'][0]
-            self.assertEqual(row['_version'], 2)
+            self.assertEqual(row['version'], 2)
             self.assertTrue((web / row['url'][1:]).is_file())
             self.assertFalse(old.exists())
             self.assertFalse(journal.exists())
@@ -506,9 +893,9 @@ class MediaTests(unittest.TestCase):
             before = self.store.read(include_audit=True)
             for resource, data in (
                     ('assets', dict(GROUP, url=doc)),
-                    ('people', dict(PERSON, portrait={'url': doc.replace('.pdf', '%2Epdf') + '?v=1'})),
+                    ('people', dict(PERSON, portrait=doc.replace('.pdf', '%2Epdf') + '?v=1')),
                     ('assets', dict(GROUP, url='https://example.org/image.PDF#page=1')),
-                    ('people', dict(PERSON, portrait={'url': '/assets/fake.jpg'})),
+                    ('people', dict(PERSON, portrait='/assets/fake.jpg')),
                     ('publications', dict(PAPER, id='other', pdfPath='/assets/fake.pdf'))):
                 status, error = await request(app, CONTENT+resource, method='POST', body={'data': data}, **auth)
                 self.assertEqual((status, error['code']), (422, 'file_type'))

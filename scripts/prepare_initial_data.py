@@ -102,35 +102,33 @@ def convert(snapshot):
             raise ValueError('來源發布時間無效') from None
         return published_at <= datetime.now(timezone.utc)
 
-    def photo(asset):
-        """照片直接進 portrait，捨棄寬高及舊管理欄位。"""
-        return {'url': asset['url'], 'metadata': {
-            key: asset[key] for key in ('mimeType', 'alt', 'caption', 'credit')}}
-
     assets = {row['id']: row for row in snapshot['assets']}
     if len(assets) != len(snapshot['assets']):
         raise ValueError('來源資產 ID 重複')
     settings = snapshot['siteSettings']
     rows = {key: [] for key in MODELS}
     for asset_id in settings['heroPhotoAssetIds']:
-        item = photo(assets[asset_id])
-        item['metadata']['purpose'] = 'group_photo'
-        rows['assets'].append({'id': asset_id, **item})
+        asset = assets[asset_id]
+        rows['assets'].append({'id': asset_id, 'url': asset['url'], 'metadata': {
+            'mimeType': asset['mimeType'], 'purpose': 'group_photo', 'caption': asset.get('caption')}})
     for person in filter(public, snapshot['people']):
         full_name = person['name'].split(',', 1)[0].strip()
         given, separator, family = full_name.rpartition(' ')
         if not separator or family.casefold() != person['familyName'].casefold():
             raise ValueError('來源姓／名需先人工確認')
         memberships = [{key: role[key] for key in ('role', 'isCurrent')} for role in person['memberships']]
-        if any(role['isCurrent'] for role in memberships) != (person['state'] == 'member'):
+        month = person.get('alumniSince')
+        if (len(memberships) != 1 or person['state'] not in ('member','alumni')
+                or memberships[0]['isCurrent'] is not (person['state'] == 'member')
+                or memberships[0]['isCurrent'] == bool(isinstance(month, str) and month.strip())):
             raise ValueError('來源身份不一致')
         rows['people'].append({
             'id': person['id'], 'familyName': person['familyName'], 'givenName': given,
             'englishName': person.get('englishName', person.get('preferredName')),
-            'title': person['title'] or '', 'alumniSince': person.get('alumniSince'),
-            'portrait': photo(assets[person['portraitAssetId']]) if person['portraitAssetId'] else None,
+            'alumniSince': month,
+            'portrait': assets[person['portraitAssetId']]['url'] if person['portraitAssetId'] else None,
             'bioMarkdown': person['bioMarkdown'] or '', 'interests': person['interests'],
-            'memberships': memberships, 'publicEmail': person['publicEmail'], 'links': person['links'],
+            'role': memberships[0]['role'], 'publicEmail': person['publicEmail'], 'links': person['links'],
         })
     # 公開 API 為入庫倒序，因此 CSV 先放舊項目，維持原首頁順序。
     for paper in filter(public, reversed(snapshot['publications'])):
@@ -138,7 +136,8 @@ def convert(snapshot):
             raise ValueError('來源有未轉換的外部論文／PDF連結')
         rows['publications'].append({
             'id': paper['id'], 'title': paper['title'], 'year': paper['year'], 'type': paper['type'],
-            'venue': {key: paper['venue'][key] or '' for key in ('name', 'shortName')},
+            'venueName': paper['venue']['name'], 'venueShortName': paper['venue']['shortName'],
+            'tags': paper.get('tags', []),
             'authors': [{key: author[key] for key in ('personId', 'name')} for author in paper['authors']],
             'pdfPath': assets[paper['pdfAssetId']]['url'].removeprefix('.') if paper['pdfAssetId'] else None,
             'sourceUrl': paper.get('sourceUrl') or '',
@@ -148,7 +147,7 @@ def convert(snapshot):
     brand_ids = {fixed.get('logoAssetId'), fixed.get('wordmarkAssetId')} - {None}
     site = Site.model_validate({
         'siteSettings': fixed,
-        'assets': [{'id': key, 'url': assets[key]['url'], 'alt': assets[key]['alt']} for key in sorted(brand_ids)],
+        'assets': [{'id': key, 'url': assets[key]['url']} for key in sorted(brand_ids)],
         'opportunities': [{key: row[key] for key in Opportunity.model_fields if key in row}
                           for row in snapshot.get('opportunities', []) if public(row)],
     }).model_dump()

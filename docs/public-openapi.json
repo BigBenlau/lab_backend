@@ -3,7 +3,7 @@
   "info": {
     "title": "Lab Public API",
     "description": "修訂版公開契約：4 個 GET；匿名唯讀 SQLite，儲存即公開，僅供 Docker 內網。",
-    "version": "7.1.0"
+    "version": "8.0.0"
   },
   "servers": [
     {
@@ -17,8 +17,8 @@
         "tags": [
           "public"
         ],
-        "summary": "取得首頁內容",
-        "description": "同一快照回傳全部 group_photo 合照、入庫倒序前三篇論文摘要及論文總數。固定網站文字由前端維護。",
+        "summary": "获取首页合照",
+        "description": "只读取合照，沿用入库顺序。固定网站文字由前端维护。",
         "operationId": "home_api_v1_public_home_get",
         "responses": {
           "200": {
@@ -365,33 +365,6 @@
         ],
         "title": "ApiError"
       },
-      "Asset": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
-            "title": "Id"
-          },
-          "url": {
-            "type": "string",
-            "maxLength": 2048,
-            "minLength": 1,
-            "title": "Url"
-          },
-          "metadata": {
-            "$ref": "#/components/schemas/AssetMetadata"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "id",
-          "url"
-        ],
-        "title": "Asset"
-      },
       "AssetMetadata": {
         "properties": {
           "mimeType": {
@@ -406,12 +379,6 @@
             "title": "Mimetype",
             "default": "image/png"
           },
-          "alt": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Alt",
-            "default": ""
-          },
           "caption": {
             "anyOf": [
               {
@@ -423,12 +390,6 @@
               }
             ],
             "title": "Caption"
-          },
-          "credit": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Credit",
-            "default": ""
           },
           "purpose": {
             "type": "string",
@@ -443,7 +404,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "AssetMetadata",
-        "description": "用途決定是否進首頁相簿；不依檔名或固定 ID 猜測合照。"
+        "description": "图片只有格式、说明和用途。文档或外部链接可另存显示名称和来源。"
       },
       "Author": {
         "properties": {
@@ -475,94 +436,51 @@
         ],
         "title": "Author"
       },
-      "Counts": {
+      "GroupPhoto": {
         "properties": {
-          "publications": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Publications"
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
+            "title": "Id"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Url"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/AssetMetadata"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "publications"
+          "id",
+          "url",
+          "metadata"
         ],
-        "title": "Counts"
+        "title": "GroupPhoto",
+        "description": "公开合照不含非图片的显示名称字段。"
       },
       "Home": {
         "properties": {
           "assets": {
             "items": {
-              "$ref": "#/components/schemas/Asset"
+              "$ref": "#/components/schemas/GroupPhoto"
             },
             "type": "array",
             "title": "Assets"
-          },
-          "recentPublications": {
-            "items": {
-              "$ref": "#/components/schemas/PublicationSummary"
-            },
-            "type": "array",
-            "maxItems": 3,
-            "title": "Recentpublications"
-          },
-          "counts": {
-            "$ref": "#/components/schemas/Counts"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "assets",
-          "recentPublications",
-          "counts"
+          "assets"
         ],
         "title": "Home",
-        "description": "首頁僅提供全部合照、最近三篇摘要及論文總數。"
-      },
-      "ImageMetadata": {
-        "properties": {
-          "mimeType": {
-            "type": "string",
-            "enum": [
-              "image/svg+xml",
-              "image/png",
-              "image/jpeg",
-              "image/webp"
-            ],
-            "title": "Mimetype",
-            "default": "image/png"
-          },
-          "alt": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Alt",
-            "default": ""
-          },
-          "caption": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 50000
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Caption"
-          },
-          "credit": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Credit",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "ImageMetadata",
-        "description": "圖片描述集中為一個物件；寬高由前端 CSS 與圖片本身決定。"
+        "description": "Home 和 News 共用合照，无须读取论文表。"
       },
       "Link": {
         "properties": {
@@ -586,27 +504,6 @@
           "url"
         ],
         "title": "Link"
-      },
-      "Membership": {
-        "properties": {
-          "role": {
-            "type": "string",
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Role"
-          },
-          "isCurrent": {
-            "type": "boolean",
-            "title": "Iscurrent",
-            "default": true
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "role"
-        ],
-        "title": "Membership"
       },
       "PersonDetail": {
         "properties": {
@@ -639,18 +536,6 @@
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
             "title": "Id"
           },
-          "familyName": {
-            "type": "string",
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Familyname"
-          },
-          "givenName": {
-            "type": "string",
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Givenname"
-          },
           "englishName": {
             "anyOf": [
               {
@@ -670,30 +555,38 @@
           },
           "title": {
             "type": "string",
-            "maxLength": 500,
-            "title": "Title"
+            "enum": [
+              "PROFESSOR",
+              "PHD",
+              "MSC",
+              "UNDERGRADUATE",
+              "POSTDOC",
+              "RESEARCH ASSISTANT",
+              "VISITING RESEARCHER"
+            ],
+            "title": "Title",
+            "readOnly": true
           },
           "portrait": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Photo"
+                "type": "string",
+                "maxLength": 2048,
+                "minLength": 1
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Portrait"
           },
-          "bioMarkdown": {
+          "status": {
             "type": "string",
-            "maxLength": 50000,
-            "title": "Biomarkdown"
-          },
-          "memberships": {
-            "items": {
-              "$ref": "#/components/schemas/Membership"
-            },
-            "type": "array",
-            "title": "Memberships"
+            "enum": [
+              "member",
+              "alumni"
+            ],
+            "title": "Status"
           },
           "alumniSince": {
             "anyOf": [
@@ -702,7 +595,7 @@
                 "maxLength": 7,
                 "minLength": 7,
                 "pattern": "^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$",
-                "description": "畢業年月YYYY-MM或null；只有memberships非空且全部isCurrent=false的校友可填，其他必須null。"
+                "description": "毕业或离组年月为 YYYY-MM，不能晚于 UTC+8 当月，null 表示在组。"
               },
               {
                 "type": "null"
@@ -715,38 +608,15 @@
         "type": "object",
         "required": [
           "id",
-          "familyName",
-          "givenName",
           "englishName",
           "name",
           "title",
           "portrait",
-          "bioMarkdown",
-          "memberships",
+          "status",
           "alumniSince"
         ],
         "title": "PersonSummary",
-        "description": "成員目錄只帶名片與簡介；完整履歷、聯絡方式及論文由詳情取得。"
-      },
-      "Photo": {
-        "properties": {
-          "url": {
-            "type": "string",
-            "maxLength": 2048,
-            "minLength": 1,
-            "title": "Url"
-          },
-          "metadata": {
-            "$ref": "#/components/schemas/ImageMetadata"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "url"
-        ],
-        "title": "Photo",
-        "description": "照片直接儲存在 people.portrait；沿用網址＋metadata 的形狀。"
+        "description": "公开名片不包含原始身份、拆分姓名或简介。"
       },
       "PublicPerson": {
         "properties": {
@@ -756,18 +626,6 @@
             "minLength": 1,
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
             "title": "Id"
-          },
-          "familyName": {
-            "type": "string",
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Familyname"
-          },
-          "givenName": {
-            "type": "string",
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Givenname"
           },
           "englishName": {
             "anyOf": [
@@ -788,30 +646,38 @@
           },
           "title": {
             "type": "string",
-            "maxLength": 500,
-            "title": "Title"
+            "enum": [
+              "PROFESSOR",
+              "PHD",
+              "MSC",
+              "UNDERGRADUATE",
+              "POSTDOC",
+              "RESEARCH ASSISTANT",
+              "VISITING RESEARCHER"
+            ],
+            "title": "Title",
+            "readOnly": true
           },
           "portrait": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Photo"
+                "type": "string",
+                "maxLength": 2048,
+                "minLength": 1
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Portrait"
           },
-          "bioMarkdown": {
+          "status": {
             "type": "string",
-            "maxLength": 50000,
-            "title": "Biomarkdown"
-          },
-          "memberships": {
-            "items": {
-              "$ref": "#/components/schemas/Membership"
-            },
-            "type": "array",
-            "title": "Memberships"
+            "enum": [
+              "member",
+              "alumni"
+            ],
+            "title": "Status"
           },
           "alumniSince": {
             "anyOf": [
@@ -820,13 +686,25 @@
                 "maxLength": 7,
                 "minLength": 7,
                 "pattern": "^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$",
-                "description": "畢業年月YYYY-MM或null；只有memberships非空且全部isCurrent=false的校友可填，其他必須null。"
+                "description": "毕业或离组年月为 YYYY-MM，不能晚于 UTC+8 当月，null 表示在组。"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Alumnisince"
+          },
+          "bioMarkdown": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Biomarkdown"
           },
           "interests": {
             "items": {
@@ -860,21 +738,19 @@
         "type": "object",
         "required": [
           "id",
-          "familyName",
-          "givenName",
           "englishName",
           "name",
           "title",
           "portrait",
-          "bioMarkdown",
-          "memberships",
+          "status",
           "alumniSince",
+          "bioMarkdown",
           "interests",
           "publicEmail",
           "links"
         ],
         "title": "PublicPerson",
-        "description": "只增加個人頁實際使用的欄位；論文清單由外層 publications 提供。"
+        "description": "详情附加履历，关联论文由外层 publications 提供。"
       },
       "PublicPublication": {
         "properties": {
@@ -906,8 +782,38 @@
             ],
             "title": "Type"
           },
-          "venue": {
-            "$ref": "#/components/schemas/Venue"
+          "venueName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venuename"
+          },
+          "venueShortName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venueshortname"
+          },
+          "tags": {
+            "items": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Tags"
           },
           "authors": {
             "items": {
@@ -931,8 +837,15 @@
             "title": "Pdfpath"
           },
           "sourceUrl": {
-            "type": "string",
-            "maxLength": 50000,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Sourceurl"
           }
         },
@@ -943,78 +856,15 @@
           "title",
           "year",
           "type",
-          "venue",
+          "venueName",
+          "venueShortName",
+          "tags",
           "authors",
           "pdfPath",
           "sourceUrl"
         ],
         "title": "PublicPublication",
-        "description": "列表與站內論文頁共用，不附加儲存時間或網址別名。"
-      },
-      "PublicationSummary": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
-            "title": "Id"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Title"
-          },
-          "year": {
-            "type": "integer",
-            "maximum": 2200.0,
-            "minimum": 1800.0,
-            "title": "Year"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "conference",
-              "journal",
-              "workshop"
-            ],
-            "title": "Type"
-          },
-          "venue": {
-            "$ref": "#/components/schemas/Venue"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "id",
-          "title",
-          "year",
-          "type",
-          "venue"
-        ],
-        "title": "PublicationSummary",
-        "description": "首頁論文卡片；作者、PDF 與來源連結留給論文列表／詳情。"
-      },
-      "Venue": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 50000,
-            "title": "Name",
-            "default": ""
-          },
-          "shortName": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Shortname",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "Venue"
+        "description": "论文列表和个人页面使用相同的完整论文投影。"
       }
     }
   }

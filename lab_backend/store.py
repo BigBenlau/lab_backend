@@ -4,7 +4,7 @@
 使用 DELETE journal + FULL synchronous，不能改成 WAL 或關閉同步。
 公開入口只開 content.db 的 mode=ro 連線，不載入 admin.db。
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from functools import cache
 from pathlib import Path
 import copy
@@ -17,12 +17,14 @@ import shutil
 import sqlite3
 import time
 
-from .models import ALL_MODELS, FILES, META, MODELS, ROW_LIMITS, empty_state, person_sort_key, public_row, data_only, validate_state
+from pydantic import create_model
+
+from .models import Model, ALL_MODELS, FILES, MEMBER_ROLES, META, MODELS, ROW_LIMITS, empty_state, person_sort_key, public_row, data_only, validate_state
 
 csv.field_size_limit(1_000_000)
 MAX_FILE = 32 * 1024 * 1024
 MAX_REQUEST = 256 * 1024
-DB_VERSION = 10
+DB_VERSION = 11
 APP_ID = 0x4C414231
 TABLES = {key: name.removesuffix('.csv') for key, name in FILES.items()}
 
@@ -40,6 +42,17 @@ class PendingMedia(ValueError):
 def schema_properties(resource):
     """重用固定模型規格；不快取任何資料庫內容。"""
     return ALL_MODELS[resource].model_json_schema()['properties']
+
+
+@cache
+def projection(resource, fields, public=True):
+    """只允许程序指定的业务列，沿用原字段的类型、长度和 URL 校验；缓存模型，不缓存数据。"""
+    models = MODELS if public else ALL_MODELS
+    if resource not in MODELS or not set(fields) <= models[resource].model_fields.keys():
+        raise StoreError('无效的查询字段')
+    selected = {key: models[resource].model_fields[key] for key in fields}
+    return create_model('Projection', __base__=Model, **{
+        key: (field.annotation, field) for key, field in selected.items()})
 
 
 def json_loads(text):
@@ -67,7 +80,7 @@ def columns(resource, private=True):
 
 def field_type(resource, key):
     """把模型規格歸為文字、數字、布林或巢狀 JSON，供兩種編碼共用。"""
-    field = schema_properties(resource).get(key, {'type': 'integer' if key == '_version' else 'string'})
+    field = schema_properties(resource).get(key, {'type': 'integer' if key == 'version' else 'string'})
     variants = field.get('anyOf', [field])
     kind = next((v.get('type', 'object') for v in variants if v.get('type') != 'null'), 'null')
     return kind, any(v.get('type') == 'null' for v in variants)
@@ -187,8 +200,11 @@ def table_schema(resource):
         if kind == 'boolean':
             item += f' CHECK ("{key}" IN (0, 1))'
         # 巢狀 JSON 由 Pydantic 驗證，不依賴系統 SQLite JSON 擴充的安全旗標差異。
-        if resource == 'users' and key == 'role':
-            item += ' CHECK ("role" = \'admin\')'
+        if resource == 'people' and key == 'role':
+            # 七种身份为固定代码，所有输入值仍通过绑定参数写入。
+            item += ' CHECK ("role" IN (' + ', '.join(repr(v) for v in MEMBER_ROLES) + '))'
+        if key == 'version':
+            item += ' CHECK ("version" >= 1)'
         definitions.append(item)
     return ', '.join(definitions)
 
@@ -249,7 +265,7 @@ class Store:
                 conn.execute(f'PRAGMA {schema}.synchronous=FULL')
                 if not initializing and (conn.execute(f'PRAGMA {schema}.user_version').fetchone()[0] != DB_VERSION
                                         or conn.execute(f'PRAGMA {schema}.application_id').fetchone()[0] != APP_ID):
-                    raise StoreError('資料庫版本不符；此 demo 僅支援本版新建資料庫')
+                    raise StoreError('資料庫版本不符，請核對程式版本與資料卷，舊庫須先離線複製升級')
             if not write:
                 conn.execute('PRAGMA query_only=ON')
             conn.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
@@ -277,9 +293,10 @@ class Store:
         schema = 'content' if resource in MODELS and not self.public else 'main'
         return f'{schema}."{TABLES[resource]}"'
 
-    def read_rows(self, conn, resource, *, suffix='', parameters=()):
+    def read_rows(self, conn, resource, *, suffix='', parameters=(), fields=None):
         """解碼並驗證儲存模型；公開投影另以白名單隱藏操作者。"""
-        names = list(ALL_MODELS[resource].model_fields) if self.public else columns(resource)
+        model = projection(resource, fields, self.public) if fields else ALL_MODELS[resource]
+        names = list(model.model_fields) if fields or self.public else columns(resource)
         selection = ', '.join(f'"{k}"' for k in names)
         rows, size = [], 0
         for raw in conn.execute(f'SELECT {selection} FROM {self.table(resource)} {suffix}', parameters):
@@ -293,7 +310,7 @@ class Store:
                         if value not in (0, 1):
                             raise ValueError('布林欄位損壞')
                         row[key] = bool(value)
-                ALL_MODELS[resource].model_validate({k: v for k, v in row.items() if k not in META})
+                model.model_validate({k: v for k, v in row.items() if k in model.model_fields})
             except (ValueError, TypeError) as exc:
                 raise StoreError('資料欄位損壞') from exc
             size += json_size(row)
@@ -326,17 +343,25 @@ class Store:
                 state = {key: [public_row(key, row) for row in (reversed(state[key]) if key == 'publications' else state[key])] for key in wanted}
             return state
 
-    def insert_rows(self, conn, resource, rows, *, update=False):
+    def insert_rows(self, conn, resource, rows, *, update=False, rowids=None):
         """僅綁定資料值；既有內容用 UPSERT 保留行順序，審計只能新增。"""
         names = columns(resource)
         fields = ', '.join(f'"{k}"' for k in names)
-        sql = f'INSERT INTO {self.table(resource)} ({fields}) VALUES ({", ".join("?" for _ in names)})'
+        # 离线升级按原 rowid 插入，保留删除后的间隔和论文顺序。日常写入由 SQLite 分配。
+        if rowids is not None:
+            if len(rowids) != len(rows) or update:
+                raise StoreError('升级行序不匹配')
+            fields = 'rowid, ' + fields
+        params = ', '.join('?' for _ in range(len(names) + int(rowids is not None)))
+        sql = f'INSERT INTO {self.table(resource)} ({fields}) VALUES ({params})'
         if update:
             key = 'id'
             sql += f' ON CONFLICT ("{key}") DO UPDATE SET ' + ', '.join(f'"{k}"=excluded."{k}"' for k in names if k != key)
-        for data in rows:
+        for position, data in enumerate(rows):
             values = [json.dumps(data[k], ensure_ascii=False, allow_nan=False, separators=(',', ':'))
                       if isinstance(data[k], (dict, list)) else data[k] for k in names]
+            if rowids is not None:
+                values.insert(0, rowids[position])
             conn.execute(sql, values)
 
     def save_changes(self, conn, state, before):
@@ -402,11 +427,11 @@ class Store:
         """).fetchone()[0] + count * overhead
         return count, size if size >= threshold else None
 
-    def read_audit(self, offset=0, limit=100, actor=None, action=None, start=None, end=None):
+    def read_audit(self, offset=0, limit=100, actor=None, action=None, start=None, end=None, *, connection=None):
         """資料庫只取所需審計頁；累積量是警示，不是停止登入的硬上限。"""
         if self.public or offset < 0 or not 1 <= limit <= 200:
             raise StoreError('不允許的審計查詢')
-        with self.connection(content=False) as conn:
+        with nullcontext(connection) if connection is not None else self.connection(content=False) as conn:
             # 日期使用含时区的半开区间，确保和管理员看到的本地日期一致。
             filters = [('actor=?', actor), ('action=?', action),
                        ('julianday(at)>=julianday(?)', start.isoformat() if start else None),
@@ -477,9 +502,9 @@ class Store:
                 raise StoreError('資料目錄非空，拒絕覆寫')
             marker = pending / 'format'
             if not any(pending.iterdir()):
-                write_new(marker, b'lab-init-10')
+                write_new(marker, b'lab-init-11')
                 sync_dir(pending)
-            if not marker.is_file() or read_file(marker) != 'lab-init-10':
+            if not marker.is_file() or read_file(marker) != 'lab-init-11':
                 raise StoreError('無法辨識初始化暫存區，保留原檔')
             if not ready.exists():
                 if names - {pending.name}:

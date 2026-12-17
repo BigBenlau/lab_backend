@@ -5,6 +5,7 @@
 | 現在要做的事 | 從哪裡開始 |
 |---|---|
 | 已有 HTTPS 网站，先部署个人站再修改 DNS | [接入 www.ye.wang](#personal-site) |
+| SQLite10 升級、預覽、確認身份或退回舊版 | [複製升級至 SQLite11](#upgrade11) |
 | 已部署的 SAS 套用完整更新（可停機） | [更新程式、檢查入口、啟用每月備份](#update) |
 | 编辑成员简介，管理照片、论文 PDF 和回收站 | [后台内容与文件管理](#media) |
 | 確認備份可用，繼續對外服務 | [恢復演練](#verify) |
@@ -19,11 +20,9 @@
 
 ## 1. 現有正式站用 git pull 更新
 
-適用於已運行 HTTPS、使用 SQLite10 的 SAS。依序執行，每段成功才繼續。管理后台 v3 需要同时更新 API 和 gateway 镜像，网关负责新的上传上限及管理页。SQLite10 无需迁移，沿用现有账号和两条 cron。不要重建数据卷或重复导入。gateway 會打包 Git 已追蹤的官網版本。帳戶、網站內容及實體檔案沿用目前資料卷。先確認有可恢復的備份或 SAS 磁碟快照。
+先確認執行中的資料庫格式。**SQLite10 主機完成 1.1 後，直接依下方的複製升級步驟操作**。1.2 至 1.4 只適用於已是 SQLite11 的同版更新。更新 API 和 gateway 前保留舊程式、資料卷及可恢復的備份。更新時不用 init、seed 或重匯 CSV。
 
 ### 1.1 拉取已發布的 main
-
-本版取消按英文名指定校友职衔。更新前在“成员与校友”核对需要显示的职衔，空值会继续留空。代码不会自动修改生产数据。按下文同时更新两个镜像和主机上的 `lab-tls`。原有两条 cron 的时间不变。
 
 **生产 SAS** 上用平常维护这份 Git 工作目录的账号执行。先确认所需提交已经发布到远端 `main`。若有本机修改或分支分歧，先处理再更新。记下拉取前的提交号，供需要时退回。仅接入个人站时，完成本节后转到[个人站切换](#personal-site)。
 
@@ -45,6 +44,94 @@ git rev-parse --short HEAD
 )
 ```
 
+<a id="upgrade11"></a>
+
+### SQLite10 複製升級至 SQLite11
+
+下列為正式維護指令，先排定停機時間。只在使用本機 Docker local volume 的原 Linux 主機執行。SQLite10 和 SQLite11 都是本專案的資料格式編號。避開備份及續期時段，暫停編輯，記錄原本是否啟用 watch。確認保留舊版原始碼、映像及足夠空間，預留完整新卷、一份備份及一份還原演練所需容量。以下使用同一個 root shell。每一步成功才繼續。
+
+**1．保留運行中的兩份映像，單獨建立新版。** 不覆寫現有 demo。首次設定時從運行中的容器取 image ID。若 sqlite10 標籤已存在，先核對其 ID，工具範例會拒絕覆寫不同映像。另將舊映像存到受保護的異地備份。
+
+```sh
+cd -- "$(cat /var/lib/lab-tls/project)"
+(
+  set -eu
+  sh deploy/lab.sh check-web
+  sh deploy/lab.sh config --quiet
+  live=$(sh deploy/lab.sh ps -q admin-api)
+  selected=lab-backend_lab_data
+  if [ -f secrets/active-volume ]; then selected=$(cat secrets/active-volume); fi
+  test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$live")" = "${selected%@*}"
+  for pair in admin-api:lab-api gateway:lab-gateway; do
+    image=$(docker inspect -f '{{.Image}}' "$(sh deploy/lab.sh ps -q "${pair%:*}")")
+    tag="${pair#*:}:sqlite10"
+    if docker image inspect "$tag" >/dev/null 2>&1; then
+      test "$(docker image inspect -f '{{.Id}}' "$tag")" = "$image"
+    else
+      docker image tag "$image" "$tag"
+    fi
+  done
+  docker build -f deploy/Dockerfile -t lab-api:sqlite11 .
+  docker build -f deploy/Dockerfile.gateway -t lab-gateway:sqlite11 .
+  install -o root -g root -m 0700 deploy/backup.sh /usr/local/sbin/lab-backup
+  install -o root -g root -m 0700 deploy/tls.sh /usr/local/sbin/lab-tls
+)
+```
+
+**2．停止服務，保存舊版備份並預覽。** 舊版備份會更新卷內狀態檔，須在綁定整卷指紋的預覽之前完成。先核對舊版 demo 仍指向剛保留的映像。若曾重新建置 demo，使用原來的版本執行舊庫備份。月備份沒有回收站。另做一份離線整卷或 SAS 磁碟快照，保留 private、content 和 public 三個目錄。舊版三件組驗證和完整卷備份皆成功後才套用升級。
+
+```sh
+sh deploy/lab.sh stop tools gateway admin-api public-api
+/usr/local/sbin/lab-backup run
+# 输入刚才输出的旧版 version
+read -r OLD_VERSION
+/usr/local/sbin/lab-backup verify10 "$OLD_VERSION"
+REVIEW=review01
+/usr/local/sbin/lab-backup preview11 "$REVIEW"
+```
+
+預覽以唯讀方式掛載原卷，等同執行 `python scripts/upgrade_sqlite.py /source --review /versions/upgrade-review01.json`。只新增專案下的 `versions/upgrade-review01.json`。檔案限 UID 10001 與 root 存取，勿記錄姓名、清單內容或密碼雜湊。空清單也要保留到套用。覆核期間勿啟動服務、執行備份或改動原卷。來源或備份狀態變動時，換一個 REVIEW 編號重新預覽。
+
+**3．逐項核對。** `reviewCount` 涵蓋缺少、多重或未知身份、日期與舊狀態衝突、缺年月的舊校友及未來年月。`people/成員ID` 是現有成員，`trash/回收ID` 是已刪除記錄，不能按同名或重用的 ID 推斷。只改各項的 `selection`，保留其餘內容、擁有者和權限。範例如下。
+
+```json
+{"role":"phd_student","alumniSince":"2025-06"}
+```
+
+依[七種身份](DATABASE.md#成员身份和账号规则)選一種代碼，舊 `faculty` 自動轉為 `professor`。在組填 `{"role":"phd_student","alumniSince":null}`。舊身份全部為 `isCurrent=false` 時必須補齊真實年月。日期為 YYYY-MM，年份從 0001 起，月份 01–12，限實驗室 UTC+8 當月或以前。若原值在未來，核實真實離組月份後在 selection 更正。無法確認時保留原卷，不套用。勿猜測年月或更改原卷。若跨月導致待核項目改變，以新編號重新預覽再確認。任一項未確認、年月衝突、存在 journal、待恢復檔案操作或檔案損壞皆停止。用舊程式在原路徑恢復，不能手刪日誌。
+
+```sh
+chown 10001:10001 "versions/upgrade-$REVIEW.json"
+chmod 0600 "versions/upgrade-$REVIEW.json"
+/usr/local/sbin/lab-backup upgrade11 "$REVIEW"
+```
+
+**4．檢查副本及演練結果。** 只有 `upgrade11` 會建立新卷並執行 `--target /data --versions /versions --apply`。先完整複製並比對每個檔案的 SHA256，保留卷內硬連結及原有回收期限。接著在副本重建三張內容表及 users，移除職銜、身份陣列和帳戶角色。帳戶須原本為 admin，合併版本取原 version 與 authVersion 的較大值。成員照片改存地址，歷史及回收資料同步精簡，論文拆分會議欄位並以空陣列初始化標籤。再核對兩庫版本、五表結構、兩次 integrity_check、rowid、原記錄、帳戶、關聯及容量。有資料時增加一筆升級審計。完整備份由 LABSQL11 的 database.zip、site.json、public.zip 組成，還原演練會在新卷內建立隔離的暫存庫。未安裝站點的全空庫只驗證資料庫備份，不能切換。
+
+工具先在副本寫入切換驗證記錄，最後才將 content 目錄移到新卷根目錄。記錄 `volume=` 後的名稱。此行僅代表已建卷，必須等命令成功、`applied` 為 true、`version` 有值才繼續。若程式中斷、容量不足或驗證失敗，保留現場，切勿啟用該卷或在其上重跑。指標尚未改動時可依舊程式用 `sh deploy/lab.sh up -d --no-build --wait public-api admin-api gateway` 恢復原站。重試使用新的空卷。
+
+**5．明確切換程式和資料。** 輸入上一步的新卷名。升級切換須使用 activate11。
+
+```sh
+read -r NEW_VOLUME
+/usr/local/sbin/lab-backup activate11 "$NEW_VOLUME"
+sh deploy/lab.sh ps
+sh deploy/lab.sh admin-info
+sh deploy/lab.sh maintenance check-files /data/public
+```
+
+切換前工具以 `--verify` 重新核對新舊卷指紋、三件組 SHA256 及私有驗證記錄。通過後才以一次 rename 寫入 `secrets/active-volume`，格式為 `卷名@sqlite11`，同時指定 API、維護工具與 gateway 的映像標籤。原卷名記在 `secrets/sqlite10-volume`。Nginx 或任一 API 就緒失敗會嘗試自動切回 `原卷名@sqlite10`。核對登入、姓名、七種身份、歷史照片、回收站、合照說明、論文及第 1.5 節入口。先前有監測則以 `sh deploy/lab.sh watch` 恢復。正式驗收前維持停寫。
+
+**6．需要退回時**，若新版已接受編輯，先停止編輯並另存新版完整備份。原卷不含切換後的修改。執行以下命令並再次核對服務、入口及監測。若斷電中斷切換，先核對指標與實際掛載，使用相符映像，勿以舊碼開啟新卷。
+
+```sh
+/usr/local/sbin/lab-backup rollback10 "$(cat secrets/sqlite10-volume)"
+sh deploy/lab.sh ps
+sh deploy/lab.sh maintenance check-files /data/public
+```
+
+保留兩套映像和原卷。即使已切換到 SQLite11，仍可用 `lab-backup verify10 舊版本` 及 `lab-backup rebuild10 舊版本` 透過 sqlite10 映像演練或重建 LABSQL10 到另一個新卷。如需啟用重建的舊版卷，先回退至 SQLite10，再按第 3 節作同版切換。新版日常工具拒絕直接讀取舊庫或舊備份。
+
 ### 1.2 第 3 步（上） 在舊站運行時建置新版
 
 完成 SAS 上的 `git pull --ff-only origin main` 後，執行 `sudo -i`，再貼下面的命令。第 3、4 步都用同一個 SAS root 終端。先用 `ps` 確認原站三個容器正在運行，再對照兩份端口輸出。80 可以空閒或由本專案 gateway 佔用；如果是其他容器或主機 Nginx，先釐清它服務哪個網站，再安排釋放端口。
@@ -56,7 +143,7 @@ ss -ltnp 'sport = :80'
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
 ```
 
-下面这组命令先核对线上管理 API 的数据卷，再构建两个镜像。两个 API 共用 `lab-api:demo`。`lab-gateway:demo` 包含三个前端和 Nginx 配置。`check-config` 用现有证书检查新配置。成功后再安装续期和备份命令，此时原站仍在服务。
+下面这组命令先核对线上管理 API 的数据卷，再构建两个镜像。两个 API 共用 lab-api 映像。版本标签按私有指针选择，默认 demo。lab-gateway 包含三个前端和 Nginx 配置。`check-config` 用现有证书检查新配置。成功后再安装续期和备份命令，此时原站仍在服务。
 
 构建 `gateway` 的 PDF 读取器层时需能访问 `registry.npmjs.org`。构建流程核对下载包的 SHA256，校验失败时保留原站并检查下载来源。主机无需安装 Node.js。论文预填和重复上传确认需要一起更新 `gateway` 和 `admin-api`，按本节更新两个镜像即可。切换时网页入口会短暂中断，数据库、数据卷和定时任务保持原样。
 
@@ -66,7 +153,7 @@ docker ps --format 'table {{.Names}}\t{{.Ports}}'
   selected=lab-backend_lab_data
   if [ -f secrets/active-volume ]; then selected=$(cat secrets/active-volume); fi
   live=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$(sh deploy/lab.sh ps -q admin-api)")
-  [ "$live" = "$selected" ] || { echo '請核對線上資料卷' >&2; exit 1; }
+  [ "$live" = "${selected%@*}" ] || { echo '請核對線上資料卷' >&2; exit 1; }
   sh deploy/lab.sh check-web
   sh deploy/lab.sh config --quiet
   sh deploy/lab.sh build public-api gateway
@@ -205,7 +292,7 @@ journalctl -t lab-backup --since '35 days ago' --no-pager
 
 預期 cron 為 `active`。憑證每天 00:00、06:00、12:00、18:00 檢查，每月 1 日 02:30 按主機時區產生新備份。`crontab -l` 顯示已儲存的排程；要確認自動執行，請在下一個排程時間後查看同時段的日誌，月備份再核對 `./versions/` 出現的新版本。按[第 2 節](#backup)將同一版本的三個檔案複製到異地。
 
-**若更新失敗**，先在 SAS 執行 `sh deploy/lab.sh logs --tail 80 gateway public-api admin-api`。若要退回程式，可在開發端依 1.1 記下的提交號找出需要撤回的變更，將修正提交推送到 `main`，再依 1.1、1.2、1.4 拉取和部署修正版。若要回復某次備份的內容，再使用[資料恢復流程](#recover)。
+**若更新失敗**，先查 `sh deploy/lab.sh logs --tail 80 gateway public-api admin-api`。跨版回退請依[升級第 6 步](#upgrade11)操作，同版資料恢復請依[第 3 節](#recover)操作。
 
 <a id="backup"></a>
 
@@ -216,8 +303,8 @@ journalctl -t lab-backup --since '35 days ago' --no-pager
 | 一個版本內的檔案 | 可恢復的內容 |
 |---|---|
 | `site.json` | 可閱讀的 UTF-8 整站內容。包含固定設定及三類業務資料，保留 ID、作者關聯、論文入庫順序與檔案路徑。含成員資料，請私下保存。 |
-| `public.zip` | 照片、品牌图、PDF、固定设置、后台文件清单及逐文件校验值。静态原件合计最多 10 GiB。不打包私有回收站和暂存文件，外部链接只保留网址。 |
-| `database.zip` | 免密碼的 SQLite10 邏輯備份，保存五張表，包含管理帳戶、密碼雜湊、編輯版本及審計。可讀取壓縮檔的人也可讀取其中資料，請限制存取。 |
+| `public.zip` | 照片、品牌图、PDF、固定设置、后台文件清单及逐文件校验值。还包含成员的私有历史照片，必须保密并使用完整配对恢复。静态原件合计最多 10 GiB。不打包私有回收站和暂存文件，外部链接只保留网址。 |
+| `database.zip` | 免密碼的 SQLite11 邏輯備份，保存五張表，包含管理帳戶、密碼雜湊、編輯版本及審計。可讀取壓縮檔的人也可讀取其中資料，請限制存取。 |
 
 **快照遇到上传占锁时**，容器每隔最多 250 毫秒重试一次，累计等待最多 10 秒。超时会返回失败，保留上次成功时间和两份文件的配对状态。`sh deploy/lab.sh maintenance monitor` 会报告 `BACKUP_FAILED_OR_MISSING`，其中 `kind` 是 `snapshot`。确认上传结束且没有待恢复的文件操作后，手动运行 `/usr/local/sbin/lab-backup run`。成功后再查监测结果。无需添加排程或改动 `versions/`。
 
@@ -225,7 +312,7 @@ journalctl -t lab-backup --since '35 days ago' --no-pager
 
 在 SAS 專案根目錄執行 `sudo ls -lt ./versions/` 可查看已有版本。每次的完整目錄是 `./versions/<版本>/`，維護容器執行備份時將它的父目錄掛載為 `/versions`。根 `.gitignore` 排除整個 `/versions/`，兩個映像的建置白名單也排除它。只有備份／恢復工具掛載這些檔案。重新取得專案或清理工作目錄時要保留這個資料夾；`git clean -fdx` 會刪除被忽略的備份。
 
-**已上線，只更新備份工具。** 在包含專案內備份路徑的版本發布到 GitHub 後，先以原部署帳戶在專案目錄執行 `git pull --ff-only origin main`；再於 SAS 的 root 終端執行下面的命令。維護容器會使用新建置的共用 Python 映像。本次可以保持三個網站服務容器運行。
+**已上線，只更新備份工具。** 本段限 SQLite11 同版更新。在包含專案內備份路徑的版本發布到 GitHub 後，先以原部署帳戶在專案目錄執行 `git pull --ff-only origin main`；再於 SAS 的 root 終端執行下面的命令。維護容器會使用新建置的共用 Python 映像。本次可以保持三個網站服務容器運行。
 
 ```sh
 cd -- "$(cat /var/lib/lab-tls/project)"
@@ -317,7 +404,8 @@ sh deploy/lab.sh maintenance check-files /data/public
 ```sh
 cd -- "$(cat /var/lib/lab-tls/project)"
 PREVIOUS=$(cat secrets/previous-volume)
-/usr/local/sbin/lab-backup activate "$PREVIOUS"
+# 同一格式才可执行，跨版本回退见第 1 节
+/usr/local/sbin/lab-backup activate "${PREVIOUS%@*}"
 ```
 
 **原主機已遺失**。新 SAS 先按下節安裝 Docker、取回相容程式版本、建映像和配置憑證；取回完整版本並安裝兩個主機工具。只有舊加密版本才需取回原備份密碼。在新主機做第 1、2 步。首次啟動前，將已驗證卷名寫進 `secrets/active-volume`（root、0600），再 `sh deploy/lab.sh up -d --wait public-api admin-api gateway`。此時沒有舊站可退回，跳過首次 `init` 和 `seed`。最後重設兩條 root cron、核對外部連線，並作一次新備份。TLS／ACME 材料（`/var/lib/lab-tls/`、兩個 TLS 目錄）與程式發布版本另行私密備份；若新機沿用同一 IP 且兩處已安裝有效 PEM，可在資料卷備妥後啟動 gateway，再執行 `lab-tls renew`。若公網 IP 已變，先更新 DNS 及私有 `ip` 設定；將舊 PEM 留在私人備份，讓新機的兩個 TLS 安裝目錄為空，於 gateway 啟動前執行 `lab-tls issue`。
@@ -331,12 +419,16 @@ PREVIOUS=$(cat secrets/previous-volume)
 ```sh
 cd -- "$(cat /var/lib/lab-tls/project)"
 INPUT="$PWD/versions/.recovery-input"
+IMAGE=lab-api:demo
+if [ -f secrets/active-volume ]; then
+    case "$(cat secrets/active-volume)" in *@sqlite11) IMAGE=lab-api:sqlite11;; *@sqlite10) IMAGE=lab-api:sqlite10;; esac
+fi
 TARGET=lab-restore-$(cat /proc/sys/kernel/random/uuid)
 docker volume create "$TARGET"
 recover_tool() {
     docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
       --user 10001:10001 -e LAB_STORAGE=/data --mount "type=volume,src=$TARGET,dst=/data" \
-      --mount "type=bind,src=$INPUT,dst=/input,readonly" lab-api:demo python scripts/maintenance.py "$@"
+      --mount "type=bind,src=$INPUT,dst=/input,readonly" "$IMAGE" python scripts/maintenance.py "$@"
 }
 ```
 
@@ -346,12 +438,13 @@ recover_tool() {
 recover_tool rebuild-site /input/site.json /input
 recover_tool rebuild-site /input/site.json /input --apply
 docker run --rm -it --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --user 10001:10001 -e LAB_STORAGE=/data -v "$TARGET:/data" lab-api:demo python -m lab_backend.cli create-admin
+  --user 10001:10001 -e LAB_STORAGE=/data -v "$TARGET:/data" "$IMAGE" python -m lab_backend.cli create-admin
 ```
 
-- **舊版 LABSQL10 配對**。把同次備份的加密資料庫和靜態 ZIP 分別命名為 `database.enc`、`public.zip`。用當時的密碼檔作 stdin；兩步都會重查配對。成功後按第 3 步切換。
+- **舊版 LABSQL10 配對**。必須使用已保留的舊映像，只能在 SQLite10 程式下切換。把同次備份的加密資料庫和靜態 ZIP 分別命名為 `database.enc`、`public.zip`。用當時的密碼檔作 stdin；兩步都會重查配對。成功後按第 3 步切換。
 
 ```sh
+IMAGE=lab-api:sqlite10
 recover_tool rebuild /input/public.zip /input/database.enc < /var/lib/lab-tls/backup-password
 recover_tool rebuild /input/public.zip /input/database.enc --apply < /var/lib/lab-tls/backup-password
 ```
@@ -585,32 +678,42 @@ sh deploy/lab.sh http admin-info
 
 ## 7. 后台内容与文件管理
 
-**登录和密码**　按住输入框右侧的眼睛查看密码，松开恢复遮挡。键盘用户可将焦点移到眼睛按钮，按住空格或回车查看。账号或密码错误时，表单只显示红字，保留账号并清空密码。
+本次公开响应和管理请求均有调整。SQLite10 须先按[复制升级步骤](#upgrade11)准备新卷，切换 gateway、public-api 和 admin-api。SQLite11 同版更新沿用既有卷。无需重新初始化或增加 cron。更新后刷新旧标签页，再登录管理后台。此前已经彻底删除的业务记录无法由本版补建快照。
+
+**登录和密码**　每个账号同时只能保持一次登录，新登录成功会撤销旧会话。闲置 30 分钟或登录满 8 小时须重新登录。后台轮询不会延长闲置期限。按住输入框右侧的眼睛查看密码，松开恢复遮挡。键盘用户可将焦点移到眼睛按钮，按住空格或回车查看。账号或密码错误时，表单只显示红字，保留账号并清空密码。
 
 **技术故障**　右上角提示在倒计时 20 秒后自动关闭，也可随时点击 × 关闭。底部横条随时间缩短，剩余 10 秒时变为金黄色，最后 3 秒为红色。颜色只表示剩余时间。
 
 手机上展开“技术详情”即可暂停，收起后继续。鼠标悬停、用 Tab 键进入提示框或切到其他浏览器标签页也会暂停。暂停时横条保持原色和长度，所有暂停条件解除后从剩余时间继续。需要排查时，点击“复制详情”，将诊断信息交给维护人员。无需提供账号密码或 Cookie。
 
-**成员与校友**　找到成员后点击“编辑”，可同时修改基本信息、身份、简介和照片。“个人介绍”支持加粗、列表、链接和即时预览。“编辑原文”可直接修改 Markdown。“个人照片”可选用资源库图片或上传新照片。
+**成员与校友**　找到成员后点击“编辑”，可同时修改基本信息、身份、简介和照片。“个人介绍”支持加粗、列表、链接和即时预览。“编辑原文”可直接修改 Markdown。“个人照片”可上传新照片或从本人的历史照片中选择。单独管理旧照片时进入“资产管理 → 图片 → 成员照片 → 历史照片”。
 
-“导入单人资料”可读取不超过 252 KiB 的单人 JSON 文件。浏览器仅载入 `bioMarkdown` 和可选的 `portrait`，请勿选择整站备份。核对预览后点击“保存”，再到官网成员页确认。若出现版本冲突，请先复制未保存的文字，再重新读取成员资料并核对差异。
+点击缩略图后保存，即可换回旧照。“移除照片”会清空官网当前照片。换下或移除的本人站内照片长期保留，只有在资产页点击“删除照片”才进入 30 天回收期。删除整名成员时，历史照片会随成员进入回收站。旧共用图片、外链、缺失文件和无法确定归属的旧照片不会自动加入个人历史，初始化原件仍受保护。
+
+每人必须选择一个中英文对照身份。毕业或离组时填入真实年月，上限为服务器 UTC+8 当月。点击“清空”并保存后恢复为在组。页面不接受未来年月。官网以身份英文显示，校友不附加 ALUMNUS。姓氏输入后自动大写，英文名可留空，官网示例为 Ben Chon Kit LAO。所有图片均取消替代文字。个人照片只保存路径或已有网址，合照与一般图片可填写说明。所有图片不保留来源。图片列表优先显示说明，缺少说明时显示类别与 ID。PDF 和外链仍有显示名称、说明与来源。
+
+“导入单人资料”可读取不超过 252 KiB 的单人 JSON 文件。浏览器只载入 `bioMarkdown`，照片保持原样，请勿选择整站备份。核对预览后点击“保存”，再到官网成员页确认。若出现版本冲突，请先复制未保存的文字，再重新读取成员资料并核对差异。
+
+**论文标签**　输入标签后按 Enter，点击 × 移除。输入时可选用已有标签。首尾空白会移除，不区分大小写，重复时保留第一次的拼写。后台与官网搜索可输入标签的一部分，也可选定一个完整标签筛选。Conference、Journal、Workshop 使用英文显示。
 
 **独立个人网站**　`personal_frontend/dist/` 随 gateway 镜像发布，由 Git 保存。成员编辑和数据卷备份均不包含该站。更新个人站文件后需重新构建并切换 gateway。首次接入见[个人站切换](#personal-site)。
 
 **升级后检查**　重新构建 gateway 时会检查 Nginx 的 `auth_request` 模块。用管理入口预览一张已有站内图片，退出登录后在同一管理端口重新打开该图片地址，应返回 401。官网端口仍可访问已公开图片。管理端不预览外部图片，不要为此放宽来源限制或关闭鉴权。
 
-**现有站点按第 1 节更新。** 重新构建时由 API 镜像安装 Pillow、pikepdf、python-multipart、defusedxml 和 librsvg，主机无需安装 Python 或图像工具。管理进程重启后需重新登录。旧 `faculty` 身份按“教授”展示，编辑并保存后才更新数据库。新密码要求 8–128 位，包含大写字母、小写字母、数字、符号中至少三类。已有密码仍可登录。
+**现有站点按第 1 节更新。** 重新构建时由 API 镜像安装 Pillow、pikepdf、python-multipart、defusedxml 和 librsvg，主机无需安装 Python 或图像工具。管理进程重启后需重新登录。旧 `faculty` 身份在升级时转换为“教授”。新密码要求 8–128 位，包含大写字母、小写字母、数字、符号中至少三类。已有密码仍可登录。
 
 1. 在“成员与校友”中编辑照片，或在“资产管理 → 图片”下选择首页合照或一般图片。支持 JPG、JPEG、PNG、WebP、静态 SVG。每张最多 10 MiB、2500 万像素。头像单选，其他图片每批最多 10 张。选择后先在浏览器预览，点保存才上传。队列逐张提交，失败时仅重试失败项目。
 2. 打开“论文管理 → 新增”，在表单顶部拖入或选择一个 PDF，最大 10 MiB。也可不选文件，直接填写。浏览器会读取文档属性与首页文字，点击“保存”才上传。请逐项核对标题、作者顺序、发表年份、类型、会议或期刊全称和简称，以及从 DOI 或 arXiv 编号生成的来源网址。所有预填项均可改，实验室成员需在作者行手动关联。
    - 识别不完整、扫描件或读取超时时可手动填写，也可点击“跳过识别”。不要把当前年份和默认类型当作已核实的出版信息。
-   - 在“作者”栏核对署名和顺序。点击“关联”选择建议成员，同名时核对英文名和职衔。可通过下拉框改选成员或恢复为“外部作者”。任何操作都不会自动替换已填写的署名。
+   - 在“作者”栏核对署名和顺序。点击“关联”选择建议成员，同名时核对英文名和身份。可通过下拉框改选成员或恢复为“外部作者”。任何操作都不会自动替换已填写的署名。
    - 标题、DOI 或 arXiv 编号与已有记录相同时，表单会显示候选论文。已有 PDF 可下载核对。保存时服务器再检查文件内容，发现重复会先暂停保存。选“返回修改”可继续编辑。确实需要保留两条时才选“确认继续保存”。如果是更新同一篇论文，请返回列表编辑原记录。
    - 重新选择或取消文件会撤销未修改的预填内容。替换已有 PDF 时保留原有资料、作者关联及手动输入。
    - 系统根据表单预览保存名称，可手动改名或恢复自动命名。手动重名时确认建议名称再保存。仅编辑论文资料不改原路径。重命名后检查对外分享的旧链接。
 3. 保存后检查文件大小提示，确认官网能显示图片或下载 PDF。有效签名结构的 PDF 保留原字节，无损压缩未变小时也保留原件。加密、损坏、含危险动作或附件的 PDF 需先从可信来源重新导出。SVG 不可引用外部资源或脚本。转换超时或工具缺失时，按本节“技术故障”处理。
-4. 后台上传的文件在被替换或移除且无其他引用时进入私有回收站。30 天内打开“回收站 → 恢复”，选择目标记录或新增资产，核对后保存。只恢复文件。已删除的成员和论文记录需要重建或从配套快照还原。初始资源、品牌资源及仍有引用的文件不会被自动删除。
-5. 管理服务启动及每 24 小时清理过期文件，不新增 cron。上传与回收依赖同一个 Linux 本地数据卷的文件锁及硬链接。不要手工移动或删除 `private/managed.json`、`upload-temp/`、`upload-journal/`、`trash/` 及数据库日志。若提示文件操作待恢复，保留原卷，在原路径启动管理服务，检查日志和 `sh deploy/lab.sh maintenance check-files /data/public`，再重新备份。
+4. 删除前核对名称和关联数量。成员移除后论文仍在，署名与顺序保持原样，成员链接自动解除。移除论文会同时更新成员个人页。初始资源、品牌资源及仍有引用的文件不会被自动删除。
+5. 在“回收站”中选择类别，可按名称查询、切换时间排序和查看原始资料。30 天内点击“恢复”即可恢复记录及其受管附件，剩余 3 天内会醒目标出。恢复论文后检查下载链接。遇到同名 PDF 时可确认建议名，遇到作者变化时需明确选择是否跳过冲突。被重新占用的 ID 不允许覆盖。恢复后核对成员页面，按需手动补齐缺失的作者关联。
+6. 单独删除的历史照片只能恢复到原成员的历史列表，不会更改当前照片。如果原成员也已删除，请先恢复该成员。其他单独替换或移除的受管文件按原类别恢复。普通文件先选择目标并核对后保存。回收站只在当前卷内保留，不加入每月配套快照，整卷丢失时不能用回收站代替备份。
+7. 管理服务启动及每 24 小时清理过期记录和文件，不新增 cron。上传与回收依赖同一个 Linux 本地数据卷的文件锁及硬链接。不要手工移动或删除 `private/managed.json`、`private/portraits/`、`upload-temp/`、`upload-journal/`、`trash/` 及数据库日志。若提示文件操作待恢复，保留原卷，在原路径启动管理服务，检查日志和 `sh deploy/lab.sh maintenance check-files /data/public`，再重新备份。
 
 300 篇论文各 10 MiB 约占 2.93 GiB。还要留出图片、私有回收站、临时文件、每月 `versions/` 和恢复演练的磁盘空间。静态快照限制按原件大小计算。上传会检查能否再容纳一份静态副本及安全余量，不能替代主机磁盘监控。回收站并非长期备份。旧快照或只有整站 JSON 的重建缺少后台文件清单，原有文件默认受保护。
 
@@ -644,6 +747,7 @@ sh deploy/lab.sh ps admin-api
 
 - **导入与文件检查**　姓、名、链接名称、论文标题和作者署名不能只填空白。导入时同样检查个人链接引用的站内文件，包括简历 PDF。逐条校验失败时，命令会提示 CSV 表名、数据序号和原因，不显示姓名、网址或文件路径。表头不计入序号，多行简介仍算一条数据。
 - **排查缺档**　`check-files` 先报告缺档，文件齐全后再按记录核对用途、后缀和本地文件头。`invalidTypes` 按资源列出不匹配数量。在后台重新选择正确的图片或 PDF 后再检查。外部网址不发起下载。
+- **检查历史照片**　`check-files` 同时核对私有目录的成员归属、图片和说明文件。出现 `invalidPortraitHistory` 时先保留原卷并核对完整备份。损坏的照片不提供选用，完整备份也会拒绝不匹配的历史文件。不要直接将历史目录复制到官网。
 - **日常编辑**在管理后台进行。通过作者旁的搜索框选择成员，论文署名可以独立修改。批次 CSV 在停止 `admin-api` 後以唯讀目錄掛入 tools，先執行 `python -m lab_backend.cli import-csv /imports` 預覽，再加 `--apply`。只新增、既有 ID 跳過。完成後 `sh deploy/lab.sh maintenance check-files /data/public` 並啟動管理服務。
 - **照片和 PDF** 由[管理后台](#media)上传，管理员无需填写服务器路径。固定頁面文字存於 `/data/public/site.json`；修改前先作備份，修改後執行缺檔檢查。若替換整個 `public/` 目錄，需要重新建立 gateway 以掛載新目錄。
 - **忘記管理密碼**。停止管理服務後，執行 `sh deploy/lab.sh cli recover-admin` 為既有具名帳戶設新密碼，再執行 `sh deploy/lab.sh up -d admin-api`。日常新增帳戶可從已登入的管理頁操作。

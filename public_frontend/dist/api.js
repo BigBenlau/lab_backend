@@ -25,7 +25,7 @@ export function readPage(page, id) {
   if (page === 'publications') return read('/api/publications');
 }
 
-/** @param {import('../contracts/public-api').PublicPublication | import('../contracts/public-api').PublicationSummary} row */
+/** @param {import('../contracts/public-api').PublicPublication} row */
 const paper = row => ({
   ...row, pageUrl: '#publications/' + encodeURIComponent(row.id),
 });
@@ -34,14 +34,16 @@ const paper = row => ({
 export function pageData(base, page, id, payload) {
   const assets = [...base.assets];
   const person = row => {
-    // 空身份尚未分類，不可直接當成校友；列表保留 API 的姓／名／ID 順序。
-    const state = row.memberships.some(role => role.isCurrent) ? 'member' : row.memberships.length ? 'alumni' : 'unclassified';
+    // 身份由 API 统一判断，保留服务端姓、名、ID 排序。
+    const state = row.status;
     const portraitAssetId = row.portrait ? 'api:portrait:' + row.id : null;
-    if (row.portrait) assets.push({...row.portrait.metadata, id: portraitAssetId, url: row.portrait.url});
+    if (row.portrait) assets.push({url:row.portrait, id: portraitAssetId});
     const englishName = row.englishName?.trim();
-    // 同名成员可能有不同职衔，列表和详情均保留 API 返回的 title。
+    // 仅按完整前缀去重，不能把 Ben 和 Benedict 等不同名字混为一谈。
+    const name=row.name.trim(), prefix=englishName?.toLowerCase();
+    const present=prefix&&(name.toLowerCase()+' ').startsWith(prefix+' ');
     return {...row, state, portraitAssetId,
-      name: englishName && !row.name.toLowerCase().includes(englishName.toLowerCase()) ? row.name + ' (' + englishName + ')' : row.name,
+      name: englishName&&!present ? englishName+' '+name : name,
       interests: row.interests ?? [], links: row.links ?? [],
     };
   };
@@ -50,8 +52,6 @@ export function pageData(base, page, id, payload) {
     const photos = payload.assets.map(photo => ({...photo.metadata, url: photo.url, id: 'api:group:' + photo.id}));
     assets.push(...photos);
     data.siteSettings = {...base.siteSettings, heroPhotoAssetIds: photos.map(photo => photo.id)};
-    data.recentPublications = payload.recentPublications.map(paper);
-    data.publicationCount = payload.counts.publications;
   } else if (page === 'member' && id) {
     if (payload) {
       data.people = [person(payload.person)];

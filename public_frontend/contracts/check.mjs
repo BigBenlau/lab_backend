@@ -31,10 +31,13 @@ function validate(data) {
   for (const person of data.people) {
     assert(person.name.trim() && person.familyName.trim());
     assert(['member', 'alumni'].includes(person.state));
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(person.alumniSince ?? '')) date(person.alumniSince);
-    assert(person.state === 'alumni' || person.alumniSince === null);
-    assert(person.memberships.length, 'Missing membership');
-    unique(person.memberships.filter(m => m.isCurrent).map(m => m.role));
+    if (person.alumniSince !== null) {
+      assert(/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(person.alumniSince));
+      assert(person.alumniSince <= new Date(Date.now()+8*3600000).toISOString().slice(0,7));
+    }
+    assert.equal(person.memberships.length, 1);
+    assert.equal(person.state === 'member',person.alumniSince === null);
+    assert.equal(person.memberships[0].isCurrent,person.state === 'member');
     for (const m of person.memberships) {
       date(m.startedOn); date(m.endedOn);
       assert(!m.isCurrent || m.endedOn === null, 'Current membership has ended');
@@ -80,8 +83,7 @@ function validate(data) {
   for (const asset of data.assets) {
     assert(['http:', 'https:'].includes(new URL(asset.url).protocol));
     for (const dimension of [asset.width, asset.height]) assert(dimension === null || Number.isInteger(dimension) && dimension > 0);
-    if (asset.mimeType.startsWith('image/')) assert(asset.alt.trim());
-    else assert(asset.width === null && asset.height === null);
+    if (!asset.mimeType.startsWith('image/')) assert(asset.width === null && asset.height === null);
   }
 }
 
@@ -89,7 +91,9 @@ validate(fixture);
 const invalidCases = [
   d => { d.publications[0].authors[0].personId = 'missing'; },
   d => { d.publications[0].authors = []; },
-  d => { d.people[0].memberships[1].endedOn = '2026-01-01'; },
+  d => { d.people[0].memberships[0].endedOn = '2026-01-01'; },
+  d => { d.people[1].alumniSince = '9999-12'; },
+  d => { d.people[0].memberships.push(d.people[0].memberships[0]); },
   d => { d.news[0].event.endsAt = '2026-11-01T16:00:00+08:00'; },
   d => { d.news[0].date = '2026-02-30'; },
   d => { d.publications[0].publishState = 'published'; },
@@ -109,4 +113,4 @@ assert(!isPublic({ ...fixture.publications[0], isDemo: false, publishState: 'pub
 assert(isPublic({ ...fixture.publications[0], isDemo: false, publishState: 'published', publishedAt: '2026-11-04T09:00:00Z' }));
 assert.deepEqual(fixture.publications[0].authors.map(a => a.name), ['Alex Example', 'External Example', 'Sam Example']);
 writeFileSync(new URL('./example.json', import.meta.url), JSON.stringify(fixture, null, 2) + '\n');
-console.log('PASS: fixture references, author order, visibility rules, and 8 rejected invalid cases. Generated example.json. Run tsc separately for type checking.');
+console.log('PASS: fixture references, author order, visibility rules, and 10 rejected invalid cases. Generated example.json. Run tsc separately for type checking.');

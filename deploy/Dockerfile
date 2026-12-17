@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends librsvg2-bin fo
     && install -d -m 0700 -o 10001 -g 10001 /data
 COPY lab_backend ./lab_backend
 # 只加入維護程式，不複製私人參考、主機資料或公開前端。
-COPY scripts/maintenance.py scripts/prepare_initial_data.py scripts/convert_media.py ./scripts/
+COPY scripts/maintenance.py scripts/upgrade_sqlite.py scripts/prepare_initial_data.py scripts/convert_media.py ./scripts/
 # COPY會沿用來源模式；統一程式權限，避免0600檔案／0700目錄使非root帳戶無法讀取。
 # 只處理映像內的程式，不改/data、掛載來源或憑證的權限。
 RUN find /app -type d -exec chmod 0755 {} + \

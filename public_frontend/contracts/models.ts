@@ -31,9 +31,7 @@ export interface Asset {
   id: ID;
   url: AssetPath;
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/svg+xml' | 'application/pdf';
-  alt: string;
   caption: string | null;
-  credit: string | null;
   width: number | null;
   height: number | null;
 }
@@ -58,9 +56,9 @@ export interface Person extends Content {
   bioMarkdown: string;
   researchAreaIds: ID[];
   interests: string[];
-  memberships: Membership[];
+  memberships: [Membership];
   state: 'member' | 'alumni';
-  alumniSince: DateOnly | YearMonth | null;
+  alumniSince: YearMonth | null;
   alumniDestination: string | null;
   publicEmail: string | null;
   links: Link[];
@@ -101,6 +99,7 @@ export interface Publication extends Content {
   type: PublicationType;
   publicationStatus: 'preprint' | 'accepted' | 'published' | null;
   venue: { name: string; shortName: string | null };
+  tags: string[];
   abstract: string | null;
   researchAreaIds: ID[];
   keywords: string[];

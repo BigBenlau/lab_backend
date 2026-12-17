@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Lab Admin API",
-    "description": "管理契约：16 个操作模板，Cookie 账号密码登录。",
-    "version": "8.0.0"
+    "description": "管理契约：17 个操作模板，Cookie 账号密码登录。",
+    "version": "9.0.0"
   },
   "servers": [
     {
@@ -37,6 +37,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Identity"
+                }
+              }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -183,6 +191,14 @@
                   "$ref": "#/components/schemas/Identity"
                 }
               }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "400": {
@@ -318,6 +334,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -487,6 +511,14 @@
                   "$ref": "#/components/schemas/PasswordChanged"
                 }
               }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "400": {
@@ -644,6 +676,22 @@
                   "$ref": "#/components/schemas/Items_UserInfo_"
                 }
               }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
+                }
+              }
             }
           },
           "400": {
@@ -787,6 +835,22 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UserInfo"
+                }
+              }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
                 }
               }
             }
@@ -986,6 +1050,22 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UserInfo"
+                }
+              }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
                 }
               }
             }
@@ -1218,153 +1298,20 @@
                   "$ref": "#/components/schemas/AuditPage"
                 }
               }
-            }
-          },
-          "400": {
-            "description": "请求无效",
-            "content": {
-              "application/json": {
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
                 "schema": {
-                  "$ref": "#/components/schemas/AdminError"
+                  "type": "integer"
                 }
-              }
-            }
-          },
-          "401": {
-            "description": "登录失效或账号密码错误",
-            "content": {
-              "application/json": {
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
                 "schema": {
-                  "$ref": "#/components/schemas/AdminError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "来源、凭据或权限验证失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "内容或文件不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "此操作不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "修改冲突、文件名或账号重复",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "正文、文件或请求超过限制",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminError"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "不支持的格式",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "字段、关联或文件无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminError"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "请求过于频繁或转换忙碌",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "存储或服务暂不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "CookieSession": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/schema": {
-      "get": {
-        "tags": [
-          "content"
-        ],
-        "summary": "Schema",
-        "description": "管理員取得表單規格；不回傳內容或帳戶資料。",
-        "operationId": "schema_api_v1_admin_schema_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "propertyNames": {
-                    "enum": [
-                      "assets",
-                      "people",
-                      "publications"
-                    ]
-                  },
-                  "type": "object",
-                  "title": "Response Schema Api V1 Admin Schema Get"
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
                 }
               }
             }
@@ -1493,8 +1440,65 @@
           "content"
         ],
         "summary": "Reference Options",
-        "description": "提供管理員關聯選項，儲存時仍由後端驗證對象存在。",
+        "description": "依用途选择字段。成员建议来自已关联署名，不能以同名直接改变论文关系。",
         "operationId": "reference_options_api_v1_admin_references_get",
+        "parameters": [
+          {
+            "name": "for",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "publication",
+                "person",
+                "restore",
+                "audit"
+              ],
+              "type": "string",
+              "default": "audit",
+              "title": "For"
+            }
+          },
+          {
+            "name": "personId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Personid"
+            }
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "image",
+                    "pdf"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "File"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1502,6 +1506,22 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/References"
+                }
+              }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
                 }
               }
             }
@@ -1630,7 +1650,7 @@
           "content"
         ],
         "summary": "List Content",
-        "description": "取得指定類型的內容及管理版本，只供管理員使用。",
+        "description": "按标签或单条 ID 缩小结果。编辑成员只需论文的 ID 和作者，不读取整篇论文。",
         "operationId": "list_content_api_v1_admin_content__resource__get",
         "parameters": [
           {
@@ -1646,6 +1666,46 @@
               "type": "string",
               "title": "Resource"
             }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Id"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "images",
+                    "papers",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "View"
+            }
           }
         ],
         "responses": {
@@ -1654,7 +1714,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Items_ListedRecord_"
+                  "$ref": "#/components/schemas/Items_Union_ListedRecord__FileListing__"
+                }
+              }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
                 }
               }
             }
@@ -1872,7 +1948,8 @@
                   },
                   "restoreId": {
                     "type": "string",
-                    "pattern": "^[a-f0-9]{32}$"
+                    "pattern": "^[a-f0-9]{32}$",
+                    "description": "成员仅可选本人历史照片 ID。论文和资产使用对应的回收站文件 ID。"
                   },
                   "pdfName": {
                     "type": "string",
@@ -1904,6 +1981,173 @@
                 "schema": {
                   "type": "integer",
                   "minimum": 0
+                }
+              },
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录失效或账号密码错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源、凭据或权限验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "修改冲突、文件名或账号重复",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的格式",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁或转换忙碌",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "CookieSession": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/dashboard": {
+      "get": {
+        "tags": [
+          "content"
+        ],
+        "summary": "Dashboard",
+        "description": "聚合计数和最近五条日志。旧日志没有名称摘要时只按主键查找对应的少量对象。",
+        "operationId": "dashboard_api_v1_admin_dashboard_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dashboard"
+                }
+              }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
                 }
               }
             }
@@ -2135,7 +2379,8 @@
                   },
                   "restoreId": {
                     "type": "string",
-                    "pattern": "^[a-f0-9]{32}$"
+                    "pattern": "^[a-f0-9]{32}$",
+                    "description": "成员仅可选本人历史照片 ID。论文和资产使用对应的回收站文件 ID。"
                   },
                   "pdfName": {
                     "type": "string",
@@ -2167,6 +2412,20 @@
                 "schema": {
                   "type": "integer",
                   "minimum": 0
+                }
+              },
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
                 }
               }
             }
@@ -2293,7 +2552,7 @@
           "content"
         ],
         "summary": "Delete",
-        "description": "只回收不再被引用且属于本系统管理的上传文件。",
+        "description": "记录和受管附件保留 30 天。移除成员只解除关联，论文署名和顺序不变。",
         "operationId": "delete_api_v1_admin_content__resource___record_id__delete",
         "parameters": [
           {
@@ -2358,6 +2617,22 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
                 }
               }
             }
@@ -2486,7 +2761,7 @@
           "content"
         ],
         "summary": "List Trash",
-        "description": "只返回可恢复的文件，不提供服务器路径。",
+        "description": "按删除时间分页。指定记录回收 ID 时才读取完整业务内容，不泄露文件系统路径或内部版本。",
         "operationId": "list_trash_api_v1_admin_trash_get",
         "parameters": [
           {
@@ -2511,6 +2786,73 @@
               "default": 25,
               "title": "Limit"
             }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "people",
+                    "publications",
+                    "images",
+                    "pdf",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "desc",
+                "asc"
+              ],
+              "type": "string",
+              "default": "desc",
+              "title": "Order"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Id"
+            }
           }
         ],
         "responses": {
@@ -2520,6 +2862,219 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TrashPage"
+                }
+              }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录失效或账号密码错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源、凭据或权限验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "修改冲突、文件名或账号重复",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的格式",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁或转换忙碌",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "CookieSession": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/trash/{id}/restore": {
+      "post": {
+        "tags": [
+          "content"
+        ],
+        "summary": "Restore Record",
+        "description": "恢复一条记录及其附件。重新检查权限、身份、有效期和文件冲突，不覆盖已存在的记录。",
+        "operationId": "restore_record_api_v1_admin_trash__id__restore_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
+              "title": "Id"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "与实际 Host（含端口）同源，正式用 https，HTTP 测试用 http"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "取自登录或 session 响应的 csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreOptions",
+                "default": {
+                  "confirm": false
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
                 }
               }
             }
@@ -2677,6 +3232,23 @@
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
               "title": "Id"
             }
+          },
+          {
+            "name": "portraitId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Portraitid"
+            }
           }
         ],
         "responses": {
@@ -2711,6 +3283,22 @@
                 "schema": {
                   "type": "string",
                   "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
                 }
               }
             }
@@ -2930,7 +3518,15 @@
             "title": "Url"
           },
           "metadata": {
-            "$ref": "#/components/schemas/AssetMetadata"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetMetadata"
+              },
+              {
+                "$ref": "#/components/schemas/DocumentMetadata"
+              }
+            ],
+            "title": "Metadata"
           }
         },
         "additionalProperties": false,
@@ -2955,12 +3551,6 @@
             "title": "Mimetype",
             "default": "image/png"
           },
-          "alt": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Alt",
-            "default": ""
-          },
           "caption": {
             "anyOf": [
               {
@@ -2972,12 +3562,6 @@
               }
             ],
             "title": "Caption"
-          },
-          "credit": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Credit",
-            "default": ""
           },
           "purpose": {
             "type": "string",
@@ -2992,7 +3576,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "AssetMetadata",
-        "description": "用途決定是否進首頁相簿；不依檔名或固定 ID 猜測合照。"
+        "description": "图片只有格式、说明和用途。文档或外部链接可另存显示名称和来源。"
       },
       "Audit": {
         "properties": {
@@ -3250,6 +3834,135 @@
         ],
         "title": "Credentials"
       },
+      "Dashboard": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/DashboardCounts"
+          },
+          "recentActions": {
+            "items": {
+              "$ref": "#/components/schemas/RecentAction"
+            },
+            "type": "array",
+            "title": "Recentactions"
+          },
+          "warnings": {
+            "items": {
+              "type": "string",
+              "maxLength": 50000
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "counts",
+          "recentActions",
+          "warnings"
+        ],
+        "title": "Dashboard"
+      },
+      "DashboardCounts": {
+        "properties": {
+          "members": {
+            "type": "integer",
+            "title": "Members"
+          },
+          "alumni": {
+            "type": "integer",
+            "title": "Alumni"
+          },
+          "publications": {
+            "type": "integer",
+            "title": "Publications"
+          },
+          "images": {
+            "type": "integer",
+            "title": "Images"
+          },
+          "trash": {
+            "type": "integer",
+            "title": "Trash"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "members",
+          "alumni",
+          "publications",
+          "images",
+          "trash"
+        ],
+        "title": "DashboardCounts"
+      },
+      "DocumentMetadata": {
+        "properties": {
+          "mimeType": {
+            "type": "string",
+            "enum": [
+              "image/svg+xml",
+              "image/png",
+              "image/jpeg",
+              "image/webp",
+              "application/pdf"
+            ],
+            "title": "Mimetype",
+            "default": "image/png"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "group_photo",
+              "other"
+            ],
+            "title": "Purpose",
+            "default": "other"
+          },
+          "displayName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Displayname"
+          },
+          "credit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DocumentMetadata",
+        "description": "PDF 和普通外链需要独立的显示名称，照片不保存此字段。"
+      },
       "Edit": {
         "properties": {
           "data": {
@@ -3262,6 +3975,9 @@
               },
               {
                 "$ref": "#/components/schemas/Publication"
+              },
+              {
+                "$ref": "#/components/schemas/RemovePortrait"
               }
             ],
             "title": "Data"
@@ -3281,6 +3997,40 @@
         "title": "Edit",
         "description": "PUT 必須提供正整數版本；缺少版本是 422，過期版本才是 409。"
       },
+      "FileListing": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PortraitPreview"
+              },
+              {
+                "$ref": "#/components/schemas/PaperPreview"
+              }
+            ],
+            "title": "Data"
+          },
+          "fileSize": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filesize"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data",
+          "fileSize"
+        ],
+        "title": "FileListing",
+        "description": "资产页仅需文件及归属。编辑时重新按主键取当前可写记录和版本。"
+      },
       "Identity": {
         "properties": {
           "user": {
@@ -3293,7 +4043,10 @@
           },
           "expiresIn": {
             "type": "integer",
-            "title": "Expiresin"
+            "maximum": 1800.0,
+            "minimum": 0.0,
+            "title": "Expiresin",
+            "description": "闲置 30 分钟或登录满 8 小时即失效。查询会话不会延期。"
           }
         },
         "additionalProperties": false,
@@ -3305,54 +4058,18 @@
         ],
         "title": "Identity"
       },
-      "ImageMetadata": {
-        "properties": {
-          "mimeType": {
-            "type": "string",
-            "enum": [
-              "image/svg+xml",
-              "image/png",
-              "image/jpeg",
-              "image/webp"
-            ],
-            "title": "Mimetype",
-            "default": "image/png"
-          },
-          "alt": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Alt",
-            "default": ""
-          },
-          "caption": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 50000
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Caption"
-          },
-          "credit": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Credit",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "ImageMetadata",
-        "description": "圖片描述集中為一個物件；寬高由前端 CSS 與圖片本身決定。"
-      },
-      "Items_ListedRecord_": {
+      "Items_Union_ListedRecord__FileListing__": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/ListedRecord"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ListedRecord"
+                },
+                {
+                  "$ref": "#/components/schemas/FileListing"
+                }
+              ]
             },
             "type": "array",
             "title": "Items"
@@ -3363,7 +4080,7 @@
         "required": [
           "items"
         ],
-        "title": "Items[ListedRecord]"
+        "title": "Items[Union[ListedRecord, FileListing]]"
       },
       "Items_UserInfo_": {
         "properties": {
@@ -3454,37 +4171,6 @@
         ],
         "title": "ListedRecord"
       },
-      "Membership": {
-        "properties": {
-          "role": {
-            "type": "string",
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Role",
-            "description": "旧 faculty 读取为 professor。历史自定义值可原样保留，修改身份时只能使用正式选项。",
-            "examples": [
-              "professor",
-              "phd_student",
-              "masters_student",
-              "undergraduate",
-              "postdoc",
-              "research_assistant",
-              "visiting_researcher"
-            ]
-          },
-          "isCurrent": {
-            "type": "boolean",
-            "title": "Iscurrent",
-            "default": true
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "role"
-        ],
-        "title": "Membership"
-      },
       "NewLocalUser": {
         "properties": {
           "login": {
@@ -3531,6 +4217,35 @@
           "ok"
         ],
         "title": "Ok"
+      },
+      "PaperPreview": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Title"
+          },
+          "pdfPath": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Pdfpath"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "pdfPath"
+        ],
+        "title": "PaperPreview"
       },
       "PasswordChanged": {
         "properties": {
@@ -3587,27 +4302,30 @@
             "title": "Englishname",
             "description": "英文名，可留空；null 或空字串表示不顯示，不改變姓／名排序。"
           },
-          "title": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Title",
-            "default": ""
-          },
           "portrait": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Photo"
+                "type": "string",
+                "maxLength": 2048,
+                "minLength": 1
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Portrait"
           },
           "bioMarkdown": {
-            "type": "string",
-            "maxLength": 50000,
-            "title": "Biomarkdown",
-            "default": ""
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Biomarkdown"
           },
           "interests": {
             "items": {
@@ -3619,14 +4337,19 @@
             "title": "Interests",
             "default": []
           },
-          "memberships": {
-            "items": {
-              "$ref": "#/components/schemas/Membership"
-            },
-            "type": "array",
-            "maxItems": 30,
-            "title": "Memberships",
-            "default": []
+          "role": {
+            "type": "string",
+            "enum": [
+              "professor",
+              "phd_student",
+              "masters_student",
+              "undergraduate",
+              "postdoc",
+              "research_assistant",
+              "visiting_researcher"
+            ],
+            "title": "Role",
+            "description": "唯一身份，旧 faculty 规范为 professor"
           },
           "alumniSince": {
             "anyOf": [
@@ -3635,7 +4358,7 @@
                 "maxLength": 7,
                 "minLength": 7,
                 "pattern": "^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$",
-                "description": "畢業年月YYYY-MM或null；只有memberships非空且全部isCurrent=false的校友可填，其他必須null。"
+                "description": "毕业或离组年月为 YYYY-MM，不能晚于 UTC+8 当月，null 表示在组。"
               },
               {
                 "type": "null"
@@ -3670,7 +4393,8 @@
         "required": [
           "id",
           "familyName",
-          "givenName"
+          "givenName",
+          "role"
         ],
         "title": "Person"
       },
@@ -3708,27 +4432,30 @@
             "title": "Englishname",
             "description": "英文名，可留空；null 或空字串表示不顯示，不改變姓／名排序。"
           },
-          "title": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Title",
-            "default": ""
-          },
           "portrait": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Photo"
+                "type": "string",
+                "maxLength": 2048,
+                "minLength": 1
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Portrait"
           },
           "bioMarkdown": {
-            "type": "string",
-            "maxLength": 50000,
-            "title": "Biomarkdown",
-            "default": ""
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Biomarkdown"
           },
           "interests": {
             "items": {
@@ -3740,14 +4467,19 @@
             "title": "Interests",
             "default": []
           },
-          "memberships": {
-            "items": {
-              "$ref": "#/components/schemas/Membership"
-            },
-            "type": "array",
-            "maxItems": 30,
-            "title": "Memberships",
-            "default": []
+          "role": {
+            "type": "string",
+            "enum": [
+              "professor",
+              "phd_student",
+              "masters_student",
+              "undergraduate",
+              "postdoc",
+              "research_assistant",
+              "visiting_researcher"
+            ],
+            "title": "Role",
+            "description": "唯一身份，旧 faculty 规范为 professor"
           },
           "alumniSince": {
             "anyOf": [
@@ -3756,7 +4488,7 @@
                 "maxLength": 7,
                 "minLength": 7,
                 "pattern": "^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$",
-                "description": "畢業年月YYYY-MM或null；只有memberships非空且全部isCurrent=false的校友可填，其他必須null。"
+                "description": "毕业或离组年月为 YYYY-MM，不能晚于 UTC+8 当月，null 表示在组。"
               },
               {
                 "type": "null"
@@ -3809,31 +4541,77 @@
           "id",
           "familyName",
           "givenName",
+          "role",
           "name",
           "publicationIds"
         ],
         "title": "PersonView",
         "description": "讀取才產生姓名及論文清單；不加入 SQLite 或可寫入模型。"
       },
-      "Photo": {
+      "PortraitChoice": {
         "properties": {
-          "url": {
+          "id": {
             "type": "string",
-            "maxLength": 2048,
-            "minLength": 1,
-            "title": "Url"
+            "maxLength": 50000,
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Id"
           },
-          "metadata": {
-            "$ref": "#/components/schemas/ImageMetadata"
+          "at": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "At"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "url"
+          "id",
+          "at"
         ],
-        "title": "Photo",
-        "description": "照片直接儲存在 people.portrait；沿用網址＋metadata 的形狀。"
+        "title": "PortraitChoice",
+        "description": "只返回本人成员表单需要的缩略图标识和换下时间。"
+      },
+      "PortraitPreview": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Name"
+          },
+          "portrait": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portrait"
+          },
+          "historyCount": {
+            "type": "integer",
+            "title": "Historycount"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "portrait",
+          "historyCount"
+        ],
+        "title": "PortraitPreview"
       },
       "Publication": {
         "properties": {
@@ -3845,10 +4623,16 @@
             "title": "Id"
           },
           "sourceUrl": {
-            "type": "string",
-            "maxLength": 50000,
-            "title": "Sourceurl",
-            "default": ""
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourceurl"
           },
           "title": {
             "type": "string",
@@ -3881,8 +4665,39 @@
             "title": "Type",
             "default": "conference"
           },
-          "venue": {
-            "$ref": "#/components/schemas/Venue"
+          "venueName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venuename"
+          },
+          "venueShortName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venueshortname"
+          },
+          "tags": {
+            "items": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Tags",
+            "default": []
           },
           "pdfPath": {
             "anyOf": [
@@ -3910,6 +4725,68 @@
         ],
         "title": "Publication"
       },
+      "RecentAction": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "At"
+          },
+          "actor": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Actor"
+          },
+          "action": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Action"
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Target",
+            "default": ""
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "success",
+              "denied"
+            ],
+            "title": "Result"
+          },
+          "actorLabel": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Actorlabel"
+          },
+          "targetLabel": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Targetlabel"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "action",
+          "result",
+          "actorLabel",
+          "targetLabel"
+        ],
+        "title": "RecentAction"
+      },
       "Reference": {
         "properties": {
           "id": {
@@ -3923,6 +4800,126 @@
             "type": "string",
             "maxLength": 50000,
             "title": "Label"
+          },
+          "familyName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Familyname"
+          },
+          "givenName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Givenname"
+          },
+          "englishName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Englishname"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "professor",
+                  "phd_student",
+                  "masters_student",
+                  "undergraduate",
+                  "postdoc",
+                  "research_assistant",
+                  "visiting_researcher"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 50000
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          },
+          "aliases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 50000
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aliases"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          },
+          "sourceUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourceurl"
+          },
+          "hasPdf": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Haspdf"
           }
         },
         "additionalProperties": false,
@@ -3955,6 +4952,20 @@
             },
             "type": "array",
             "title": "Assets"
+          },
+          "portraitHistory": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PortraitChoice"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portraithistory"
           }
         },
         "additionalProperties": false,
@@ -3965,6 +4976,49 @@
           "assets"
         ],
         "title": "References"
+      },
+      "RemovePortrait": {
+        "properties": {
+          "removePortraitId": {
+            "type": "string",
+            "maxLength": 50000,
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Removeportraitid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "removePortraitId"
+        ],
+        "title": "RemovePortrait",
+        "description": "只删除一张历史照片。使用独立的编辑指令，绝不调用删除成员的操作。"
+      },
+      "RestoreOptions": {
+        "properties": {
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm",
+            "description": "仅跳过已变化的作者关联，不覆盖现有署名",
+            "default": false
+          },
+          "pdfName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 194,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdfname"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RestoreOptions"
       },
       "TrashItem": {
         "properties": {
@@ -3982,9 +5036,23 @@
               "images",
               "groups",
               "papers",
-              "documents"
+              "documents",
+              "people",
+              "publications",
+              "assets"
             ],
             "title": "Kind"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "people",
+              "publications",
+              "images",
+              "pdf",
+              "other"
+            ],
+            "title": "Category"
           },
           "name": {
             "type": "string",
@@ -3999,6 +5067,80 @@
             "type": "string",
             "maxLength": 50000,
             "title": "Expiresat"
+          },
+          "deletedAt": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Deletedat"
+          },
+          "deletedBy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deletedby"
+          },
+          "groupPhoto": {
+            "type": "boolean",
+            "title": "Groupphoto",
+            "default": false
+          },
+          "recoverable": {
+            "type": "boolean",
+            "title": "Recoverable",
+            "default": true
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Asset"
+              },
+              {
+                "$ref": "#/components/schemas/Person"
+              },
+              {
+                "$ref": "#/components/schemas/Publication"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          },
+          "relatedPapers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 50000
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relatedpapers"
+          },
+          "attachment": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "pdf"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attachment"
           }
         },
         "additionalProperties": false,
@@ -4006,9 +5148,12 @@
         "required": [
           "id",
           "kind",
+          "category",
           "name",
           "size",
-          "expiresAt"
+          "expiresAt",
+          "deletedAt",
+          "deletedBy"
         ],
         "title": "TrashItem"
       },
@@ -4061,11 +5206,6 @@
             "pattern": "^[a-z0-9][a-z0-9._-]{2,79}$",
             "title": "Login"
           },
-          "role": {
-            "type": "string",
-            "const": "admin",
-            "title": "Role"
-          },
           "active": {
             "type": "boolean",
             "title": "Active"
@@ -4087,32 +5227,12 @@
           "id",
           "displayName",
           "login",
-          "role",
           "active",
           "version",
           "createdAt"
         ],
         "title": "UserInfo",
         "description": "回應白名單獨立於儲存模型，新增私有欄位不會自動洩漏給瀏覽器。"
-      },
-      "Venue": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 50000,
-            "title": "Name",
-            "default": ""
-          },
-          "shortName": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Shortname",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "Venue"
       }
     },
     "securitySchemes": {

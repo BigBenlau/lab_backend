@@ -30,13 +30,30 @@ MAX_STATIC_FILE = 256 * 1024 * 1024
 MAX_STATIC_TOTAL = 10 * 1024 * 1024 * 1024
 MAX_STATIC_FILES = 10000
 # 只允许管理服务生成的名称进入可回收清单，旧版备份默认全部受保护。
-MANAGED_PATH = re.compile(r'assets/(?:(?:portraits|groups|images)/[0-9a-f]{32}\.webp|documents/[0-9a-f]{32}\.pdf|papers/\d{4}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,189}\.pdf)')
+MANAGED_PATH = re.compile(
+    r'assets/(?:(?:portraits|groups|images)/[0-9a-f]{32}\.webp|'
+    r'portraits/[A-Za-z0-9][A-Za-z0-9_-]{0,199}/[0-9a-f]{32}\.(?:webp|png|jpe?g|svg)|'
+    r'documents/[0-9a-f]{32}\.pdf|papers/\d{4}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,189}\.pdf)')
+HISTORY_PATH = re.compile(r'portraits/[0-9a-f]{64}/[0-9a-f]{32}\.(?:webp|png|jpe?g|svg|json)')
 # 月份最長 31 天，額外預留 1 天供排程完成。
 DEFAULT_MAX_BACKUP_HOURS = 32 * 24
 MAX_SITE_FILE = 1024 * 1024
 MEDIA_TYPES = {'.pdf': 'application/pdf', '.webp': 'image/webp', '.png': 'image/png',
                '.jpeg': 'image/jpeg', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml'}
 STATIC_SUFFIXES = set(MEDIA_TYPES)
+
+
+class PortraitFile(Model):
+    """私有历史文件的说明。文件名只由随机标识和已核对的图片类型组成。"""
+    id: str = Field(pattern='^[0-9a-f]{32}$')
+    at: str
+    suffix: str = Field(pattern=r'^\.(?:webp|png|jpe?g|svg)$')
+
+
+def portrait_owner(person):
+    """重建同名或同 ID 的成员也不能继承已删除记录的历史。完整备份保留创建标记。"""
+    stamp = person['created']
+    return hashlib.sha256(json.dumps([person['id'], stamp['at'], stamp['by']]).encode()).hexdigest()
 
 
 class SiteSettings(Model):
@@ -57,10 +74,9 @@ class SiteSettings(Model):
 
 
 class BrandAsset(Model):
-    """固定品牌圖只需網址與替代文字；相簿和個人照片由 SQLite 提供。"""
+    """固定品牌圖只需識別碼與網址；相簿和個人照片由 SQLite 提供。"""
     id: Id
     url: str
-    alt: Short = ''
 
 
 class Opportunity(Model):
@@ -133,7 +149,7 @@ def media_url(resource, row):
     if not row:
         return None
     if resource == 'people':
-        return (row.get('portrait') or {}).get('url')
+        return row.get('portrait')
     return row['pdfPath'] if resource == 'publications' else row['url']
 
 
@@ -143,7 +159,7 @@ def linked_assets(resource, row):
         for index, link in enumerate(row['links']):
             if is_asset_link(link['url']):
                 yield ['links', index, 'url'], link['url']
-    elif resource == 'publications' and is_asset_link(row['sourceUrl']):
+    elif resource == 'publications' and row['sourceUrl'] and is_asset_link(row['sourceUrl']):
         yield ['sourceUrl'], row['sourceUrl']
 
 
@@ -261,6 +277,11 @@ class MediaTypeError(MediaFileError):
     code = 'file_type'
 
 
+class PortraitOwnerError(MediaTypeError):
+    """专属目录的照片不能作为另一个成员或共用资产的主图。"""
+    code = 'portrait_owner'
+
+
 def media_header_matches(suffix, head):
     """仅识别已处理文件的类型，不在写锁内解码整张图片或重做上传安全检查。"""
     if suffix == '.pdf':
@@ -303,6 +324,10 @@ def check_media(web, resource, row, *, source=None):
         if (resource == 'people' or metadata.get('purpose') == 'group_photo') and path.lower().endswith('.pdf'):
             raise MediaTypeError('照片不能引用 PDF')
         return
+    # 新目录的归属规则同样适用于离线 CSV 导入。保留旧版平铺文件的读取兼容性。
+    if (relative.startswith('assets/portraits/') and relative.count('/') > 2
+            and (resource != 'people' or relative.split('/')[2] != row['id'])):
+        raise PortraitOwnerError('成员照片只能用于原成员', field=['portrait' if resource == 'people' else 'url'])
     check_local_media(web, relative, pdf=pdf, source=source)
 
 
@@ -345,6 +370,12 @@ def check_files(store, web_root, *, verify_types=False):
                     invalid[resource] = invalid.get(resource, 0) + 1
         if invalid:
             report.update(ok=False, invalidTypes=invalid)
+    if verify_types:
+        # 私有历史与公开目录独立，缺少当前文件时也要能发现损坏的旧照片。
+        try:
+            check_portrait_files(store.admin_path.parent, state)
+        except ValueError:
+            report.update(ok=False, invalidPortraitHistory=True)
     return report
 
 
@@ -424,9 +455,52 @@ def backup_static(store, web_root, output, version, database_backup):
     return manifest
 
 
+def portrait_files(private):
+    """只遍历独立的成员历史目录，回收站、账号和暂存文件不进入静态备份。"""
+    root = private / 'portraits'
+    if not os.path.lexists(root):
+        return []
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError('历史照片目录无效')
+    files = []
+    for folder in root.iterdir():
+        if not re.fullmatch('[0-9a-f]{64}', folder.name) or folder.is_symlink() or not folder.is_dir():
+            raise ValueError('历史照片目录无效')
+        for path in folder.iterdir():
+            # 原子写入意外中断时可能留有未完成的说明，不能把暂存内容打入备份。
+            if re.fullmatch(r'\.[0-9a-f]{32}\.json\.[0-9a-f]{32}', path.name):
+                continue
+            name = path.relative_to(private).as_posix()
+            if not HISTORY_PATH.fullmatch(name) or len(files) >= MAX_STATIC_FILES:
+                raise ValueError('历史照片清单无效或超限')
+            files.append((checked_file(private, name), name))
+    return sorted(files, key=lambda item: item[1])
+
+
+def check_portrait_files(root, state):
+    """核对归属、图片和说明的一一配对。只检查本地文件，不解析外部地址。"""
+    owners = {portrait_owner(row) for row in state['people']}
+    files = portrait_files(root)
+    names = {name for _, name in files}
+    pairs = set()
+    for path, name in files:
+        if path.suffix != '.json':
+            continue
+        info = PortraitFile.model_validate(json_loads(read_file(path)))
+        picture = str(Path(name).with_suffix(info.suffix))
+        if (path.parent.name not in owners or path.stem != info.id or picture not in names):
+            raise ValueError('历史照片和成员或说明不匹配')
+        check_local_media(root, picture, pdf=False)
+        pairs.update((name, picture))
+    if pairs != names:
+        raise ValueError('历史照片缺少说明')
+
+
 def static_inventory(root):
     """在資料庫快照前後比對整份清單；捕捉新增、刪除、換檔及原地修改。"""
-    files = static_files(root)
+    files = static_files(root) + portrait_files(root.parent / 'private')
+    if len(files) > MAX_STATIC_FILES:
+        raise ValueError('静态备份文件数超限')
     versions = []
     for path, name in files:
         info = path.stat()
@@ -442,6 +516,7 @@ def write_static(web_root, output, version, db, snapshot, inventory=None):
     manifest = {'format': 1, 'version': version, 'createdAt': now(), 'databaseSha256': db['sha256'],
                 'contentHash': db['contentHash'], 'externalUnchecked': report['externalUnchecked'], 'files': []}
     files, before_copy = inventory or static_inventory(web_root)
+    check_portrait_files(web_root.parent / 'private', snapshot)
     # 仅记录由后台创建的文件名，旧版及初始化文件默认受保护。回收站不进入快照。
     registry = web_root.parent / 'private' / 'managed.json'
     if registry.exists():
@@ -501,7 +576,8 @@ def verify_static(archive_path, database_backup):
         total = 0
         for item in files:
             relative = item['path']
-            if relative != 'site.json' and (local_asset('/' + relative) != relative or Path(relative).suffix.lower() not in STATIC_SUFFIXES):
+            if relative != 'site.json' and not HISTORY_PATH.fullmatch(relative) and (
+                    local_asset('/' + relative) != relative or Path(relative).suffix.lower() not in STATIC_SUFFIXES):
                 raise ValueError('備份路徑無效')
             info = archive.getinfo(relative)
             if info.file_size > MAX_STATIC_FILE or stat.S_ISLNK(info.external_attr >> 16):
@@ -518,16 +594,20 @@ def verify_static(archive_path, database_backup):
     return manifest
 
 
-def restore_static(archive_path, database_backup, target, apply=False):
+def restore_static(archive_path, database_backup, target, apply=False, *, history_root=None):
     """預覽為預設；套用只建立新目錄，不覆寫網站或資料庫。"""
     manifest = verify_static(archive_path, database_backup)
     if apply:
+        if history_root is None and any(HISTORY_PATH.fullmatch(item['path']) for item in manifest['files']):
+            raise ValueError('含私有历史照片的快照请使用完整恢复')
         target.mkdir(mode=0o700, parents=False, exist_ok=False)
         try:
             (target / 'assets').mkdir(mode=0o700)
             with zipfile.ZipFile(archive_path) as archive:
                 for item in manifest['files']:
-                    path = target / item['path']; path.parent.mkdir(parents=True, exist_ok=True)
+                    root = history_root if HISTORY_PATH.fullmatch(item['path']) else target
+                    path = root / item['path']
+                    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                     # 不採用extractall，目的地一律來自已驗證的相對路徑。
                     with archive.open(item['path']) as source, open(path, 'xb') as destination:
                         # 第二次讀取仍核對指紋，避免預覽後封存檔被替換。
@@ -583,7 +663,7 @@ def rebuild(store, archive, database, password=None, *, document=None, expected_
     state = read_backup(database, password)
     with empty_target(store) as staging:
         web = staging / 'public'
-        result = restore_static(archive, database, web, apply=True)
+        result = restore_static(archive, database, web, apply=True, history_root=staging)
         if expected_version is not None and result['version'] != expected_version:
             raise ValueError('版本目錄名稱與備份內容不一致')
         manifest = json_loads(read_file(web / 'manifest.json'))
@@ -596,9 +676,9 @@ def rebuild(store, archive, database, password=None, *, document=None, expected_
             if read_site_snapshot(document) != expected:
                 raise ValueError('site.json 與配對備份不符')
         check_site(web, site, state)
+        check_portrait_files(staging, state)
         for user in state['users']:
             user['version'] += 1
-            user['authVersion'] += 1
         from lab_backend.auth import audit
         audit(state, 'cli:rebuild', 'storage.restored')
         finish_rebuild(store, staging, state, apply, manifest.get('managed', []))
@@ -653,11 +733,16 @@ def finish_rebuild(store, staging, state, apply, managed=None):
     """驗證還原後的實際 SQLite 和檔案。中斷時只影響尚未啟用的新卷。"""
     rebuilt = Store(staging / 'db')
     rebuilt.initialize(state)
+    if (staging / 'portraits').exists():
+        for folder, _, _ in os.walk(staging / 'portraits', topdown=False):
+            sync_dir(Path(folder))
+        (staging / 'portraits').rename(rebuilt.admin_path.parent / 'portraits')
+        sync_dir(rebuilt.admin_path.parent)
     # 仅恢复经清单验证的后台上传登记。旧备份缺少清单字段时保留文件，避免把初始化资源误收进回收站。
     if managed:
         atomic_json(rebuilt.admin_path.parent / 'managed.json', managed)
-    if not check_files(rebuilt, staging / 'public')['ok']:
-        raise ValueError('重建後檔案不齊')
+    if not check_files(rebuilt, staging / 'public', verify_types=True)['ok']:
+        raise ValueError('重建後檔案缺失、類型或歸屬錯誤')
     if apply:
         for path in (rebuilt.content_path.parent, rebuilt.admin_path.parent, staging / 'public'):
             path.rename(store.root / path.name)

@@ -18,6 +18,7 @@ lab_backend/**
 !scripts/
 scripts/**
 !scripts/maintenance.py
+!scripts/upgrade_sqlite.py
 !scripts/convert_media.py
 !scripts/prepare_initial_data.py
 

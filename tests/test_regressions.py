@@ -120,7 +120,7 @@ class RegressionTests(unittest.TestCase):
         async def run(app):
             token, session = app.state.security.issue(self.user)
             before = self.store.read(include_audit=True)
-            person = Person(id='oversized', familyName='Test', givenName='Person', bioMarkdown='X' * 5000).model_dump()
+            person = Person(role='phd_student', id='oversized', familyName='Test', givenName='Person', bioMarkdown='X' * 5000).model_dump()
             with patch('lab_backend.store.MAX_FILE', 2048):
                 status, _ = await request(app, '/api/v1/admin/content/people', method='POST',
                     token=token, csrf=session.csrf, body={'data': person})
@@ -196,7 +196,7 @@ class RegressionTests(unittest.TestCase):
                 self.assertFalse(cookie['domain'])
                 auth = {**options, 'token': cookie.value}
                 self.assertEqual((await request(app, '/api/v1/auth/session', **auth))[0], 200)
-                body = {'data': Person(id='http-person' if http_test else 'https-person', familyName='Test', givenName='Person').model_dump()}
+                body = {'data': Person(role='phd_student', id='http-person' if http_test else 'https-person', familyName='Test', givenName='Person').model_dump()}
                 self.assertEqual((await request(app, '/api/v1/admin/content/people', method='POST', body=body, **auth))[0], 403)
                 status, _ = await request(app, '/api/v1/admin/content/people', method='POST', body=body, csrf=data['csrf'], **auth)
                 self.assertEqual(status, 201)
@@ -241,7 +241,7 @@ class RegressionTests(unittest.TestCase):
     def test_local_login_management_pages_and_logout(self):
         """本地帳密登入後可操作各頁 API；失敗與登出不能取得管理內容。"""
         async def run(app):
-            routes = ['/api/v1/admin/schema', '/api/v1/admin/references', '/api/v1/admin/users', '/api/v1/admin/audit']
+            routes = ['/api/v1/admin/dashboard', '/api/v1/admin/references', '/api/v1/admin/users', '/api/v1/admin/audit']
             routes += [f'/api/v1/admin/content/{key}' for key in ('people', 'publications', 'assets')]
             for path in routes:
                 self.assertEqual((await request(app, path))[0], 401)
@@ -263,10 +263,11 @@ class RegressionTests(unittest.TestCase):
                 self.assertNotIn(key, data['user'])
             for path in routes:
                 self.assertEqual((await request(app, path, token=token))[0], 200, path)
+            self.assertEqual((await request(app, '/api/v1/admin/schema', token=token))[0], 404)
             self.assertEqual((await request(app, '/api/v1/admin/content/people', method='POST', token=token,
-                body={'data': Person(familyName='Test', id='p1', givenName='New Member').model_dump()}))[0], 403)
+                body={'data': Person(role='phd_student', familyName='Test', id='p1', givenName='New Member').model_dump()}))[0], 403)
             status, _ = await request(app, '/api/v1/admin/content/people', method='POST', token=token, csrf=data['csrf'],
-                body={'data': Person(familyName='Test', id='p1', givenName='New Member').model_dump()})
+                body={'data': Person(role='phd_student', familyName='Test', id='p1', givenName='New Member').model_dump()})
             self.assertEqual(status, 201)
             self.assertEqual((await request(app, '/api/v1/auth/logout', method='POST', token=token, csrf=data['csrf']))[0], 200)
             self.assertEqual((await request(app, '/api/v1/auth/session', token=token))[0], 401)
@@ -349,7 +350,7 @@ class RegressionTests(unittest.TestCase):
             local_admin(store, recover=True)
         changed = store.read(('users',))['users'][0]
         self.assertEqual(changed['id'], original['id'])
-        self.assertEqual(changed['authVersion'], original['authVersion'] + 1)
+        self.assertNotIn('authVersion',changed)
         self.assertTrue(PASSWORDS.verify(changed['passwordHash'], 'replacement-password8'))
         self.assertFalse(list(store.root.rglob('*.key')))
 
@@ -367,7 +368,7 @@ class RegressionTests(unittest.TestCase):
                 status, row = await request(app, f'/api/v1/admin/content/{resource}', method='POST', body={'data': data}, **auth)
                 self.assertEqual(status, 201)
                 key = 'givenName' if resource == 'people' else 'metadata' if resource == 'assets' else 'title'
-                data[key] = {**data[key], 'alt': 'Changed'} if resource == 'assets' else 'Changed'
+                data[key] = {**data[key], 'caption': 'Changed'} if resource == 'assets' else 'Changed'
                 status, updated = await request(app, f'/api/v1/admin/content/{resource}/{data["id"]}', method='PUT', body={'data': data, 'version': row['version']}, **auth)
                 self.assertEqual(status, 200)
                 visible = self.public.read((resource,))[resource]
@@ -389,7 +390,7 @@ class RegressionTests(unittest.TestCase):
                     self.assertEqual(error.exception.status_code, 403)
                     with (patch.object(app.state.store, 'read', return_value={'users': [changed]}),
                           patch.object(app.state.store, 'change', side_effect=AssertionError('must not write'))):
-                        status, _ = await request(app, '/api/v1/admin/schema', token=token)
+                        status, _ = await request(app, '/api/v1/admin/dashboard', token=token)
                         self.assertEqual(status, 403)
             with self.assertRaises(HTTPException):
                 app.state.security.issue({**self.user, 'active': False})
@@ -399,7 +400,7 @@ class RegressionTests(unittest.TestCase):
     def test_revoked_session_rejected_by_preflight(self):
         async def run(app):
             token, session = app.state.security.issue(self.user)
-            self.store.change(lambda s: s['users'][0].update(authVersion=2), resources=('users',))
+            self.store.change(lambda s: s['users'][0].update(version=2), resources=('users',))
             status, _ = await request(app, '/api/v1/admin/content/people', method='POST', body={}, token=token, csrf=session.csrf)
             self.assertEqual(status, 401)
         self.with_app(run)
@@ -408,7 +409,7 @@ class RegressionTests(unittest.TestCase):
     def test_credentials_changed_during_password_check_cannot_login(self):
         async def run(app):
             def verify(encoded, value):
-                self.store.change(lambda s: s['users'][0].update(authVersion=2), resources=('users',))
+                self.store.change(lambda s: s['users'][0].update(version=2), resources=('users',))
                 return True
             with patch('lab_backend.auth.verify_password', side_effect=verify):
                 status, _ = await request(app, '/api/v1/auth/login', method='POST',
@@ -449,7 +450,7 @@ class RegressionTests(unittest.TestCase):
         """新增/修改不需發布；舊狀態欄位不得寫入，版本衝突仍拒絕。"""
         async def run(app):
             token, session = app.state.security.issue(self.user)
-            person = Person(familyName='Test', id='p1', givenName='New Member').model_dump()
+            person = Person(role='phd_student', familyName='Test', id='p1', givenName='New Member').model_dump()
             status, row = await request(app, '/api/v1/admin/content/people', method='POST',
                                         body={'data': person}, token=token, csrf=session.csrf)
             self.assertEqual(status, 201)
@@ -459,7 +460,7 @@ class RegressionTests(unittest.TestCase):
             self.assertEqual(visible['givenName'], 'New Member')
             self.assertNotIn('publishState', visible)
             self.assertNotIn('publishedAt', visible)
-            self.assertNotIn('_version', visible)
+            self.assertNotIn('version', visible)
             with self.store.connection() as conn:
                 fields = [r[1] for r in conn.execute('PRAGMA content.table_info(people)')]
                 self.assertNotIn('publishState', fields)
@@ -483,7 +484,7 @@ class RegressionTests(unittest.TestCase):
             token, session = app.state.security.issue(self.user)
             auth = {'token': token, 'csrf': session.csrf}
             base = '/api/v1/admin/content/people'
-            person = {'id': 'p1', 'givenName': 'Member', 'familyName': 'Test'}
+            person = {'id': 'p1', 'givenName': 'Member', 'role':'phd_student', 'familyName': 'Test'}
             status, created = await request(app, base, method='POST', body={'data': person}, **auth)
             self.assertEqual(status, 201)
             before = self.store.read(include_audit=True)
@@ -494,7 +495,7 @@ class RegressionTests(unittest.TestCase):
             for invalid in ({'createdAt': ''}, {'links': [{'label': 'Link', 'url': ''}]},
                             {'portrait': {'url': 'javascript:alert(1)'}},
                             {'portrait': {'url': '/assets/file.pdf', 'metadata': {'mimeType': 'application/pdf'}}},
-                            {'_version': 1}, {'publishState': 'published'}, {'givenName': 123}):
+                            {'version': 1}, {'publishState': 'published'}, {'givenName': 123}):
                 status, _ = await request(app, base + '/p1', method='PUT',
                                           body={'data': {**person, **invalid}, 'version': 1}, **auth)
                 self.assertEqual(status, 422)
@@ -522,8 +523,11 @@ class RegressionTests(unittest.TestCase):
         async def run(app):
             token, session = app.state.security.issue(self.user)
             auth = {'token': token, 'csrf': session.csrf}
-            data = {'id': 'p1', 'familyName': 'Chen', 'givenName': 'Amy'}
-            _, row = await request(app, '/api/v1/admin/content/people', method='POST', body={'data': {**data, 'portrait': {'url': '/assets/p.jpg'}}}, **auth)
+            data = {'id': 'p1', 'role':'phd_student', 'familyName': 'Chen', 'givenName': 'Amy'}
+            # 旧卷可以含初始化路径。网页新增不能手填路径，普通 PUT 仍可清除原照片。
+            initial = Person(**data, portrait='/assets/p.jpg').model_dump()
+            self.store.change(lambda s: s['people'].append({**initial, **new_metadata()}))
+            row = (await request(app, '/api/v1/admin/content/people', **auth))[1]['items'][0]
             for field, value in [('name', 'Wrong'), ('publicationIds', []), ('isDemo', False), ('portraitAssetId', 'photo'),
                                  ('slug', 'old-alias'), ('sourceUrl', 'https://example.invalid/profile'), ('affiliation', 'Unused')]:
                 self.assertEqual((await request(app, '/api/v1/admin/content/people/p1', method='PUT', body={'data': {**data, field: value}, 'version': 1}, **auth))[0], 422)
@@ -531,7 +535,7 @@ class RegressionTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertIsNone(updated['data']['portrait'])
             self.assertEqual(updated['created'], row['created'])
-            self.assertEqual(updated['data']['name'], 'Amy Chen')
+            self.assertEqual(updated['data']['name'], 'Amy CHEN')
         self.with_app(run)
 
 
@@ -559,7 +563,7 @@ class RegressionTests(unittest.TestCase):
                 expected = {(key,) for key, sql_type, _ in documented if ('PK' in sql_type or 'UNIQUE' in sql_type) and key != '_singleton'}
                 self.assertEqual(unique, expected)
                 count += len(actual)
-        self.assertEqual(count, 47)
+        self.assertEqual(count, 46)
 
     def test_merged_history_is_server_owned_and_not_public(self):
         """管理歷史保留建立者；公開頁面不再需要時間或操作者。"""
@@ -573,7 +577,7 @@ class RegressionTests(unittest.TestCase):
             other = {'token': other_token, 'csrf': other_session.csrf}
             samples = {
                 'assets': {'id': 'x', 'url': '/assets/photo.jpg', 'metadata': {'purpose': 'group_photo'}},
-                'people': {'id': 'x', 'familyName': 'Chen', 'givenName': 'Amy'},
+                'people': {'id': 'x', 'role':'phd_student', 'familyName': 'Chen', 'givenName': 'Amy'},
                 'publications': {'id': 'x', 'title': 'Paper', 'year': 2026, 'authors': [{'name': 'Author'}]},
             }
             for resource, data in samples.items():
@@ -593,6 +597,12 @@ class RegressionTests(unittest.TestCase):
                                  {'data': data, 'version': 1, key: value}):
                         self.assertEqual((await request(app, path + '/x', method='PUT', body=body, **other))[0], 422)
                 self.assertEqual(self.store.read(include_audit=True), before)
+                # 相同内容不改版本、历史或审计，随后执行实际修改。
+                same = await request(app, path + '/x', method='PUT', body={'data':data, 'version':1}, **other)
+                self.assertEqual(same[1]['version'], 1)
+                self.assertEqual(self.store.read(include_audit=True), before)
+                data.update({'people': {'givenName':'Emma'}, 'publications':{'title':'Revised'},
+                             'assets':{'metadata':{'purpose':'group_photo','caption':'Revised'}}}[resource])
                 with patch('lab_backend.content.now', return_value='2026-11-06T11:00:00+00:00'):
                     status, changed = await request(app, path + '/x', method='PUT', body={'data': data, 'version': 1}, **other)
                 self.assertEqual(status, 200)
@@ -630,9 +640,9 @@ class RegressionTests(unittest.TestCase):
             self.public.read(('assets',))
 
     def test_public_page_contracts_and_no_private_routes(self):
-        """首頁僅三篇；列表有簡介，詳情同快照帶論文；舊路由與私有欄位不公開。"""
+        """首页只读合照，名片采用状态投影，详情同快照返回论文。"""
         def content(state):
-            state['people'] = [{**Person(familyName='Test', id=i, givenName=i, bioMarkdown='Intro').model_dump(), **new_metadata()} for i in ('p1', 'p2')]
+            state['people'] = [{**Person(role='phd_student', familyName='Test', id=i, givenName=i, bioMarkdown='Intro').model_dump(), **new_metadata()} for i in ('p1', 'p2')]
             state['assets'] = [{**Asset(id=i, url=f'/assets/{i}.png', metadata={'purpose': purpose}).model_dump(), **new_metadata()}
                                for i, purpose in [('asset1', 'group_photo'), ('unlisted-photo', 'group_photo'), ('logo', 'other')]]
             state['publications'] = [{**Publication(id=f'paper{i}', title='Paper', year=2026-i,
@@ -647,26 +657,25 @@ class RegressionTests(unittest.TestCase):
                 self.assertEqual(set(home), set(Home.model_fields))
                 self.assertEqual(headers[b'cache-control'], b'no-store')
                 self.assertNotIn(b'set-cookie', headers)
-                self.assertEqual(home['counts'], {'publications': 4})
-                self.assertEqual([p['id'] for p in home['recentPublications']], ['paper4', 'paper3', 'paper1'])
+                self.assertEqual(set(home), {'assets'})
                 self.assertEqual([a['id'] for a in home['assets']], ['asset1', 'unlisted-photo'])
-                self.assertEqual(set(home['recentPublications'][0]), {'id', 'title', 'year', 'type', 'venue'})
                 _, summaries = await request(app, '/api/v1/public/people')
                 self.assertEqual([p['id'] for p in summaries], ['p1', 'p2'])
-                self.assertEqual(summaries[0]['bioMarkdown'], 'Intro')
+                self.assertEqual(summaries[0]['status'], 'member')
                 self.assertNotIn('publicationIds', summaries[0])
                 self.assertNotIn('publicEmail', summaries[0])
-                self.assertEqual(set(summaries[0]), {'id', 'familyName', 'givenName', 'englishName', 'name', 'title', 'portrait', 'bioMarkdown', 'memberships', 'alumniSince'})
+                self.assertEqual(set(summaries[0]), {'id', 'englishName', 'name', 'title', 'portrait', 'status', 'alumniSince'})
                 _, detail = await request(app, '/api/v1/public/people/p1')
                 self.assertEqual([p['id'] for p in detail['publications']], ['paper4', 'paper3', 'paper1', 'paper2'])
-                self.assertEqual(set(detail['person']), set(summaries[0]) | {'interests', 'publicEmail', 'links'})
+                self.assertEqual(set(detail['person']), set(summaries[0]) | {'bioMarkdown', 'interests', 'publicEmail', 'links'})
+                self.assertEqual(detail['person']['bioMarkdown'], 'Intro')
                 self.assertEqual(detail['publications'], (await request(app, '/api/v1/public/publications'))[1])
-                self.assertEqual(set(detail['publications'][0]), {'id', 'title', 'year', 'type', 'venue', 'authors', 'pdfPath', 'sourceUrl'})
+                self.assertEqual(set(detail['publications'][0]), {'id', 'title', 'year', 'type', 'venueName', 'venueShortName', 'tags', 'authors', 'pdfPath', 'sourceUrl'})
                 self.assertEqual(detail['publications'][0]['pdfPath'], '/assets/papers/paper4.pdf')
                 self.assertEqual((await request(app, '/api/v1/public/people/p2'))[1]['publications'], [])
                 self.assertEqual(await request(app, '/api/v1/public/people/missing'), (404, {'detail': '找不到成员'}))
                 self.store.change(lambda s: s['publications'][-1].update(title='Changed'))
-                self.assertEqual((await request(app, '/api/v1/public/home'))[1]['recentPublications'][0]['title'], 'Changed')
+                self.assertEqual((await request(app, '/api/v1/public/publications'))[1][0]['title'], 'Changed')
                 self.assertEqual((await request(app, '/api/v1/admin/users'))[0], 404)
                 self.assertEqual((await request(app, '/api/v1/auth/session'))[0], 404)
                 self.assertEqual((await request(app, '/api/v1/public/home', method='POST', body={}))[0], 405)
@@ -685,7 +694,8 @@ class RegressionTests(unittest.TestCase):
                 status, people = await request(app, '/api/v1/public/people')
                 self.assertEqual(status, 200)
                 self.assertEqual(len(people), 3)
-                for path in ('/home', '/publications', '/people/person0'):
+                self.assertEqual((await request(app, '/api/v1/public/home'))[0], 200)
+                for path in ('/publications', '/people/person0'):
                     self.assertEqual((await request(app, '/api/v1/public' + path))[0], 503)
         with self.env():
             asyncio.run(run())
@@ -696,19 +706,19 @@ class RegressionTests(unittest.TestCase):
             token, session = app.state.security.issue(self.user)
             auth = {'token': token, 'csrf': session.csrf}
             path = '/api/v1/admin/content/people'
-            data = {'id': 'person', 'familyName': 'Example', 'givenName': 'An', 'englishName': 'Avery'}
+            data = {'id': 'person', 'role':'phd_student', 'familyName': 'Example', 'givenName': 'An', 'englishName': 'Avery'}
             status, row = await request(app, path, method='POST', body={'data': data}, **auth)
             self.assertEqual(status, 201)
             self.assertEqual(row['data']['englishName'], 'Avery')
             self.assertEqual(decode_csv('people', encode_csv('people', [data_only('people', row['data'])], private=False), private=False)[0]['englishName'], 'Avery')
             status, _ = await request(app, path, method='POST', body={'data': {**data, 'id': 'old', 'preferredName': 'Old'}}, **auth)
             self.assertEqual(status, 422)
-            for version, value in enumerate([None, '', 'English Name'], 1):
+            for version, value in [(1,None),(2,''),(2,'English Name')]:
                 status, row = await request(app, path + '/person', method='PUT', body={'data': {**data, 'englishName': value}, 'version': version}, **auth)
                 self.assertEqual(status, 200)
                 person = (await request(public_app(), '/api/v1/public/people/person'))[1]['person']
-                self.assertEqual(person['englishName'], value)
-                self.assertEqual(person['name'], 'An Example')
+                self.assertEqual(person['englishName'], value or None)
+                self.assertEqual(person['name'], 'An EXAMPLE')
             invalid = {'id': 'bad-photo', 'url': '/assets/paper.pdf', 'metadata': {'purpose': 'group_photo', 'mimeType': 'application/pdf'}}
             self.assertEqual((await request(app, '/api/v1/admin/content/assets', method='POST', body={'data': invalid}, **auth))[0], 422)
             self.assertEqual(self.store.read(('assets',))['assets'], [])
@@ -721,7 +731,7 @@ class RegressionTests(unittest.TestCase):
             auth = {'token': token, 'csrf': session.csrf}
             path = '/api/v1/admin/content/people'
             data = {'id': 'alumni', 'familyName': 'Example', 'givenName': 'Alex',
-                    'memberships': [{'role': 'masters_student', 'isCurrent': False}], 'alumniSince': '2026-06'}
+                    'role':'masters_student', 'alumniSince': '2026-06'}
             status, row = await request(app, path, method='POST', body={'data': data}, **auth)
             self.assertEqual(status, 201)
             self.assertEqual(row['data']['alumniSince'], '2026-06')
@@ -742,7 +752,7 @@ class RegressionTests(unittest.TestCase):
                     body=body, **auth)
                 self.assertEqual(status, 422)
                 self.assertEqual(self.store.read(include_audit=True), before)
-            for invalid in ('', '2026', '2026-6', '2026-00', '2026-13', '0000-01', '2026-06-01', '2026-06 ', '２０２６-０６', 202606, True):
+            for invalid in ('9999-12', '2026', '2026-6', '2026-00', '2026-13', '0000-01', '2026-06-01', '2026-06 ', '２０２６-０６', 202606, True):
                 with self.subTest(invalid=invalid):
                     status, _ = await request(app, path + '/alumni', method='PUT',
                         body={'data': {**data, 'alumniSince': invalid}, 'version': row['version']}, **auth)
@@ -750,7 +760,7 @@ class RegressionTests(unittest.TestCase):
                     self.assertEqual(self.store.read(include_audit=True), before)
             # 同一公開app在每次更新後讀到新值，並保留其餘身份欄位。
             public = public_app()
-            for month in ('0001-01', '9999-12', None, '2024-02'):
+            for month in ('0001-01', '2023-12', None, '2024-02'):
                 status, row = await request(app, path + '/alumni', method='PUT',
                     body={'data': {**data, 'alumniSince': month}, 'version': row['version']}, **auth)
                 self.assertEqual(status, 200)
@@ -758,7 +768,8 @@ class RegressionTests(unittest.TestCase):
                 person = (await request(public, '/api/v1/public/people/alumni'))[1]['person']
                 self.assertEqual(person['alumniSince'], month)
                 self.assertNotIn('graduationDate', person)
-                self.assertEqual(person['memberships'], data['memberships'])
+                self.assertEqual(person['status'], 'alumni' if month else 'member')
+                self.assertEqual(row['data']['role'], data['role'])
             status, row = await request(app, path + '/alumni', method='PUT',
                 body={'data': {k: v for k, v in data.items() if k != 'alumniSince'}, 'version': row['version']}, **auth)
             self.assertEqual(status, 200)
@@ -769,8 +780,8 @@ class RegressionTests(unittest.TestCase):
 
     def test_graduation_month_csv_preview_apply_and_batch_rejection(self):
         """CSV使用相同年月規則；預覽不寫入，合法年月與null保留，壞列整批拒絕。"""
-        people = [Person(id='alumni', familyName='Example', givenName='Alex', alumniSince='2026-06', memberships=[{'role': 'masters_student', 'isCurrent': False}]).model_dump(),
-                  Person(id='current', familyName='Example', givenName='Sam').model_dump()]
+        people = [Person(id='alumni', familyName='Example', givenName='Alex', alumniSince='2026-06', role='masters_student').model_dump(),
+                  Person(role='phd_student', id='current', familyName='Example', givenName='Sam').model_dump()]
         directory = self.csv_batch(people)
         before = self.store.read(include_audit=True)
         import_csv(self.store, directory)
@@ -802,7 +813,7 @@ class RegressionTests(unittest.TestCase):
             past = {'role': 'masters_student', 'isCurrent': False}
             current = {'role': 'phd_student', 'isCurrent': True}
             data = {'id': 'alumni', 'familyName': 'Example', 'givenName': 'Alex',
-                    'memberships': [past], 'alumniSince': '2026-06'}
+                    'role': past['role'], 'alumniSince': '2026-06'}
             before = self.store.read(include_audit=True)
             # role寫alumni但仍標為現任，也不能繞過規則。
             for memberships in ([], [current], [past, current], [{'role': 'alumni'}]):
@@ -818,14 +829,17 @@ class RegressionTests(unittest.TestCase):
                 self.assertEqual(status, 422)
                 self.assertEqual(self.store.read(include_audit=True), before)
             status, row = await request(app, path + '/alumni', method='PUT',
-                body={'data': {**data, 'memberships': [current], 'alumniSince': None}, 'version': row['version']}, **auth)
+                body={'data': {**data, 'role': current['role'], 'alumniSince': None}, 'version': row['version']}, **auth)
             self.assertEqual(status, 200)
             public = public_app()
             self.assertIsNone((await request(public, '/api/v1/public/people/alumni'))[1]['person']['alumniSince'])
-            # 多個歷任身份仍是校友；可重新填年月，也允許日期未知的校友。
+            # 即使全部是过去身份也只允许一个。拒绝重复选择后仍可按原版本保存。
+            bad = dict(data, memberships=[past, {**current, 'isCurrent': False}])
+            self.assertEqual((await request(app, path + '/alumni', method='PUT',
+                body={'data':bad, 'version':row['version']}, **auth))[0], 422)
             for graduation in ('2026-06', None):
                 status, row = await request(app, path + '/alumni', method='PUT',
-                    body={'data': {**data, 'memberships': [past, {**current, 'isCurrent': False}],
+                    body={'data': {**data, 'role': past['role'],
                                    'alumniSince': graduation}, 'version': row['version']}, **auth)
                 self.assertEqual(status, 200)
                 self.assertEqual((await request(public, '/api/v1/public/people'))[1][0]['alumniSince'], graduation)
@@ -834,11 +848,11 @@ class RegressionTests(unittest.TestCase):
     def test_graduation_membership_rule_applies_to_offline_batches(self):
         """CSV整批、初始化及恢復寫入邊界共用身份檢查，錯誤時保留原內容與審計。"""
         person = Person(id='valid', familyName='Example', givenName='Alex', alumniSince='2026-06',
-                        memberships=[{'role': 'masters_student', 'isCurrent': False}]).model_dump()
+                        role='masters_student').model_dump()
         before = self.store.read(include_audit=True)
         for memberships in ([], [{'role': 'alumni', 'isCurrent': True}],
-                            [*person['memberships'], {'role': 'phd_student', 'isCurrent': True}]):
-            invalid = {**person, 'id': 'invalid', 'memberships': memberships}
+                            [{'role':person['role']}, {'role': 'phd_student', 'isCurrent': True}]):
+            invalid = {**person, 'id': 'invalid', 'role': memberships}
             directory = self.csv_batch([person, invalid])
             for apply in (False, True):
                 with self.assertRaises(ValueError):
@@ -854,14 +868,13 @@ class RegressionTests(unittest.TestCase):
                 self.store.replace(state)
             self.assertEqual(self.store.read(include_audit=True), before)
 
-    def test_public_rejects_stored_graduation_with_current_membership(self):
-        """直接損壞暫存庫亦不能讓非校友日期出現在API，讀取失敗回503。"""
+    def test_public_rejects_stored_invalid_graduation(self):
+        """直接損壞暫存庫亦不能讓無效日期出現在API，讀取失敗回503。"""
         person = Person(id='alumni', familyName='Example', givenName='Alex', alumniSince='2026-06',
-                        memberships=[{'role': 'masters_student', 'isCurrent': False}]).model_dump()
+                        role='masters_student').model_dump()
         self.store.change(lambda state: state['people'].append({**person, **new_metadata()}))
         with closing(sqlite3.connect(self.store.content_path)) as conn, conn:
-            conn.execute('UPDATE people SET memberships=? WHERE id=?',
-                         (json.dumps([{'role': 'phd_student', 'isCurrent': True}]), person['id']))
+            conn.execute('UPDATE people SET alumniSince=? WHERE id=?', ('2026-15', person['id']))
         async def run():
             app = public_app()
             for path in ('/api/v1/public/people', '/api/v1/public/people/alumni'):
@@ -877,7 +890,7 @@ class RegressionTests(unittest.TestCase):
             for resource in ('people', 'publications'):
                 self.assertEqual(await request(public, f'/api/v1/public/{resource}'), (200, []))
             self.assertEqual(await request(public, '/api/v1/public/home'), (200, {
-                'assets': [], 'recentPublications': [], 'counts': {'publications': 0}}))
+                'assets': []}))
             for resource in ('lab', 'assets', 'people/p1/publications', 'publications/paper1', 'researchAreas', 'opportunities', 'siteSettings', 'news', 'schemaVersion'):
                 self.assertEqual((await request(public, f'/api/v1/public/{resource}'))[0], 404)
             for resource in ('researchAreas', 'opportunities', 'siteSettings', 'news', 'schemaVersion'):
@@ -896,13 +909,15 @@ class RegressionTests(unittest.TestCase):
             token, session = app.state.security.issue(self.user)
             auth = {'token': token, 'csrf': session.csrf}
             base = '/api/v1/admin/content/'
-            asset = {'id': 'asset', 'url': '/assets/image.jpg', 'metadata': {'mimeType': 'image/jpeg', 'alt': 'Picture', 'caption': 'Caption', 'credit': 'Lab', 'purpose': 'other'}}
+            asset = {'id': 'asset', 'url': '/assets/image.jpg', 'metadata': {'mimeType': 'image/jpeg', 'caption': 'Caption', 'purpose': 'other'}}
             status, created = await request(app, base + 'assets', method='POST', body={'data': asset}, **auth)
             self.assertEqual(status, 201)
             self.assertEqual(created['data'], asset)
-            self.assertEqual((await request(app, '/api/v1/admin/references', **auth))[1]['assets'][0]['label'], 'Picture')
+            self.assertEqual((await request(app, '/api/v1/admin/references', **auth))[1]['assets'][0]['label'], 'Caption')
             before = self.store.read(include_audit=True)
             for bad in ({**asset, 'width': 10}, {**asset, 'height': None}, {**asset, 'alt': 'Old format'},
+                        {**asset, 'metadata': {**asset['metadata'], 'alt':'Removed'}},
+                        {**asset, 'metadata': {**asset['metadata'], 'displayName':'Image label'}},
                         {**asset, 'metadata': {**asset['metadata'], 'height': None}}):
                 self.assertEqual((await request(app, base + 'assets/asset', method='PUT', body={'data': bad, 'version': 1}, **auth))[0], 422)
             self.assertEqual(self.store.read(include_audit=True), before)
@@ -914,7 +929,7 @@ class RegressionTests(unittest.TestCase):
                 body={'data': {**data, 'slug': 'old-paper'}, 'version': 1}, **auth))[0], 422)
             self.assertEqual((await request(public_app(), '/api/v1/public/publications'))[1][0]['pdfPath'], data['pdfPath'])
             before = self.store.read(include_audit=True)
-            for path in ('', '/etc/passwd', 'https://example.org/p.pdf', '//example.org/p.pdf', '/assets/../secret.pdf',
+            for path in ('/etc/passwd', 'https://example.org/p.pdf', '//example.org/p.pdf', '/assets/../secret.pdf',
                          '/assets/%2e%2e/p.pdf', '/assets/p.pdf?download=1', '/assets/p.pdf#x', '/assets/p.png', '/assets/p.pdf\n'):
                 self.assertEqual((await request(app, base + 'publications/paper', method='PUT', body={'data': {**data, 'pdfPath': path}, 'version': 1}, **auth))[0], 422)
             self.assertEqual(self.store.read(include_audit=True), before)
@@ -930,12 +945,12 @@ class RegressionTests(unittest.TestCase):
             return folder
         folder = self.with_app(run)
         import_csv(self.store, folder, apply=True)
-        self.assertEqual(self.public.read(('assets',))['assets'][1]['metadata']['alt'], 'Picture')
+        self.assertEqual(self.public.read(('assets',))['assets'][1]['metadata']['caption'], 'Caption')
         self.assertEqual(self.public.read(('publications',))['publications'][0]['pdfPath'], '/assets/papers/paper-1.pdf')
 
     def test_sql_parameter_binding_and_reference_validation(self):
         """文字中的 SQL 不可被執行；作者關聯與不可刪除引用仍由交易驗證。"""
-        person = {**Person(familyName='Test', id='p1', givenName="Robert'); DROP TABLE people;--").model_dump(), **new_metadata()}
+        person = {**Person(role='phd_student', familyName='Test', id='p1', givenName="Robert'); DROP TABLE people;--").model_dump(), **new_metadata()}
         self.store.change(lambda s: s['people'].append(person))
         self.assertEqual(self.public.read(('people',))['people'][0]['givenName'], person['givenName'])
         paper = {**Publication(id='paper1', title='Paper', year=2026,
@@ -956,7 +971,7 @@ class RegressionTests(unittest.TestCase):
                 raise RuntimeError('injected before audit insert')
             return original(conn, resource, rows, **kwargs)
         def operation(s):
-            s['people'].append({**Person(familyName='Test', id='p1', givenName='Uncommitted').model_dump(), **new_metadata()})
+            s['people'].append({**Person(role='phd_student', familyName='Test', id='p1', givenName='Uncommitted').model_dump(), **new_metadata()})
             s['users'][0]['version'] += 1
             audit(s, 'admin1', 'must.rollback')
         with patch.object(self.store, 'insert_rows', side_effect=fail), self.assertRaises(RuntimeError):
@@ -966,28 +981,29 @@ class RegressionTests(unittest.TestCase):
 
     def test_corrupt_nested_content_fails_closed_without_leaking_raw_input(self):
         """外部損壞的 JSON 也必須回泛化 503，不能當成有效內容或回傳原始值。"""
-        self.store.change(lambda s: s['people'].append({**Person(familyName='Test', id='p1', givenName='Member').model_dump(), **new_metadata()}))
+        self.store.change(lambda s: s['people'].append({**Person(role='phd_student', familyName='Test', id='p1', givenName='Member').model_dump(), **new_metadata()}))
         with closing(sqlite3.connect(self.store.content_path)) as conn, conn:
-            conn.execute('UPDATE people SET memberships=? WHERE id=?', ('not-json-sensitive-value', 'p1'))
+            conn.execute('UPDATE people SET interests=? WHERE id=?', ('not-json-sensitive-value', 'p1'))
         with self.assertRaises(StoreError):
             self.public.read(('people',))
         async def run():
             app = public_app()
-            status, body = await request(app, '/api/v1/public/people')
+            self.assertEqual((await request(app, '/api/v1/public/people'))[0], 200)  # 列表不读取兴趣
+            status, body = await request(app, '/api/v1/public/people/p1')
             self.assertEqual(status, 503)
             self.assertNotIn('not-json-sensitive-value', str(body))
         with self.env():
             asyncio.run(run())
 
     def test_writer_serialization_preserves_version_conflicts(self):
-        self.store.change(lambda s: s['people'].append({**Person(familyName='Test', id='p1', givenName='Original').model_dump(), **new_metadata()}))
+        self.store.change(lambda s: s['people'].append({**Person(role='phd_student', familyName='Test', id='p1', givenName='Original').model_dump(), **new_metadata()}))
         barrier = threading.Barrier(2)
         def edit(name):
             def operation(s):
                 row = s['people'][0]
-                if row['_version'] != 1:
+                if row['version'] != 1:
                     raise HTTPException(409, 'conflict')
-                row.update(givenName=name, _version=2)
+                row.update(givenName=name, version=2)
                 audit(s, 'admin1', 'edit', name)
             barrier.wait()
             try:
@@ -1034,7 +1050,7 @@ class RegressionTests(unittest.TestCase):
         self.with_app(run)
 
     def test_read_transaction_stays_consistent_and_new_request_sees_commit(self):
-        self.store.change(lambda s: s['people'].append({**Person(familyName='Test', id='p1', givenName='Old').model_dump(), **new_metadata()}))
+        self.store.change(lambda s: s['people'].append({**Person(role='phd_student', familyName='Test', id='p1', givenName='Old').model_dump(), **new_metadata()}))
         with ThreadPoolExecutor(max_workers=2) as pool:
             with self.public.connection() as conn:
                 self.assertEqual(self.public.read_rows(conn, 'people')[0]['givenName'], 'Old')
@@ -1086,10 +1102,29 @@ class RegressionTests(unittest.TestCase):
         (directory / 'people.csv').write_text(encode_csv('people', people, private=False))
         return directory
 
+    def test_csv_normalizes_only_surname_and_legacy_role(self):
+        person = Person(id='sample',familyName='Sample',givenName='Chon Kit',englishName='Ben',
+                        role='professor').model_dump()
+        # 使用原始 CSV 输入，避免夹具先替导入程序完成大小写转换。
+        person.update(familyName=' Lao ',role='faculty')
+        batch = self.csv_batch([person])
+        import_csv(self.store,batch)
+        self.assertFalse(self.store.read(('people',))['people'])
+        import_csv(self.store,batch,apply=True)
+        item, = self.store.read(('people',))['people']
+        self.assertEqual((item['englishName'],item['givenName'],item['familyName']),('Ben','Chon Kit','LAO'))
+        self.assertEqual(item['role'],'professor')
+        for invalid in ([],[{'role':'unknown'}],[{'role':'professor'}]*2):
+            rejected = self.csv_batch([dict(person,id='other',role=invalid)])
+            for apply in (False,True):
+                with self.assertRaises(ValueError):
+                    import_csv(self.store,rejected,apply=apply)
+        self.assertEqual(len(self.store.read(('people',))['people']),1)
+
     def test_csv_preview_then_apply_is_public_and_skips_existing_ids(self):
-        old = Person(familyName='Test', id='p1', givenName='Keep Original').model_dump()
+        old = Person(role='phd_student', familyName='Test', id='p1', givenName='Keep Original').model_dump()
         self.store.change(lambda s: s['people'].append({**old, **new_metadata()}))
-        directory = self.csv_batch([{**old, 'givenName': 'Must Not Replace'}, Person(familyName='Test', id='p2', givenName='New Member').model_dump()])
+        directory = self.csv_batch([{**old, 'givenName': 'Must Not Replace'}, Person(role='phd_student', familyName='Test', id='p2', givenName='New Member').model_dump()])
         before = self.store.read(include_audit=True)
         import_csv(self.store, directory)
         self.assertEqual(self.store.read(include_audit=True), before)
@@ -1100,7 +1135,7 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(self.store.read_audit()['items'][0]['action'], 'content.import')
 
     def test_csv_invalid_batch_is_atomic_and_respects_maintenance_lock(self):
-        directory = self.csv_batch([Person(familyName='Test', id='p1', givenName='Valid').model_dump()])
+        directory = self.csv_batch([Person(role='phd_student', familyName='Test', id='p1', givenName='Valid').model_dump()])
         paper = Publication(id='paper', title='Bad Link', year=2026,
                             authors=[Author(personId='missing', name='Missing')]).model_dump()
         (directory / 'publications.csv').write_text(encode_csv('publications', [paper], private=False))
@@ -1117,7 +1152,7 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(self.store.read(include_audit=True), before)
 
     def test_csv_duplicate_id_and_old_state_columns_rejected(self):
-        person = Person(familyName='Test', id='p1', givenName='Member').model_dump()
+        person = Person(role='phd_student', familyName='Test', id='p1', givenName='Member').model_dump()
         directory = self.csv_batch([person, person])
         with self.assertRaises(ValueError):
             import_csv(self.store, directory, apply=True)
@@ -1127,9 +1162,23 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(self.public.read(('people',))['people'], [])
         self.assertEqual(self.store.read_audit()['total'], 0)
 
+    def test_csv_portrait_folder_is_reserved_for_its_owner(self):
+        """离线新增同样不能把专属目录的照片分给另一名成员。"""
+        relative = 'portraits/owner/' + 'a' * 32 + '.webp'
+        self.add_files(relative)
+        person = Person(role='phd_student', id='other', familyName='Test', givenName='Alex',
+                        portrait='./assets/'+relative).model_dump()
+        before = self.store.read(include_audit=True)
+        for apply in (False, True):
+            with self.assertRaises(ValueError):
+                import_csv(self.store, self.csv_batch([person]), apply)
+            self.assertEqual(self.store.read(include_audit=True), before)
+        import_csv(self.store, self.csv_batch([dict(person,id='owner')]), apply=True)
+        self.assertEqual(self.store.read(('people',))['people'][0]['id'], 'owner')
+
     def test_csv_whitespace_and_media_rules_apply_to_new_rows_only(self):
         """任何一项有误都不能部分提交；旧数据仍可读、同 ID 仍跳过。"""
-        valid = Person(id='ok', familyName='Example', givenName='Test').model_dump()
+        valid = Person(role='phd_student', id='ok', familyName='Example', givenName='Test').model_dump()
         legacy = dict(valid, id='legacy', familyName='   ')
         self.store.change(lambda s: s['people'].append({**legacy, **new_metadata()}))
         before = self.store.read(include_audit=True)
@@ -1139,7 +1188,7 @@ class RegressionTests(unittest.TestCase):
         for field in ('familyName', 'givenName', 'links', 'portrait', 'title', 'authors'):
             value = {'links': [{'url': 'https://example.org', 'label': '  '}],
                      'authors': [{'personId': None, 'name': '\t'}],
-                     'portrait': {'url': '/assets/document.pdf'}}.get(field, ' \u3000')
+                     'portrait': '/assets/document.pdf'}.get(field, ' \u3000')
             resource = 'publications' if field in ('title', 'authors') else 'people'
             extra = [dict(paper, **{field: value})] if resource == 'publications' else []
             people = [valid, legacy] if extra else [valid, legacy, dict(valid, id='bad', **{field: value})]
@@ -1160,7 +1209,7 @@ class RegressionTests(unittest.TestCase):
         from lab_backend.cli import main
 
         self.add_files('avatar.png')
-        person = Person(id='p1', familyName='Example', givenName='PrivateTest',
+        person = Person(role='phd_student', id='p1', familyName='Example', givenName='PrivateTest',
                         bioMarkdown='First line\nSecond line').model_dump()
         linked = dict(person, id='p2', links=[{'label': 'CV', 'url': './assets/private-cv.pdf'}])
         directory = self.csv_batch([person, linked])
@@ -1182,8 +1231,8 @@ class RegressionTests(unittest.TestCase):
 
     def test_people_and_publications_can_exceed_planning_estimates(self):
         """30 人／300 篇不是上限，CSV、API 新增修改與公開讀取都可超出估算。"""
-        people = [Person(familyName='Test', id=f'p{i}', givenName='Member').model_dump() for i in range(30)]
-        people[0]['memberships'] = [{'role': 'Alumni', 'isCurrent': False}]
+        people = [Person(role='phd_student', familyName='Test', id=f'p{i}', givenName='Member').model_dump() for i in range(30)]
+        people[0]['role'] = 'phd_student'
         paper = Publication(id='paper', title='Paper', year=2026, authors=[Author(personId='p0', name='Member')]).model_dump()
         directory = self.csv_batch(people)
         (directory / 'publications.csv').write_text(encode_csv('publications',
@@ -1192,7 +1241,7 @@ class RegressionTests(unittest.TestCase):
         async def run(app):
             token, session = app.state.security.issue(self.user)
             for resource, data, field in (
-                ('people', Person(familyName='Test', id='p30', givenName='Thirty-first').model_dump(), 'givenName'),
+                ('people', Person(role='phd_student', familyName='Test', id='p30', givenName='Thirty-first').model_dump(), 'givenName'),
                 ('publications', {**paper, 'id': 'paper300'}, 'title'),
             ):
                 status, row = await request(app, f'/api/v1/admin/content/{resource}', method='POST',
@@ -1244,7 +1293,7 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(self.store.read_audit()['items'][0]['action'], 'audit.archived')
 
     def test_encrypted_backup_restore_preview_and_wrong_password(self):
-        self.store.change(lambda s: s['people'].append({**Person(familyName='Test', id='p1', givenName='Backup Member', alumniSince='2020-06', memberships=[{'role': 'masters_student', 'isCurrent': False}]).model_dump(), **new_metadata()}))
+        self.store.change(lambda s: s['people'].append({**Person(familyName='Test', id='p1', givenName='Backup Member', alumniSince='2020-06', role='masters_student').model_dump(), **new_metadata()}))
         self.store.change(lambda s: audit(s, 'admin1', 'backup.test'), resources=())
         archive = self.root / 'backup.enc'
         with self.env(), patch('lab_backend.cli.password_prompt', return_value=self.password):
@@ -1261,7 +1310,7 @@ class RegressionTests(unittest.TestCase):
             restore(other, archive, apply=True)
         user = other.read(('users',))['users'][0]
         self.assertTrue(PASSWORDS.verify(user['passwordHash'], self.password))
-        self.assertEqual(user['authVersion'], self.user['authVersion'] + 1)
+        self.assertNotIn('authVersion',user)
         self.assertEqual(other.read_audit()['total'], 2)
         self.assertEqual(Store(other.root, public=True).read(('people',))['people'][0]['givenName'], 'Backup Member')
         self.assertEqual(Store(other.root, public=True).read(('people',))['people'][0]['alumniSince'], '2020-06')
@@ -1282,7 +1331,7 @@ class RegressionTests(unittest.TestCase):
 
     def test_previous_database_and_backup_formats_are_not_silently_reused(self):
         """欄位已不相容；舊庫只報錯，不自動刪表或冒充新格式。"""
-        for version in (6, 9):
+        for version in (6, 9, 10):
             with closing(sqlite3.connect(self.store.content_path)) as conn:
                 conn.execute(f'PRAGMA user_version={version}')
             before = self.store.content_path.read_bytes()
@@ -1308,7 +1357,7 @@ class RegressionTests(unittest.TestCase):
         async def run():
             app = public_app()
             async with app.router.lifespan_context(app):
-                self.assertEqual((await request(app, '/api/v1/public/home'))[1]['counts'], {'publications': 3})
+                self.assertEqual(set((await request(app, '/api/v1/public/home'))[1]), {'assets'})
                 self.assertEqual([p['id'] for p in (await request(app, '/api/v1/public/publications'))[1]], ['paper2', 'paper1', 'paper0'])
                 store.change(lambda state: state['publications'][0].update(year=2100, title='Edited oldest'))
                 self.assertEqual([p['id'] for p in (await request(app, '/api/v1/public/publications'))[1]], ['paper2', 'paper1', 'paper0'])
@@ -1330,7 +1379,7 @@ class RegressionTests(unittest.TestCase):
     def test_people_sort_photo_and_bidirectional_papers(self):
         """同姓穩定排序、直接照片、同名不誤連結及修改作者後反向關聯即時變更。"""
         def seed(state):
-            state['people'] = [{**Person(id=i, familyName=f, givenName=g, portrait={'url': '/assets/photo.jpg'}).model_dump(), **new_metadata()}
+            state['people'] = [{**Person(role='phd_student', id=i, familyName=f, givenName=g, portrait='/assets/photo.jpg').model_dump(), **new_metadata()}
                                for i, f, g in [('z', 'Wang', 'Zoe'), ('b', 'chen', 'Bob'), ('a2', 'Chen', 'Amy'), ('a1', 'CHEN', 'Amy')]]
             state['publications'] = [{**Publication(id='paper', title='Paper', year=2026,
                 authors=[Author(personId='a1', name='Amy'), Author(personId='a1', name='Repeated'), Author(name='Bob chen')]).model_dump(), **new_metadata()}]
@@ -1342,22 +1391,35 @@ class RegressionTests(unittest.TestCase):
             self.assertEqual([p['id'] for p in people], ['a1', 'a2', 'b', 'z'])
             details = [(await request(public_app(), '/api/v1/public/people/' + p['id']))[1] for p in people]
             self.assertEqual([[paper['id'] for paper in p['publications']] for p in details], [['paper'], [], [], []])
-            self.assertEqual(people[0]['portrait']['url'], '/assets/photo.jpg')
+            self.assertEqual(people[0]['portrait'], '/assets/photo.jpg')
             self.assertEqual(self.public.read(('assets',))['assets'], [])
             admin_people = (await request(app, '/api/v1/admin/content/people', **auth))[1]['items']
             self.assertEqual([p['data']['id'] for p in admin_people], ['a1', 'a2', 'b', 'z'])
             self.assertEqual(admin_people[0]['data']['publicationIds'], ['paper'])
-            self.assertEqual((await request(app, '/api/v1/admin/content/people/a1?version=1', method='DELETE', **auth))[0], 422)
+            self.assertEqual((await request(app, '/api/v1/admin/content/people/a1?version=1', method='DELETE', **auth))[0], 200)
+            unlinked = self.store.read(('publications',))['publications'][0]
+            self.assertEqual([a['name'] for a in unlinked['authors']], ['Amy', 'Repeated', 'Bob chen'])
+            self.assertEqual([a['personId'] for a in unlinked['authors']], [None, None, None])
+            self.assertEqual(unlinked['version'], 2)
+            ident = (await request(app, '/api/v1/admin/trash', **auth))[1]['items'][0]['id']
+            # 原始头像由初始化负责管理。补齐合成图片后，恢复再次检查文件并只关联原来的两个位置。
+            photo = self.store.root / 'public/assets/photo.jpg'
+            photo.parent.mkdir(parents=True, exist_ok=True)
+            photo.write_bytes(b'\xff\xd8\xff\xe0test')
+            path = '/api/v1/admin/trash/' + ident + '/restore'
+            self.assertEqual((await request(app, path, method='POST', body={}, **auth))[0], 200)
             paper = self.store.read(('publications',))['publications'][0]
+            self.assertEqual([a['personId'] for a in paper['authors']], ['a1', 'a1', None])
+            self.assertEqual(paper['version'], 3)
             data = {k: paper[k] for k in MODELS['publications'].model_fields}
             data['authors'] = [{'name': 'Bob chen', 'personId': 'b'}]
-            self.assertEqual((await request(app, '/api/v1/admin/content/publications/paper', method='PUT', body={'data': data, 'version': 1}, **auth))[0], 200)
+            self.assertEqual((await request(app, '/api/v1/admin/content/publications/paper', method='PUT', body={'data': data, 'version': 3}, **auth))[0], 200)
             by_id = {p['data']['id']: p['data'] for p in (await request(app, '/api/v1/admin/content/people', **auth))[1]['items']}
             self.assertEqual(by_id['a1']['publicationIds'], [])
             self.assertEqual(by_id['b']['publicationIds'], ['paper'])
-            self.assertEqual((await request(app, '/api/v1/admin/content/people/a1?version=1', method='DELETE', **auth))[0], 200)
+            self.assertEqual((await request(app, '/api/v1/admin/content/people/a1?version=2', method='DELETE', **auth))[0], 200)
             data['authors'][0]['personId'] = 'missing'
-            self.assertEqual((await request(app, '/api/v1/admin/content/publications/paper', method='PUT', body={'data': data, 'version': 2}, **auth))[0], 422)
+            self.assertEqual((await request(app, '/api/v1/admin/content/publications/paper', method='PUT', body={'data': data, 'version': 4}, **auth))[0], 422)
         self.with_app(run)
 
 
