@@ -1,6 +1,7 @@
 """使用合成資料與暫存目錄驗證容量、檔案維護及監測；不執行Docker。"""
 import asyncio
 import copy
+from datetime import date, datetime, timedelta, timezone
 import io
 import json
 import os
@@ -19,7 +20,8 @@ from lab_backend.auth import audit
 from lab_backend.cli import backup, backup_state, file_hash, import_csv, read_backup, restore
 from lab_backend.models import MODELS, new_metadata
 from lab_backend.store import Store, StoreError, encode_csv, exclusive_lock, json_size, validate_capacity
-from scripts.maintenance import snapshot, rebuild, rebuild_site, backup_static, check_files, container_probe, main, monitor, restore_static, verify_static
+from scripts.maintenance import (snapshot, rebuild, rebuild_site, backup_static, check_files, container_probe,
+                                 main, monitor, restore_static, retention_cutoff, retention_plan, verify_static)
 
 
 class GatewaySettingsTests(unittest.TestCase):
@@ -195,6 +197,40 @@ class DeploymentFilesTests(unittest.TestCase):
         versions.symlink_to(self.root / 'elsewhere')
         self.assertNotEqual(self.run_command('snapshot').returncode, 0)
         self.assertFalse(self.calls.exists())
+
+    def test_scheduled_backup_and_read_only_preview_under_host_lock(self):
+        """用命令替身核對排程、手動備份、唯讀預覽及回退後的舊映像。"""
+        state = self.root / 'host'
+        state.mkdir()
+        (state / 'project').write_text(str(self.root))
+        (self.root / 'versions').mkdir()
+        (self.root / 'secrets').mkdir()
+        pointer = self.root / 'secrets/active-volume'
+        pointer.write_text('lab-restore-good@sqlite11')
+        for command in ('logger', 'flock'):
+            path = self.root / 'bin' / command
+            path.write_text('#!/bin/sh\necho "$*" >> "$TEST_ROOT/trace"\n')
+            path.chmod(0o700)
+        wrapper = self.root / 'backup.sh'
+        source = (Path(__file__).resolve().parents[1] / 'deploy/backup.sh').read_text()
+        wrapper.write_text(source.replace('state=/var/lib/lab-tls', 'state="$TEST_ROOT"')
+                           .replace('[ "$(id -u)" = 0 ]', 'true'))
+
+        def invoke(command):
+            subprocess.run(['sh', str(wrapper), command], check=True, capture_output=True, timeout=10,
+                           env={**self.env, 'TEST_ROOT': str(state)})
+            return self.calls.read_text().splitlines()
+
+        self.assertEqual(invoke('run')[-2:], ['snapshot', '/versions'])
+        self.assertEqual(invoke('scheduled')[-3:], ['snapshot', '/versions', '--scheduled'])
+        preview = invoke('preview-prune')
+        self.assertIn(f'{self.root}/versions:/versions:ro', preview)
+        self.assertEqual(preview[-3:], ['snapshot', '/versions', '--preview-prune'])
+        pointer.write_text('lab-backend_lab_data@sqlite10')
+        self.assertEqual(invoke('scheduled')[-2:], ['snapshot', '/versions'])
+        trace = (state / 'trace').read_text()
+        self.assertEqual(trace.count('-w 60 9'), 4)
+        self.assertEqual(trace.count('lab-backup OK'), 3)
 
     def test_complete_code_without_initial_data_builds_and_empty_ignore_is_rejected(self):
         for name in ('public_frontend/deliverables/logo/casino-symbol.svg', 'deploy/Dockerfile.gateway', 'deploy/nginx.conf.template', 'deploy/acme-stream.conf', 'deploy/https-redirect.conf', 'deploy/gateway-entrypoint.sh',
@@ -411,6 +447,99 @@ class MaintenanceTests(unittest.TestCase):
         (self.web / 'assets').mkdir(parents=True)
         (self.web / 'assets/logo.svg').write_text('<svg/>')
         (self.web / 'site.json').write_text(json.dumps({'siteSettings': {'name': 'Synthetic Lab'}}))
+
+    def dated_snapshot(self, versions, timestamp):
+        """以固定 UTC 時間產生真實三件組，版本名、靜態清單及整站文件一致。"""
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.fromisoformat(timestamp).astimezone(tz)
+        with patch('scripts.maintenance.datetime', Clock):
+            return versions / snapshot(self.store, versions)['version']
+
+    def test_retention_calendar_and_monitor_grace(self):
+        """三個日曆月要跨年、閏年及短月。最長兩次排程間隔 11 天，另有一天寬限。"""
+        self.assertEqual(retention_cutoff(date(2027, 1, 11)), date(2026, 10, 11))
+        self.assertEqual(retention_cutoff(date(2028, 5, 31)), date(2028, 2, 29))
+        self.assertEqual(retention_cutoff(date(2027, 5, 30)), date(2027, 2, 28))
+        self.paired_backup()
+        jobs = backup_state(self.store)
+        for days, overdue in [(11, False), (13, True)]:
+            for kind in ('database', 'static'):
+                jobs[kind]['lastSuccessAt'] = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+            with patch('scripts.maintenance.backup_state', return_value=jobs), patch('sys.stderr', io.StringIO()):
+                report = monitor(self.store, lambda *_: 200, min_free=1)
+            self.assertEqual(any(a['code'] == 'BACKUP_OVERDUE' for a in report['alerts']), overdue)
+
+    def test_scheduled_retention_after_restore_and_preview(self):
+        """UTC+8 界線當日不刪，mtime 不參與日期判斷，手動備份與預覽都不清理。"""
+        self.web.rename(self.store.root / 'public')
+        versions = self.root / 'versions'
+        versions.mkdir()
+        old = self.dated_snapshot(versions, '2026-09-20T15:59:59Z')
+        boundary = self.dated_snapshot(versions, '2026-09-20T16:00:00Z')
+        os.utime(boundary, (1, 1))
+        with patch('scripts.maintenance.lab_now', return_value=datetime.fromisoformat('2026-12-21T02:30:00+08:00')):
+            recent = self.dated_snapshot(versions, '2026-12-17T13:21:07Z')
+            before = backup_state(self.store)
+            with patch.dict(os.environ, {'LAB_STORAGE': str(self.store.root)}), \
+                    patch('sys.argv', ['maintenance', 'snapshot', str(versions), '--preview-prune']), \
+                    patch('sys.stdout', new_callable=io.StringIO) as output:
+                self.assertEqual(main(), 0)
+            self.assertEqual(json.loads(output.getvalue()), {'cutoff': '2026-09-21', 'expired': [old.name]})
+            self.assertEqual(backup_state(self.store), before)
+            self.assertTrue(old.exists())
+            result = snapshot(self.store, versions, scheduled=True)
+        self.assertTrue(result['verified'])
+        self.assertEqual(result['removed'], 1)
+        self.assertEqual(set(versions.iterdir()), {boundary, recent, versions / result['version']})
+        self.assertEqual(backup_state(self.store)['snapshot']['version'], result['version'])
+
+    def test_failed_snapshot_or_rehearsal_never_prunes(self):
+        self.web.rename(self.store.root / 'public')
+        versions = self.root / 'versions'
+        versions.mkdir()
+        old = self.dated_snapshot(versions, '2024-01-01T02:30:00Z')
+        for stage in ('write_static', 'rebuild'):
+            with patch('scripts.maintenance.' + stage, side_effect=ValueError('failed')), \
+                    self.assertRaises(ValueError), patch('sys.stderr', io.StringIO()):
+                snapshot(self.store, versions, scheduled=True)
+            self.assertEqual(list(versions.iterdir()), [old])
+            self.assertFalse(backup_state(self.store)['snapshot']['ok'])
+
+    def test_retention_skips_unknown_or_damaged_directories(self):
+        """不碰手工標記、舊加密檔、錯配版本、外部連結、硬連結或暫存資料。"""
+        self.web.rename(self.store.root / 'public')
+        versions = self.root / 'versions'
+        versions.mkdir()
+        def make_old():
+            return self.dated_snapshot(versions, '2024-01-01T00:00:00Z')
+        (make_old() / '.keep').touch()
+        encrypted = make_old()
+        (encrypted / 'database.zip').rename(encrypted / 'database.enc')
+        (make_old() / 'site.json').unlink()
+        (make_old() / 'database.zip').write_bytes(b'corrupt')
+        (make_old() / 'public.zip').write_bytes(b'corrupt')
+        make_old().rename(versions / '20240101T000000Z-123456abcdef')
+        make_old().rename(versions / '.writing-test')
+        (versions / 'upgrade-review.json').touch()
+        outside = self.root / 'external'
+        make_old().rename(outside)
+        (versions / '20240101T000000Z-abcdef123456').symlink_to(outside)
+        path = make_old() / 'site.json'
+        path.rename(self.root / 'external-site')
+        path.symlink_to(self.root / 'external-site')
+        os.link(make_old() / 'database.zip', self.root / 'copy')
+        previous = set(versions.iterdir())
+        self.assertEqual(retention_plan(versions)['expired'], [])
+        self.assertEqual(snapshot(self.store, versions, scheduled=True)['removed'], 0)
+        self.assertTrue(previous <= set(versions.iterdir()))
+        self.assertTrue((outside / 'site.json').exists())
+        self.assertTrue((self.root / 'external-site').exists())
+        link = self.root / 'alias'
+        link.symlink_to(versions)
+        with self.assertRaises(ValueError):
+            retention_plan(link)
 
     def test_capacity_rejection_leaves_content_and_audit_editable(self):
         """縮小門檻重現跨界寫入，不配置真實32MiB；失敗後仍能讀取與刪除。"""

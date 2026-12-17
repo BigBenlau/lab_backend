@@ -6,7 +6,7 @@
 |---|---|
 | 已有 HTTPS 网站，先部署个人站再修改 DNS | [接入 www.ye.wang](#personal-site) |
 | SQLite10 升級、預覽、確認身份或退回舊版 | [複製升級至 SQLite11](#upgrade11) |
-| 已部署的 SAS 套用完整更新（可停機） | [更新程式、檢查入口、啟用每月備份](#update) |
+| 已部署的 SAS 套用完整更新（可停機） | [更新程式、檢查入口、啟用定期備份](#update) |
 | 编辑成员简介，管理照片、论文 PDF 和回收站 | [后台内容与文件管理](#media) |
 | 確認備份可用，繼續對外服務 | [恢復演練](#verify) |
 | 回到指定日期，或從異地備份重建 | [正式恢復與退回](#recover) |
@@ -78,7 +78,7 @@ cd -- "$(cat /var/lib/lab-tls/project)"
 )
 ```
 
-**2．停止服務，保存舊版備份並預覽。** 舊版備份會更新卷內狀態檔，須在綁定整卷指紋的預覽之前完成。先核對舊版 demo 仍指向剛保留的映像。若曾重新建置 demo，使用原來的版本執行舊庫備份。月備份沒有回收站。另做一份離線整卷或 SAS 磁碟快照，保留 private、content 和 public 三個目錄。舊版三件組驗證和完整卷備份皆成功後才套用升級。
+**2．停止服務，保存舊版備份並預覽。** 舊版備份會更新卷內狀態檔，須在綁定整卷指紋的預覽之前完成。先核對舊版 demo 仍指向剛保留的映像。若曾重新建置 demo，使用原來的版本執行舊庫備份。整站備份不含回收站。另做一份離線整卷或 SAS 磁碟快照，保留 private、content 和 public 三個目錄。舊版三件組驗證和完整卷備份皆成功後才套用升級。
 
 ```sh
 sh deploy/lab.sh stop tools gateway admin-api public-api
@@ -279,7 +279,7 @@ crontab -e
 
 ```cron
 0 */6 * * * /usr/local/sbin/lab-tls renew >/dev/null 2>&1
-30 2 1 * * /usr/local/sbin/lab-backup run >/dev/null
+30 2 1,11,21 * * /usr/local/sbin/lab-backup scheduled >/dev/null
 ```
 
 ```sh
@@ -290,13 +290,17 @@ journalctl -t lab-tls --since yesterday --no-hostname --no-pager _UID=0
 journalctl -t lab-backup --since '35 days ago' --no-pager
 ```
 
-預期 cron 為 `active`。憑證每天 00:00、06:00、12:00、18:00 檢查，每月 1 日 02:30 按主機時區產生新備份。`crontab -l` 顯示已儲存的排程；要確認自動執行，請在下一個排程時間後查看同時段的日誌，月備份再核對 `./versions/` 出現的新版本。按[第 2 節](#backup)將同一版本的三個檔案複製到異地。
+預期 cron 為 `active`。憑證每天 00:00、06:00、12:00、18:00 檢查，每月 1、11、21 日 02:30 按主機時區產生新備份。`crontab -l` 顯示已儲存的排程；要確認自動執行，請在下一個排程時間後查看同時段的日誌，備份再核對 `./versions/` 出現的新版本。按[第 2 節](#backup)將同一版本的三個檔案複製到異地。
 
 **若更新失敗**，先查 `sh deploy/lab.sh logs --tail 80 gateway public-api admin-api`。跨版回退請依[升級第 6 步](#upgrade11)操作，同版資料恢復請依[第 3 節](#recover)操作。
 
 <a id="backup"></a>
 
-## 2. 每月產生一份新的 site.json
+## 2. 每月 1、11、21 日備份及三個月保留期
+
+每月固定三次，沿用一條 root cron。手動執行 `lab-backup run` 只新增備份。`lab-backup scheduled` 會立即執行一次排程流程，包括在暫存目錄還原驗證新三件組。若備份或驗證失敗，舊版全部保留。成功發布後才清理過期版本，請預留一份備份和一次還原演練的磁碟空間。若退回 SQLite10，排程改用原有備份功能，不做清理。
+
+保留期限按版本名的 UTC 時間換算為 UTC+8 日期，嚴格早於三個日曆月前的同日才過期。例如 12 月 21 日執行時，9 月 20 日及以前的版本可清理，9 月 21 日仍保留。只清理 `versions/` 內版本名、整站文件、靜態清單及資料庫指紋相符的三件組，亦包括符合條件的手動備份。重要版本可在目錄內放入 `.keep` 檔案。含額外檔案、舊版 `database.enc`、不完整或含連結的目錄會保留。升級工作目錄、Docker 資料卷和映像不在清理範圍。
 
 每次備份讀取一次已提交的資料庫快照，產生獨立 UTC 版本，例如 `20261124T183000Z-0123456789ab/`。輸出目錄是 SAS 專案根目錄的 `versions/`。整組成功後才會出現該版本目錄。备份与后台内容写入共用文件锁，官网和管理查询可继续使用。保存时遇到 `media_busy` 请保留表单，备份结束后再保存。若备份恰好遇到正在提交的文件操作而退出，请在完成后重跑 `/usr/local/sbin/lab-backup run`。固定设置和离线维护也应避开备份时段。
 
@@ -317,10 +321,13 @@ journalctl -t lab-backup --since '35 days ago' --no-pager
 ```sh
 cd -- "$(cat /var/lib/lab-tls/project)"
 sh deploy/lab.sh build public-api &&
-  install -o root -g root -m 0700 deploy/backup.sh /usr/local/sbin/lab-backup
+  install -o root -g root -m 0700 deploy/backup.sh /usr/local/sbin/lab-backup &&
+  /usr/local/sbin/lab-backup preview-prune
 ```
 
-首次啟用或手動產生一份新備份，請執行[備份設定與演練](#backup-setup)的命令。已有每月 1 日的 root cron 時可直接沿用。舊版本目錄若含 `database.enc`，驗證及恢復時仍需要原來的 `/var/lib/lab-tls/backup-password`；請與舊備份一併妥善保存。
+預覽以唯讀方式掛載現有 `versions/`。輸出 `cutoff` 為保留界線，`expired` 為本日可清理的版本，空清單代表沒有過期版本。先核對清單和異地副本。若預覽失敗，保留原本的 `run` 排程，先檢查工具映像與主機腳本是否都已更新。
+
+首次啟用或手動產生一份新備份，請執行[備份設定與演練](#backup-setup)的命令。已有每月 1 日的 root cron 時，請在預覽成功後按下文替換舊排程。舊版本目錄若含 `database.enc`，驗證及恢復時仍需要原來的 `/var/lib/lab-tls/backup-password`；請與舊備份一併妥善保存。
 
 **已有舊路徑備份的 SAS**。如需在新版工具管理先前的版本，可在安裝新版 `lab-backup` 後於 root 終端執行以下一次性複製。每個版本先複製到隱藏暫存目錄，完成後才改名並執行驗證。若目的地已有同名版本則跳過複製，只驗證現有版本。請保留來源直到已核對目的地及異地副本。
 
@@ -345,10 +352,10 @@ sh deploy/lab.sh build public-api &&
 )
 ```
 
-**啟用排程**。執行 `systemctl enable --now cron` 與 `crontab -e`。在 root 的 crontab 中，將既有的 `lab-backup run` 那一行替換為下列設定；首次啟用時才新增。每月 **1 日凌晨 02:30**（SAS 主機時區）執行一次。若只靠排程備份，還原時可能失去上次成功備份後最多約一個月的編輯。
+**啟用排程**。執行 `systemctl enable --now cron` 與 `crontab -e`。在 root 的 crontab 中，將既有的 `lab-backup run` 那一行替換為下列設定；首次啟用時才新增。每月 **1、11、21 日凌晨 02:30**（SAS 主機時區）執行。手動備份不會改變排程。正常執行時，從 21 日到下月 1 日相隔 8 至 11 天。
 
 ```cron
-30 2 1 * * /usr/local/sbin/lab-backup run >/dev/null
+30 2 1,11,21 * * /usr/local/sbin/lab-backup scheduled >/dev/null
 ```
 
 ```sh
@@ -359,9 +366,9 @@ du -sh ./versions
 df -h ./versions
 ```
 
-已啟用常駐監測的主機，同步新版專案後執行 `sh deploy/lab.sh build public-api` 和 `sh deploy/lab.sh watch`，讓監測容器載入新的 32 天逾期門檻。
+已啟用常駐監測的主機，同步新版專案後執行 `sh deploy/lab.sh build public-api` 和 `sh deploy/lab.sh watch`，讓監測容器載入新的 12 天逾期門檻。
 
-每次保留新版本，備份不會自動輪替。按磁碟容量訂定保留期限，只清理已核對異地副本且已超出保留期的版本。**同機備份無法應付整台 SAS 或磁碟遺失。** 將每個已完成的版本目錄整組複製到另一台受控主機或禁止公開讀取、開啟加密及版本保護的物件儲存。有可用的受控 SSH 備份主機時，可在 SAS 端以如下命令傳送（替換帳戶及目的地，SSH 可只開在接收端）。定期從異地取回一組實際演練。
+**同機備份無法應付整台 SAS 或磁碟遺失。** 將每個已完成的版本目錄整組複製到另一台受控主機或禁止公開讀取、開啟加密及版本保護的物件儲存。有可用的受控 SSH 備份主機時，可在 SAS 端以如下命令傳送（替換帳戶及目的地，SSH 可只開在接收端）。定期從異地取回一組實際演練。
 
 ```sh
 rsync -a --exclude='.*' ./versions/ backup-user@backup-host:/private/lab/versions/
@@ -552,7 +559,7 @@ cd -- "$(cat /var/lib/lab-tls/project)" &&
   crontab -e
 ```
 
-用下面一行替换原来整条 `lab-tls renew` 任务，保留每月备份和其他任务。删去旧的 `OK`／`FAILED` 包装，避免重复记录。标准输出和错误输出继续丢弃，脚本用 `logger` 单独写入状态。
+用下面一行替换原来整条 `lab-tls renew` 任务，保留定期备份和其他任务。删去旧的 `OK`／`FAILED` 包装，避免重复记录。标准输出和错误输出继续丢弃，脚本用 `logger` 单独写入状态。
 
 ```cron
 0 */6 * * * /usr/local/sbin/lab-tls renew >/dev/null 2>&1
@@ -712,10 +719,10 @@ sh deploy/lab.sh http admin-info
 3. 保存后检查文件大小提示，确认官网能显示图片或下载 PDF。有效签名结构的 PDF 保留原字节，无损压缩未变小时也保留原件。加密、损坏、含危险动作或附件的 PDF 需先从可信来源重新导出。SVG 不可引用外部资源或脚本。转换超时或工具缺失时，按本节“技术故障”处理。
 4. 删除前核对名称和关联数量。成员移除后论文仍在，署名与顺序保持原样，成员链接自动解除。移除论文会同时更新成员个人页。初始资源、品牌资源及仍有引用的文件不会被自动删除。
 5. 在“回收站”中选择类别，可按名称查询、切换时间排序和查看原始资料。30 天内点击“恢复”即可恢复记录及其受管附件，剩余 3 天内会醒目标出。恢复论文后检查下载链接。遇到同名 PDF 时可确认建议名，遇到作者变化时需明确选择是否跳过冲突。被重新占用的 ID 不允许覆盖。恢复后核对成员页面，按需手动补齐缺失的作者关联。
-6. 单独删除的历史照片只能恢复到原成员的历史列表，不会更改当前照片。如果原成员也已删除，请先恢复该成员。其他单独替换或移除的受管文件按原类别恢复。普通文件先选择目标并核对后保存。回收站只在当前卷内保留，不加入每月配套快照，整卷丢失时不能用回收站代替备份。
+6. 单独删除的历史照片只能恢复到原成员的历史列表，不会更改当前照片。如果原成员也已删除，请先恢复该成员。其他单独替换或移除的受管文件按原类别恢复。普通文件先选择目标并核对后保存。回收站只在当前卷内保留，不加入定期配套快照，整卷丢失时不能用回收站代替备份。
 7. 管理服务启动及每 24 小时清理过期记录和文件，不新增 cron。上传与回收依赖同一个 Linux 本地数据卷的文件锁及硬链接。不要手工移动或删除 `private/managed.json`、`private/portraits/`、`upload-temp/`、`upload-journal/`、`trash/` 及数据库日志。若提示文件操作待恢复，保留原卷，在原路径启动管理服务，检查日志和 `sh deploy/lab.sh maintenance check-files /data/public`，再重新备份。
 
-300 篇论文各 10 MiB 约占 2.93 GiB。还要留出图片、私有回收站、临时文件、每月 `versions/` 和恢复演练的磁盘空间。静态快照限制按原件大小计算。上传会检查能否再容纳一份静态副本及安全余量，不能替代主机磁盘监控。回收站并非长期备份。旧快照或只有整站 JSON 的重建缺少后台文件清单，原有文件默认受保护。
+300 篇论文各 10 MiB 约占 2.93 GiB。还要留出图片、私有回收站、临时文件、近三個月的 `versions/` 和恢复演练的磁盘空间。静态快照限制按原件大小计算。上传会检查能否再容纳一份静态副本及安全余量，不能替代主机磁盘监控。回收站并非长期备份。旧快照或只有整站 JSON 的重建缺少后台文件清单，原有文件默认受保护。
 
 ## 注意事項與排錯
 
@@ -751,7 +758,7 @@ sh deploy/lab.sh ps admin-api
 - **日常编辑**在管理后台进行。通过作者旁的搜索框选择成员，论文署名可以独立修改。批次 CSV 在停止 `admin-api` 後以唯讀目錄掛入 tools，先執行 `python -m lab_backend.cli import-csv /imports` 預覽，再加 `--apply`。只新增、既有 ID 跳過。完成後 `sh deploy/lab.sh maintenance check-files /data/public` 並啟動管理服務。
 - **照片和 PDF** 由[管理后台](#media)上传，管理员无需填写服务器路径。固定頁面文字存於 `/data/public/site.json`；修改前先作備份，修改後執行缺檔檢查。若替換整個 `public/` 目錄，需要重新建立 gateway 以掛載新目錄。
 - **忘記管理密碼**。停止管理服務後，執行 `sh deploy/lab.sh cli recover-admin` 為既有具名帳戶設新密碼，再執行 `sh deploy/lab.sh up -d admin-api`。日常新增帳戶可從已登入的管理頁操作。
-- **健康與告警**用 `sh deploy/lab.sh maintenance monitor` 作一次檢查，或用 `sh deploy/lab.sh watch` 啟用第四個監測容器。healthz 看程序、readyz 看資料。監測會報服務不可用、持續無法讀取、資料磁碟不足、備份失敗、距上次成功備份超過 32 天或配對不符。異地副本、新備份磁碟空間及對外通知由維護者另行監測。
+- **健康與告警**用 `sh deploy/lab.sh maintenance monitor` 作一次檢查，或用 `sh deploy/lab.sh watch` 啟用第四個監測容器。healthz 看程序、readyz 看資料。監測會報服務不可用、持續無法讀取、資料磁碟不足、備份失敗、距上次成功備份超過 12 天或配對不符。異地副本、新備份磁碟空間及對外通知由維護者另行監測。
 - **端口衝突**先執行 `ss -ltnp`、`docker ps` 確認目前擁有者。HTTP 和 HTTPS 模式的管理端口不同。明文 GET／HEAD 到正式 27182 會跳回同端口 HTTPS；管理寫入須直接用 HTTPS。啟用 80 的這次入口更新需要重建 gateway。
 - **503 或 SQLite journal**先檢查磁碟空間、`sh deploy/lab.sh logs --tail=50 admin-api public-api`、資料卷選擇及權限，讓管理服務在原路徑恢復交易。保留 journal 和卷，不以刪檔或 `down -v` 排錯。
 - **備份還原權限**：從異地取回後，主機上層私有目錄可由 root 獨佔，實際掛進容器的版本目錄須讓 UID 10001 可讀及進入。機密、業務 JSON、圖片、匯出與備份只保存在私人位置。

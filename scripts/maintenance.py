@@ -1,5 +1,6 @@
 """容器內的檔案檢查、靜態備份及監測；資料匯入統一使用lab_backend.cli。"""
 from pathlib import Path, PurePosixPath
+from calendar import monthrange
 from datetime import datetime, timezone
 from contextlib import contextmanager
 import argparse
@@ -23,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lab_backend.cli import atomic_json, backup_job, backup_state, content_hash, file_hash, read_backup, write_database_backup
 from lab_backend.config import Config
 from pydantic import Field
-from lab_backend.models import Id, Link, Model, MODELS, Short, data_only, empty_state, new_metadata, now, validate_state
+from lab_backend.models import Id, Link, Model, MODELS, Short, data_only, empty_state, lab_now, new_metadata, now, validate_state
 from lab_backend.store import Store, StoreError, exclusive_lock, json_loads, read_file, sync_dir, validate_capacity, write_new
 
 MAX_STATIC_FILE = 256 * 1024 * 1024
@@ -35,8 +36,10 @@ MANAGED_PATH = re.compile(
     r'portraits/[A-Za-z0-9][A-Za-z0-9_-]{0,199}/[0-9a-f]{32}\.(?:webp|png|jpe?g|svg)|'
     r'documents/[0-9a-f]{32}\.pdf|papers/\d{4}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,189}\.pdf)')
 HISTORY_PATH = re.compile(r'portraits/[0-9a-f]{64}/[0-9a-f]{32}\.(?:webp|png|jpe?g|svg|json)')
-# 月份最長 31 天，額外預留 1 天供排程完成。
-DEFAULT_MAX_BACKUP_HOURS = 32 * 24
+# 每月 1、11、21 日執行。從 21 日到下月 1 日最長 11 天，另留 1 天供排程完成。
+DEFAULT_MAX_BACKUP_HOURS = 12 * 24
+SNAPSHOT_FILES = ('database.zip', 'site.json', 'public.zip')
+SNAPSHOT_NAME = re.compile(r'[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}')
 MAX_SITE_FILE = 1024 * 1024
 MEDIA_TYPES = {'.pdf': 'application/pdf', '.webp': 'image/webp', '.png': 'image/png',
                '.jpeg': 'image/jpeg', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml'}
@@ -631,7 +634,56 @@ def snapshot_json(version, site, state):
             'content': {key: [data_only(key, row) for row in state[key]] for key in MODELS}}
 
 
-def snapshot(store, versions):
+def retention_cutoff(today):
+    """往前推三個日曆月。遇到短月取該月最後一天，界線當日仍保留。"""
+    year, month = divmod(today.year * 12 + today.month - 1 - 3, 12)
+    month += 1
+    return today.replace(year=year, month=month, day=min(today.day, monthrange(year, month)[1]))
+
+
+def is_snapshot_bundle(folder):
+    """只辨識完整的三件組。保留舊加密版、額外檔案、連結及無法確認歸屬的目錄。"""
+    if not stat.S_ISDIR(folder.lstat().st_mode) or {p.name for p in folder.iterdir()} != set(SNAPSHOT_FILES):
+        return False
+    for name in SNAPSHOT_FILES:
+        info = (folder / name).lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return False
+    try:
+        site = read_site_snapshot(folder / 'site.json')
+        if not isinstance(site, dict) or site.get('format') != 'lab-site-1' or site.get('version') != folder.name:
+            return False
+        with zipfile.ZipFile(folder / 'public.zip') as archive:
+            if archive.getinfo('manifest.json').file_size > 4 * 1024 * 1024:
+                return False
+            manifest = json_loads(archive.read('manifest.json').decode())
+        return (isinstance(manifest, dict) and manifest.get('format') == 1
+                and manifest.get('version') == folder.name
+                and manifest.get('databaseSha256') == file_hash(folder / 'database.zip'))
+    except (KeyError, ValueError, zipfile.BadZipFile):
+        return False
+
+
+def retention_plan(versions):
+    """版本名使用 UTC。轉成實驗室日期比較，複製或還原造成的 mtime 變動不影響保留期。"""
+    if versions.is_symlink() or not versions.is_dir():
+        raise ValueError('請使用實體備份目錄')
+    current = lab_now()
+    cutoff = retention_cutoff(current.date())
+    expired = []
+    for folder in sorted(versions.iterdir()):
+        if not SNAPSHOT_NAME.fullmatch(folder.name):
+            continue
+        try:
+            stamp = datetime.strptime(folder.name[:16], '%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if stamp.astimezone(current.tzinfo).date() < cutoff and is_snapshot_bundle(folder):
+            expired.append(folder.name)
+    return {'cutoff': cutoff.isoformat(), 'expired': expired}
+
+
+def snapshot(store, versions, *, scheduled=False):
     """線上快照只在讀 SQLite 時持讀交易。完整版本以同一檔案系統的 rename 發布。"""
     version = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ-') + uuid.uuid4().hex[:12]
     with backup_job(store, 'snapshot', version) as job:
@@ -649,12 +701,37 @@ def snapshot(store, versions):
             with zipfile.ZipFile(archive) as files:
                 site = Site.model_validate(json_loads(files.read('site.json').decode())).model_dump()
             write_new(pending / 'site.json', json.dumps(snapshot_json(version, site, state), ensure_ascii=False).encode())
+            if scheduled:
+                # 新版在暫存目錄通過完整還原演練後才發布。失敗時原有版本全部保留。
+                with tempfile.TemporaryDirectory(dir=temp) as check:
+                    rebuild(Store(Path(check)), archive, pending / 'database.zip',
+                            document=pending / 'site.json', expected_version=version)
             job.update(database=db, static={'sha256': file_hash(archive), 'databaseSha256': db['sha256'],
                                             'contentHash': db['contentHash']})
             sync_dir(pending)
             pending.rename(versions / version)
             sync_dir(versions)
-    return {'version': version, 'ok': True}
+    result = {'version': version, 'ok': True}
+    if scheduled:
+        # 由主機備份鎖串行排程。刪除前再核對，只移除已知檔名，不遞迴刪除目錄。
+        plan = retention_plan(versions)
+        removed = 0
+        for name in plan['expired']:
+            folder = versions / name
+            if name == version or not is_snapshot_bundle(folder):
+                continue
+            fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                for filename in SNAPSHOT_FILES:
+                    os.unlink(filename, dir_fd=fd)
+            finally:
+                os.close(fd)
+            folder.rmdir()
+            removed += 1
+        if removed:
+            sync_dir(versions)
+        result.update(verified=True, cutoff=plan['cutoff'], removed=removed)
+    return result
 
 
 def rebuild(store, archive, database, password=None, *, document=None, expected_version=None, apply=False):
@@ -839,6 +916,9 @@ def main():
     restore.add_argument('--target', required=True, type=Path); restore.add_argument('--apply', action='store_true')
     snap = sub.add_parser('snapshot')
     snap.add_argument('versions', type=Path)
+    mode = snap.add_mutually_exclusive_group()
+    mode.add_argument('--scheduled', action='store_true', help='備份並驗證，成功後清理超過三個月的版本')
+    mode.add_argument('--preview-prune', action='store_true', help='僅列出過期版本，不寫入或刪除')
     rebuild_cmd = sub.add_parser('rebuild')
     rebuild_cmd.add_argument('archive', type=Path); rebuild_cmd.add_argument('database', type=Path)
     rebuild_cmd.add_argument('--expected-version', help='驗證選取的版本目錄名稱')
@@ -857,7 +937,10 @@ def main():
     store = Store(config.storage)
     try:
         if args.command == 'snapshot':
-            result = snapshot(store, args.versions)
+            if args.preview_prune:
+                result = retention_plan(args.versions)
+            else:
+                result = snapshot(store, args.versions, scheduled=args.scheduled)
         elif args.command == 'rebuild':
             result = rebuild(store, args.archive, args.database, document=args.site,
                              expected_version=args.expected_version, apply=args.apply)

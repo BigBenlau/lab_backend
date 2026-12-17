@@ -4,7 +4,7 @@ set -eu
 umask 077
 state=/var/lib/lab-tls
 [ "$(id -u)" = 0 ] || { echo '請用 root 執行' >&2; exit 1; }
-if [ "${1:-}" = run ]; then
+if [ "${1:-}" = run ] || [ "${1:-}" = scheduled ]; then
     # 即使缺專案路徑或另一項操作佔鎖，cron 也能留下失敗紀錄。
     trap 'rc=$?; if [ "$rc" = 0 ]; then logger -t lab-backup OK; else logger -p daemon.err -t lab-backup FAILED; fi' EXIT
 fi
@@ -33,9 +33,21 @@ upgrade_tool() {
         --user 10001:10001 --mount "type=volume,src=$source_volume,dst=/source,readonly,volume-nocopy" "$@"
 }
 case "${1:-}" in
-    run)
+    run|scheduled|preview-prune)
         [ "$#" = 1 ] || exit 2
-        sh deploy/lab.sh snapshot
+        # 手動備份只新增版本。回退到 SQLite10 時沿用舊映像的備份命令，不清理任何版本。
+        case "$1" in
+            preview-prune)
+                [ "$tag" != sqlite10 ] || exit 2
+                sh deploy/lab.sh snapshot --preview-prune ;;
+            scheduled)
+                if [ "$tag" = sqlite10 ]; then
+                    sh deploy/lab.sh snapshot
+                else
+                    sh deploy/lab.sh snapshot --scheduled
+                fi ;;
+            run) sh deploy/lab.sh snapshot ;;
+        esac
         ;;
     preview11|upgrade11)
         [ "$#" = 2 ] && [ "$tag" != sqlite11 ] || exit 2
@@ -145,5 +157,5 @@ case "${1:-}" in
             exit 1
         fi
         ;;
-    *) echo '用法：lab-backup run | verify[10] 版本 | rebuild[10] 版本 | activate 卷名 | preview11 编号 | upgrade11 编号 | activate11 新卷 | rollback10 原卷' >&2; exit 2;;
+    *) echo '用法：lab-backup run | scheduled | preview-prune | verify[10] 版本 | rebuild[10] 版本 | activate 卷名 | preview11 编号 | upgrade11 编号 | activate11 新卷 | rollback10 原卷' >&2; exit 2;;
 esac
