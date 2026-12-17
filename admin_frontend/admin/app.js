@@ -1465,12 +1465,14 @@ async function paperReferences() {
   // 只读取查重信息和已确认的历史署名，不下载成员简介或每篇论文的完整作者列表。
   const refs=await api('admin/references?for=publication');
   const people=refs.people.map(p=>{
-    const aliases=new Set([p.label,...(p.aliases||[])].map(authorKey));
+    // 名册中的姓名可用于自动关联。历史署名可能只是缩写，只用于搜索、提示及排除同名。
+    const fullNames=new Set();
     for(const given of [p.givenName,p.englishName,p.englishName&&p.englishName+' '+p.givenName]) {
-      if(!given||!p.familyName) continue;
-      aliases.add(authorKey(given+p.familyName));aliases.add(authorKey(p.familyName+given));
+      if(!authorKey(given)||!authorKey(p.familyName)) continue;
+      fullNames.add(authorKey(given+p.familyName));fullNames.add(authorKey(p.familyName+given));
     }
-    return {id:p.id,label:p.label,display:websiteName(p)||p.label,detail:roleName(p.role),aliases};
+    const aliases=new Set([...fullNames,authorKey(p.label),...(p.aliases||[]).map(authorKey)]);
+    return {id:p.id,label:p.label,display:websiteName(p)||p.label,detail:roleName(p.role),aliases,fullNames};
   });
   const publications=refs.publications.map(p=>({
     id:p.id,label:p.label,year:p.year,title:paperTitleKey(p.label),source:paperSourceKey(p.sourceUrl),pdf:p.hasPdf
@@ -1485,18 +1487,21 @@ for(const type of ['pointerdown','focusin']) document.addEventListener(type,even
 });
 function authorMemberPicker(people,initial,onPick) {
   const id=uniqueId(), label=el('label','关联成员',{class:'label',for:id});
-  label.append(el('small',' 选填'));
+  const status=el('small');
+  label.append(status);
   const trigger=el('button','',{id,type:'button',name:'personId',class:'member-toggle',
     'aria-expanded':'false','aria-controls':id+'-panel'});
   const panel=el('div','',{id:id+'-panel',class:'member-panel',role:'group','aria-label':'选择关联成员'});
   const box=group('field',label,group('member-picker',trigger,panel));
   panel.hidden=true;
-  function set(personId) {
+  function set(personId,automatic=false) {
     const member=people.find(p=>p.id===personId);
     trigger.value=personId||'';
     const text=member?.display||(personId?'原关联成员不可用':'外部作者');
-    trigger.setAttribute('aria-label','关联成员，'+text+'，'+(member?.detail||'选择成员'));
-    trigger.replaceChildren(icon('account'),el('span',text),el('small',member?.detail||'选择成员'),icon('down'));
+    status.textContent=member?(automatic?'自动关联':'已关联'):'选填';
+    trigger.setAttribute('data-linked',String(!!member));
+    trigger.setAttribute('aria-label','关联成员，'+(member?status.textContent+'，':'')+text+'，'+(member?.detail||'选择成员'));
+    trigger.replaceChildren(icon(member?'check':'account'),el('span',text),el('small',member?.detail||'选择成员'),icon('down'));
   }
   function close() {
     panel.hidden=true;panel.replaceChildren();
@@ -1580,19 +1585,22 @@ function paperEditor({sections:section,save},row,refs,restore) {
   // 署名与成员关联独立保存，只有空白署名会在选定成员时补全。
   function author(a) {
     const name=input('name',a.name), suggestions=group('buttons author-suggestions');
+    let autoKey='';
     const picker=authorMemberPicker(refs.people,a.personId,member=>{
       if(!name.value.trim()&&member) name.value=member.label;
       batch.delete(entry);link(member?.id);protectAuthors();
     });
     const entry={box:group('grid author',field('论文署名',name,true),picker.box,suggestions),
       link,read:()=>({name:name.value.trim(),personId:picker.trigger.value||null})};
-    function link(id) {
-      dirty();picker.set(id);suggest();
+    function link(id,automatic=false) {
+      autoKey=automatic?authorKey(name.value):'';
+      dirty();picker.set(id,automatic);suggest();
     }
     function suggest() {
       const key=authorKey(name.value);
       const matches=key&&!picker.trigger.value?refs.people.filter(p=>p.aliases.has(key)):[];
       entry.matches=matches;
+      entry.direct=matches.length===1&&matches[0].fullNames.has(key);
       suggestions.replaceChildren();
       if(!matches.length) return;
       suggestions.append(el('small',matches.length===1?'可能是实验室成员，请确认':'有多位同名候选人，请核对身份后选择'));
@@ -1601,7 +1609,13 @@ function paperEditor({sections:section,save},row,refs,restore) {
       },'mini'));
     }
     suggest();
-    name.addEventListener('input',()=>{batch.delete(entry);suggest();protectAuthors();});
+    name.addEventListener('input',()=>{
+      batch.delete(entry);
+      // 改成另一位作者时撤销本次自动关联，保留人工选择和已保存的关联。
+      if(autoKey&&autoKey!==authorKey(name.value)) link(null);
+      else suggest();
+      protectAuthors();
+    });
     return entry;
   }
   const authors=repeated(d.authors||[{}],author,'添加作者',true,protectAuthors);
@@ -1625,23 +1639,32 @@ function paperEditor({sections:section,save},row,refs,restore) {
   function showBatch(added=0) {
     batchResult.replaceChildren();
     if(!batch.size) return;
-    // 只允许一对一确认。多名作者指向同一个成员或该成员已有关联时，留给管理员逐项核对。
+    // 先核对整批，再填入关联。已被其他行占用、出现在多行或有同名候选时不可抢先选中。
     const used=new Set(authors.read().map(a=>a.personId)), unique=new Map();
     let matched=0;
     for(const entry of batch) {
       if(!authors.box.contains(entry.box)) {batch.delete(entry);continue;}
       if(!entry.matches.length) continue;
       matched++;
-      if(entry.matches.length!==1) continue;
-      const id=entry.matches[0].id;
-      if(used.has(id)) unique.delete(id);
-      else unique.set(id,entry);
-      used.add(id);
+      for(const {id} of entry.matches) {
+        if(entry.matches.length===1&&!used.has(id)) unique.set(id,entry);
+        else unique.delete(id);
+        used.add(id);
+      }
     }
     const ambiguous=matched-unique.size;
-    if(added) batchResult.append(el('small','已添加 '+added+' 位作者。'+
-      (ambiguous?ambiguous+' 位同名或重复匹配，请逐一核对。':'')+
-      '未关联的署名按外部作者保存。'));
+    if(added) {
+      // 只在点击“批量添加”时自动填一次，后续调整、解除关联或移除其他行都不会再次触发。
+      let linked=0;
+      for(const [id,entry] of unique) {
+        if(!entry.direct) continue;
+        entry.link(id,true);
+        unique.delete(id);batch.delete(entry);linked++;
+      }
+      batchResult.append(el('small','已添加 '+added+' 位作者，自动关联 '+linked+' 位成员。'+
+        (ambiguous?ambiguous+' 位同名或重复匹配，请逐一核对。':'')+
+        (linked<added?'未关联的署名按外部作者保存。':'')));
+    }
     if(unique.size) batchResult.append(button('确认关联 '+unique.size+' 位成员',()=>{
       for(const [id,entry] of unique) entry.link(id);
       batch.clear();

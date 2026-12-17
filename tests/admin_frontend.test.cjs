@@ -915,18 +915,25 @@ test('多种署名按原顺序提示成员，同名不自动关联，手动调�
     {name:'Y.C. CHEN',personId:'a'},{name:'Unknown Person',personId:null}]);
 });
 
-test('批量粘贴和手动更正会刷新候选，只提供姓氏时不猜测成员',async()=>{
+test('批量粘贴自动关联唯一姓名，改写署名时清除过期关联，只提供姓氏时不猜人',async()=>{
   const {form,field}=await newPaper();
   form.querySelector('textarea').value='Jane Doe\nOutside Name';
   await findButton(form,'批量添加').emit('click');
-  assert.ok(findButton(form,'关联 Jane Doe · 博士研究生（PHD）'));
+  const picker=field('personId');
+  assert.equal(picker.value,'member');
+  assert.equal(picker.attrs['data-linked'],'true');
+  assert.match(picker.attrs['aria-label'],/自动关联，Jane Doe/);
+  assert.equal(findButton(form,'关联 Jane Doe · 博士研究生（PHD）'),undefined);
+  field('name').value='JANE  DOE';await field('name').emit('input');
+  assert.equal(picker.value,'member');
   field('name').value='Doe';await field('name').emit('input');
+  assert.equal(picker.value,'');assert.equal(picker.attrs['data-linked'],'false');
   assert.equal(findButton(form,'关联 Jane Doe · 博士研究生（PHD）'),undefined);
   field('name').value='DOE, JANE';await field('name').emit('input');
   assert.ok(findButton(form,'关联 Jane Doe · 博士研究生（PHD）'));assert.equal(field('personId').value,'');
 });
 
-test('批量添加兼容逗号、换行和带逗号的署名，保留顺序，确认后只关联唯一候选',async()=>{
+test('批量添加保留逗号、换行和原署名顺序，自动关联姓名，历史缩写仍需确认',async()=>{
   const members=[{id:'a',givenName:'Chon Kit',familyName:'LAO',englishName:'Ben'},
     {id:'b',givenName:'Jane',familyName:'DOE'},{id:'c',givenName:'Li',familyName:'YU'},
     {id:'d',givenName:'Li',familyName:'YU',role:'professor'},{id:'e',givenName:'Alex',familyName:'CHEN'}];
@@ -943,10 +950,11 @@ test('批量添加兼容逗号、换行和带逗号的署名，保留顺序，�
   assert.equal(paste.value,'');
   const expected=['Ben Chon Kit Lao','DOE, Jane','Li Yu','Guest','A.CHEN','Lao'];
   assert.deepEqual(names(),expected);
-  assert.deepEqual(ids(),expected.map(()=>''));
+  assert.deepEqual(ids(),['a','b','','','','']);
   assert.match(form.textContent,/多位同名候选人/);
-  assert.match(form.textContent,/已添加 6 位作者/);
-  await findButton(form,'确认关联 3 位成员').emit('click');
+  assert.match(form.textContent,/已添加 6 位作者，自动关联 2 位成员/);
+  assert.ok(findButton(form,'关联 Alex CHEN · 博士研究生（PHD）'));
+  await findButton(form,'确认关联 1 位成员').emit('click');
   assert.equal(app.calls.length,before);
   assert.deepEqual(ids(),['a','b','','','e','']);
   assert.deepEqual(names(),expected);
@@ -966,23 +974,63 @@ test('批量追加保留原关联和重复署名，遇到同一成员的多个�
   assert.equal(field('name'),original);
   assert.deepEqual(names(),['J. Doe','Jane Doe','Anna Chen','Yi Chen','Guest','Guest']);
   assert.deepEqual(form.querySelectorAll('[name=personId]').map(n=>n.value),['a','','','','','']);
+  assert.equal(field('personId').attrs['data-linked'],'true');
+  assert.match(field('personId').attrs['aria-label'],/已关联，Jane Doe/);
+  assert.equal(form.querySelectorAll('[data-linked=false]').length,5);
   assert.match(form.textContent,/3 位同名或重复匹配/);
   assert.equal(form.querySelectorAll('button').some(b=>b.textContent.startsWith('确认关联')),false);
 });
 
-test('先逐人确认、改回外部作者或移除后，一键确认只处理本批剩余候选',async()=>{
-  const members=['Anna','Bo','Dan','Eve'].map(first=>({id:first,givenName:first,familyName:'Li'}));
+test('自动关联可撤销或手动改选，换序和下一批追加都不覆盖已做的选择',async()=>{
+  const members=[{id:'ben',givenName:'Chon Kit',familyName:'LAO',englishName:'Ben'},
+    {id:'nora',givenName:'Sinong',familyName:'LU',englishName:'Nora'},
+    {id:'ye',givenName:'Ye',familyName:'WANG',englishName:'Kanye'}];
   const {form,names}=await newPaper(null,{members});
   const paste=form.querySelector('textarea'),add=findButton(form,'批量添加');
-  paste.value='Anna Li';await add.emit('click');
-  paste.value='Bo Li, Dan Li, Eve Li';await add.emit('click');
+  const pickers=()=>form.querySelectorAll('[name=personId]');
+  paste.value='Chon Kit Lao, Nora Sinong Lu, Outside Name';await add.emit('click');
+  assert.deepEqual(pickers().map(p=>p.value),['ben','nora','']);
+  assert.deepEqual(pickers().map(p=>p.attrs['data-linked']),['true','true','false']);
+  assert.doesNotMatch(form.textContent,/确认关联|可能是实验室成员/);
+  await chooseExternalAuthor(form,0);
+  assert.equal(pickers()[0].attrs['data-linked'],'false');
+  await pickers()[1].emit('click');
+  await memberOptions(form)[1].emit('click');
+  assert.match(pickers()[1].attrs['aria-label'],/已关联，Ben Chon Kit LAO/);
+  await findButton(form,'下移').emit('click');
+  paste.value='Kanye Wang';await add.emit('click');
+  assert.deepEqual(names(),['Nora Sinong Lu','Chon Kit Lao','Outside Name','Kanye Wang']);
+  assert.deepEqual(pickers().map(p=>p.value),['ben','','','ye']);
+  assert.deepEqual(pickers().map(p=>p.attrs['data-linked']),['true','false','false','true']);
+});
+
+test('历史署名与他人姓名冲突、同名候选跨行冲突、拼写相近时均不自动关联',async()=>{
+  const members=[{id:'a',givenName:'Yi',familyName:'Chen',englishName:'Anna'},
+    {id:'b',givenName:'Yi',familyName:'Chen'},{id:'c',givenName:'Jane',familyName:'Doe'}];
+  const papers=[{id:'older',title:'Old',authors:[{personId:'b',name:'Jane Doe'}]}];
+  const {form}=await newPaper(null,{members,papers});
+  form.querySelector('textarea').value='Anna Yi Chen, Yi Chen, Jane Doe, Jane Do, Chen';
+  await findButton(form,'批量添加').emit('click');
+  assert.deepEqual(form.querySelectorAll('[name=personId]').map(p=>p.value),['','','','','']);
+  assert.equal(form.querySelectorAll('[data-linked=true]').length,0);
+  assert.match(form.textContent,/3 位同名或重复匹配/);
+  assert.equal(form.querySelectorAll('button').some(b=>b.textContent.startsWith('确认关联')),false);
+});
+
+test('仅匹配历史缩写时，改回外部作者或移除后，一键确认只处理本批剩余候选',async()=>{
+  const members=['Anna','Bo','Dan','Eve'].map(first=>({id:first,givenName:first,familyName:'Li'}));
+  const papers=[{id:'older',title:'Old',authors:members.map(p=>({personId:p.id,name:p.id[0]+'. Li'}))}];
+  const {form,names}=await newPaper(null,{members,papers});
+  const paste=form.querySelector('textarea'),add=findButton(form,'批量添加');
+  paste.value='A. Li';await add.emit('click');
+  paste.value='B. Li, D. Li, E. Li';await add.emit('click');
   assert.ok(findButton(form,'确认关联 3 位成员'));
   await findButton(form,'关联 Bo Li · 博士研究生（PHD）').emit('click');
   await chooseExternalAuthor(form,1);
   assert.ok(findButton(form,'确认关联 2 位成员'));
   await findButton(form.querySelectorAll('[class=repeat-row]')[2],'移除').emit('click');
   await findButton(form,'确认关联 1 位成员').emit('click');
-  assert.deepEqual(names(),['Anna Li','Bo Li','Eve Li']);
+  assert.deepEqual(names(),['A. Li','B. Li','E. Li']);
   assert.deepEqual(form.querySelectorAll('[name=personId]').map(n=>n.value),['','','Eve']);
 });
 
@@ -998,9 +1046,10 @@ test('批量添加先验证整批，错误保留输入，修正后可重试，�
   paste.value='Jane Doe, "O""Brien, Alex"';await paste.emit('input');await add.emit('click');
   assert.equal(paste.attrs['aria-invalid'],undefined);
   assert.deepEqual(names(),['First','Jane Doe','O"Brien, Alex']);
-  assert.ok(findButton(form,'确认关联 1 位成员'));
+  assert.equal(form.querySelectorAll('[name=personId]')[1].value,'member');
   const second=form.querySelectorAll('[name=name]')[1];
   second.value='Guest';await second.emit('input');
+  assert.equal(form.querySelectorAll('[name=personId]')[1].value,'');
   assert.equal(findButton(form,'确认关联 1 位成员'),undefined);
   assert.equal(writes(app).length,0);
 });
@@ -1030,6 +1079,7 @@ test('关联成员展开后才可搜索，支持英文名和历史署名，回�
   assert.equal(prevented,true);
   await memberOptions(form)[0].emit('click');
   assert.equal(one.value,'a');assert.equal(field('memberSearch'),undefined);
+  assert.equal(one.attrs['data-linked'],'true');assert.match(one.attrs['aria-label'],/已关联/);
   assert.deepEqual(names(),['Yi Chen','']);
   field('name').value='My signature';await field('name').emit('input');
   await one.emit('click');
@@ -1043,6 +1093,7 @@ test('关联成员展开后才可搜索，支持英文名和历史署名，回�
   assert.deepEqual(names(),['My signature','']);assert.equal(writes(app).length,0);
   await chooseExternalAuthor(form,0);
   assert.equal(one.value,'');assert.equal(field('name').value,'My signature');
+  assert.equal(one.attrs['data-linked'],'false');assert.match(one.attrs['aria-label'],/外部作者/);
 });
 
 test('成员筛选无结果时保留原关联，Esc、点击外部、切换作者或离开编辑页均能收起',async()=>{
@@ -1069,7 +1120,7 @@ test('成员筛选无结果时保留原关联，Esc、点击外部、切换作�
   assert.equal(app.state().memberPicker,null);assert.equal(writes(app).length,0);
 });
 
-test('PDF 识别延迟返回不会覆盖批量添加的作者，上传只提交已确认的成员',async()=>{
+test('PDF 识别延迟返回不会覆盖批量添加的作者及自动关联',async()=>{
   const {app,form,names}=await newPaper();
   const pending=deferred();
   app.context.readPaperPdf=()=>pending.promise;
@@ -1080,7 +1131,7 @@ test('PDF 识别延迟返回不会覆盖批量添加的作者，上传只提交�
   assert.deepEqual(names(),['Jane Doe','Second']);
   await form.emit('submit');
   assert.deepEqual(JSON.parse(writes(app)[0].options.body.get('payload')).data.authors,[
-    {name:'Jane Doe',personId:null},{name:'Second',personId:null}]);
+    {name:'Jane Doe',personId:'member'},{name:'Second',personId:null}]);
 });
 
 test('选文件后按标题和来源提醒，排除自身，修改及取消后不残留过期提醒',async()=>{
@@ -1796,7 +1847,8 @@ test('SQLite11 批量署名经管理表单保存后，官网按原顺序显示�
   const names=['Nora Sinong Lu','Chon Kit Lao','Outside One','Outside Two','Outside Three','Outside Four'];
   form.querySelector('textarea').value=names.join(', ');
   await findButton(form,'批量添加').emit('click');
-  await findButton(form,'确认关联 2 位成员').emit('click');
+  assert.deepEqual(form.querySelectorAll('[name=personId]').map(n=>n.value),['m1','m0','','','','']);
+  assert.doesNotMatch(form.textContent,/确认关联/);
   await form.emit('submit');
   const [paper]=pages['/api/publications'];
   assert.deepEqual(paper.authors,names.map((name,i)=>({name,personId:['m1','m0'][i]??null})));
