@@ -168,6 +168,15 @@ http {
             root /srv/public;
             try_files $uri =404;
         }
+        # 预览只复用官网的五个程序文件，数据由已登录的管理接口提供。
+        location = /preview/lab.html {
+            auth_request /_profile_session;
+            alias /srv/code/index.html;
+        }
+        location ~ ^/preview/(lab\.js|api\.js|lab\.css|gold\.css)$ {
+            auth_request /_profile_session;
+            alias /srv/code/$1;
+        }
         # 只有管理端已登录的浏览器需要读取器。这里提供程序和字符映射，不接收论文。
         location ^~ /pdfjs/ {
             if ($request_method !~ ^(GET|HEAD)$) { return 405; }

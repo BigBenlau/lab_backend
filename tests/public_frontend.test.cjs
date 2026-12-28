@@ -15,7 +15,7 @@ function response(body, status=200, type='application/json') {
 }
 
 // DOM 替身只提供頁面使用的介面；回傳的 HTML 仍由真實 lab.js 產生。
-async function renderers() {
+async function renderers(preview) {
   const adapter = await api;
   const elements = new Map();
   const element = selector => {
@@ -30,9 +30,9 @@ async function renderers() {
   const document = {querySelector: element, getElementById: id => element('#' + id), querySelectorAll: () => [], documentElement: {dataset: {}}, body: {style: {}}};
   const context = vm.createContext({...adapter, document, URL, URLSearchParams, Intl, Date, console,
     localStorage: {getItem() {}, setItem() {}}, location: {hash: '#home'}, history: {replaceState() {}},
-    window: {addEventListener() {}, scrollTo() {}}, navigator: {clipboard: {writeText: async () => {}}}});
+    window: {frameElement: {labPreview:preview}, addEventListener() {}, scrollTo() {}}, navigator: {clipboard: {writeText: async () => {}}}});
   let code = fs.readFileSync(path.join(root, 'public_frontend/dist/lab.js'), 'utf8').replace(/^import .*;\n/gm, '').replace(/\nstart\(\);\s*$/, '');
-  vm.runInContext(code + '\nglobalThis.render={prose,paperActions,paperLink,image,authors,photoStack,memberLink,home,people,publications,route,start,setData(value){data=baseData=value;}};', context);
+  vm.runInContext(code + '\nglobalThis.render={prose,paperActions,paperLink,image,authors,photoStack,memberLink,home,people,publications,newsPage,join,route,start,setData(value){data=baseData=value;}};', context);
   context.render.setData({...base(), people: [], publications: []});
   return {render: context.render, element, context};
 }
@@ -60,6 +60,60 @@ test('API失敗或HTML回應報錯，不回退lab.json或空陣列', async t => 
     t.mock.method(globalThis, 'fetch', async () => {calls++; return result;});
     await assert.rejects(readPage('home')); assert.equal(calls, 1); t.mock.restoreAll();
   }
+});
+
+test('首页文字从公开配置读取，按钮和介绍中的 HTML 作为纯文字展示', async () => {
+  const {render,element}=await renderers();
+  const data=base();
+  Object.assign(data.siteSettings,{heroPhotoAssetIds:[],aboutMarkdown:'Intro\nDepartment A\nDepartment B',
+    homeText:{papersLink:'<em>Read</em>',recruitmentLink:'Jobs & positions'}});
+  render.setData(data);
+  render.home();
+  const html=element('#content').innerHTML;
+  assert.match(html,/Intro<br>Department A<br>Department B/);
+  assert.match(html,/&lt;em&gt;Read&lt;\/em&gt;/);
+  assert.match(html,/Jobs &amp; positions/);
+});
+
+test('预览使用官网页面和图片，成员姓名、个人照片、论文标题与署名不带编辑标记', async () => {
+  const {render,element}=await renderers({});
+  const data=base();
+  render.setData({...data,people:[person({portrait:'/assets/person.png'})],publications:[paper('Paper One')]});
+  render.people();
+  let html=element('#content').innerHTML;
+  assert.match(html,/data-copy="membersTitle"/);
+  assert.match(html,/src="\/assets\/person.png"/);
+  assert.doesNotMatch(html,/data-copy="[^"]+"[^>]*>An EXAMPLE/);
+  render.publications();
+  html=element('#content').innerHTML;
+  assert.match(html,/data-copy="publicationsTitle"/);
+  assert.doesNotMatch(html,/data-copy="[^"]+"[^>]*>(Paper One|Exact signature)/);
+});
+
+test('子页面标题独立于导航和成员、论文记录，动态文字按纯文本显示', async () => {
+  const {render,element}=await renderers();
+  const data=base();
+  Object.assign(data.siteSettings,{heroPhotoAssetIds:[],homeText:{members:'Members'},
+    pageText:{pageKicker:'CASINO',membersTitle:'Our Team',alumniTitle:'Former Members',
+      publicationsTitle:'Research',newsTitle:'Lab Updates',newsDescription:'<img src=x>',
+      contactTitle:'Contact us',contactDescription:'Get in touch',copyEmailLabel:'Copy address'},
+    publicEmail:'lab@example.org'});
+  render.setData({...data,people:[person()],publications:[paper('Paper One')]});
+  const html=()=>element('#content').innerHTML;
+  render.people();
+  assert.match(html(),/Our Team/);
+  assert.match(html(),/Former Members/);
+  assert.match(html(),/An EXAMPLE/);
+  render.publications();
+  assert.match(html(),/Research/);
+  assert.match(html(),/Paper One/);
+  render.newsPage();
+  assert.match(html(),/Lab Updates/);
+  assert.match(html(),/&lt;img src=x&gt;/);
+  render.join();
+  assert.match(html(),/Contact us/);
+  assert.match(html(),/Get in touch/);
+  assert.match(html(),/Copy address/);
 });
 
 test('聯絡頁不用內容API；相簿讀home；無效ID不發送請求，404回找不到', async t => {

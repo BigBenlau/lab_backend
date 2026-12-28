@@ -1,11 +1,11 @@
 # API v1 与后台对接
 
-[公开契约 8.0.0](public-openapi.json)和[管理契约 9.0.0](admin-openapi.json)共用 `/api/v1` 前缀。业务字段见[数据字典](DATABASE.md)，官网对接见[公开 API](PUBLIC_API.md)。
+[公开契约 8.0.0](public-openapi.json)和[管理契约 9.1.0](admin-openapi.json)共用 `/api/v1` 前缀。业务字段见[数据字典](DATABASE.md)，官网对接见[公开 API](PUBLIC_API.md)。
 
 | 入口 | 方法与路径组合 | 路径模板 | 展开内容资源后 |
 |---|---:|---:|---:|
 | public | 4 | 4 | 4 |
-| admin/auth | 17 | 14 | 25 |
+| admin/auth | 19 | 15 | 27 |
 | 合计 | 21 | 18 | 29 |
 
 第三列计数去除方法差异。最后一列只展开内容增删改查的 `{resource}`，不按 ID、媒体类别或请求编码重复计数。内网探测 `/healthz`、`/readyz` 及官网静态文件不计入业务接口。
@@ -27,7 +27,7 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 
 首页和 News 仅查询合照。成员名片和详情都返回只读的 `name`、`title` 和 `status`。`portrait` 是当前照片地址字符串或 `null`，简介仅在详情返回。成员按姓、名、ID 排序。个人论文仅按作者的 `personId` 反查，成员不存在返回 404。`pdfPath` 由官网 Nginx 从同源 `/assets/` 提供。管理员专用预览和回收站不可通过官网访问。
 
-## 管理与登录的 17 个操作模板
+## 管理与登录的 19 个操作模板
 
 正式网关使用 HTTPS 27182，显式 HTTP 测试使用 27181。两个 Python API 均不发布主机端口。管理页和接口同源，管理入口的来源 IP 由云防火墙限制。[部署与维护](OPERATIONS.md)
 
@@ -37,6 +37,8 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 | GET /api/v1/auth/session | 无 | 200 {user,csrf,expiresIn} | 恢复和核对登录状态 |
 | POST /api/v1/auth/logout | 无请求体 | 200 {ok:true} | 退出 |
 | POST /api/v1/auth/password | {currentPassword,newPassword} | 200 {ok:true,signInRequired:true} | 账号与密码 |
+| GET /api/v1/admin/homepage | 无 | 200 {version,data,logo,wordmark,photo,preview} | 页面文字 |
+| PUT /api/v1/admin/homepage | {version,data} | 200 {ok:true} | 保存并公开网站文字 |
 | GET /api/v1/admin/dashboard | 无 | 200 {counts,recentActions,warnings} | 工作台 |
 | GET /api/v1/admin/references | for、personId、file 可选 | 200 {assets,people,publications}，按用途补充字段 | 编辑、操作记录及恢复 |
 | GET /api/v1/admin/content/{resource} | resource，另可选 id 或 view | 200 {items}，常规 ListedRecord 或文件摘要 FileListing | 成员、论文、资产 |
@@ -64,6 +66,7 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 ### 工作台、列表和关联选项
 
 - 工作台一次读取 `counts` 的 `members`、`alumni`、`publications`、`images` 与 `trash`。成员按 alumniSince 为空或有值分别计入前两项。图片统计包含成员当前照片和图片资产。`trash` 仍返回未过期项目数，工作台仅展示前四项。最近五条 `recentActions` 按新到旧排列，除审计字段外含 `actorLabel` 和 `targetLabel`。容量提醒保留在 `warnings`。
+- 页面文字读取当前配置的 SHA-256 版本号和可编辑文字，覆盖首页、成员、论文、新闻和联系页。logo、wordmark、photo 仅用于预览，缺少时为 null。preview 提供 site、photos、people、publications，复用官网公开字段及排序，供页面渲染。保存时提交读取的 version 和完整 data，版本过期返回 409 version_conflict。保存沿用登录、Origin 与 CSRF 检查，写入 homepage.updated 审计。官网重新加载时读取更新后的配置。
 - 内容列表不带筛选时保持原包装。`?id=记录ID` 只取一条完整记录，未命中返回空数组。`?view=images` 用于 people 和 assets，`?view=papers` 只列 publications 中带 PDF 的论文，`?view=other` 用于其他 assets。id 与 view 不可同时指定。文件视图下的成员和论文仅返回 `{data,fileSize}`，成员视图带姓名、照片、历史照片数 historyCount 和 ID，论文视图带标题、PDF 路径和 ID。点编辑时按 ID 重新读取完整记录。普通论文列表仍在浏览器每页显示 25 篇。
 - `references` 始终返回三个资源数组，无需的分组为 `[]`。默认 `for=audit` 返回 ID 和显示名 `{id,label}`。`for=person&personId=成员ID` 限定关联论文并附上该成员的 `portraitHistory` 选项，省略 personId 时列全部论文选项。`for=publication` 的成员项另含 familyName、givenName、englishName、单一 role 和 aliases，论文项另含 year、sourceUrl、tags 和 hasPdf。仅提取已经过确认的成员署名，省去全体简介和外部作者清单。`for=restore&file=image` 或 `file=pdf` 选取可关联目标。
 - 登录完成直接进入目标页，不请求运行时 JSON Schema。会话轮询发现账号 ID、账号版本或 CSRF 变化时清空工作区并要求重新登录。年月控件及格式规则和 OpenAPI 同步核对，后端保存时仍独立校验。

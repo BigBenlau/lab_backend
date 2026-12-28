@@ -154,3 +154,24 @@ pdfPath為null或同源`/assets/papers/paper-1.pdf`。長度1–2048，目錄僅
 30人／300篇是估算，不限兩者總筆數；assets/users各1000筆保護。每表解碼JSON與備份CSV各≤32MiB；單筆業務JSON≤252KiB，預留4KiB給HTTP包裝。API、CSV預覽／套用、初始化、恢復共用容量驗證，超限不提交。audit可分頁及串流封存，完整備份超限時先封存歷史。
 
 SQLite11 使用 LABSQL11 配對備份。SQLite10 僅可按[離線步驟](OPERATIONS.md#upgrade11)複製升級，LABSQL10 由舊映像驗證及恢復。init只建空庫，根目錄lab.json僅為私人參考；明確seed可把指定前端首次來源轉成三類CSV，再由同一匯入器新增。public/site.json僅保存固定頁面設定，不增加SQLite表或複製成員／論文；一般CSV只新增三類內容，帳戶／審計只在完整備份內。編碼、缺檔檢查及備份步驟見[OPERATIONS](OPERATIONS.md)。
+
+## 网站文字
+
+管理接口的 data 包含 siteSettings 的 name、fullName、institution、introduction、aboutMarkdown、contactName、recruitmentMarkdown，以及 homeText 和 pageText 的文字字段。保存时按原分组写回。旧文件缺少分组或字段时使用默认值。
+
+### 首页与导航文案（homeText）
+
+- home、members、publications、news、menu 为共享导航及移动菜单。
+- groupLabel、papersLink、membersLink 为团队类别和首页按钮。
+- aboutLabel、contact、recruitment、recruitmentLink 为介绍区及招募文案。
+- photoLink、photoTitle 为查看照片按钮和未填写说明时的默认标题。合照说明仍由资产管理维护。
+
+### 子页面文案（pageText）
+
+- pageKicker 为子页面共用眉题，留空时取实验室简称并去掉末尾的 Lab。
+- membersTitle、alumniTitle、membersBack、memberLabel、alumniLabel、interestsTitle、memberPapers、papersCount 为成员和校友栏目及详情页文字。
+- publicationsTitle、publicationUnit、publicationsUnit、emptyPapers、archivePrefix、archiveLink、allPapers、downloadPdf、sourceLink 为论文页标题、计数单位、空列表提示、归档及详情链接。
+- newsTitle、newsDescription 为新闻页标题和说明。
+- contactTitle、contactDescription、applicationTitle、materialsTitle、applyLink、guidanceLink、timelineTitle、contactLabel、copyEmailLabel 为联系及申请页面文案。
+
+introduction、aboutMarkdown、recruitmentMarkdown 各限 50000 字符，其余文字各限 500 字符。配置文件总容量仍为 1 MiB。版本指纹按原文件计算，审计只记录操作人和动作，不保存正文。

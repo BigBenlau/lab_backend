@@ -1,7 +1,7 @@
 // CASINO Lab 后台。所有表单都只提交可写字段，版本号和关联标识由程序维护。
 const $ = selector => document.querySelector(selector);
 const work = $('#workspace'), notice = $('#notice'), loginForm = $('#login-form'), loginError = $('#login-error');
-const pages = {dashboard:'工作台', people:'成员与校友', publications:'论文管理', assets:'资产管理',
+const pages = {dashboard:'工作台', homepage:'页面文字', people:'成员与校友', publications:'论文管理', assets:'资产管理',
   users:'管理员账号', audit:'操作记录', trash:'回收站', account:'账号与密码'};
 const roles = {professor:'教授（PROFESSOR）', phd_student:'博士研究生（PHD）', masters_student:'硕士研究生（MSC）',
   undergraduate:'本科生（UNDERGRADUATE）', postdoc:'博士后（POSTDOC）',
@@ -9,17 +9,18 @@ const roles = {professor:'教授（PROFESSOR）', phd_student:'博士研究生�
 const monthRule={pattern:'^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$'};
 const validMonth=new RegExp(monthRule.pattern);
 const types = {conference:'Conference', journal:'Journal', workshop:'Workshop'};
-const actions = {'auth.login':'登录后台','auth.password':'修改密码','content.created':'新增内容',
+const actions = {'homepage.updated':'编辑网站文字','auth.login':'登录后台','auth.password':'修改密码','content.created':'新增内容',
   'portrait.deleted':'删除历史照片','portrait.restored':'恢复历史照片','portrait.selected':'选用历史照片',
   'content.updated':'编辑内容','content.deleted':'移至回收站','content.restored':'恢复记录','user.created':'新增管理员',
   'user.access_changed':'变更账号状态','user.recovered':'恢复账号','file.restored':'恢复文件',
   'file.renamed':'文件改名','content.import':'导入内容','audit.archived':'归档操作记录','storage.restored':'恢复数据','storage.upgraded':'升级数据库'};
 const kinds = {portraits:'成员照片', groups:'首页合照', images:'一般图片', papers:'论文 PDF', documents:'其他 PDF'};
 // epoch 隔离不同登录会话，view 区分同一会话中的页面和表单。异步返回时按所属范围检查。
-const state = {user:null, csrf:'', epoch:0, view:0, page:'', nextPage:'dashboard', dirty:false,
+const state = {user:null, copyPage:'home', csrf:'', epoch:0, view:0, page:'', nextPage:'dashboard', dirty:false,
   saving:false, urls:new Set(), filters:{}, assetTab:'images', controller:null, pdfRead:null};
 const apiRoot = '/api/v1/';
 const iconPaths = {
+  homepage:'M3 10l9-8 9 8v11h-7v-7h-4v7H3z',
   eye:'M2 12Q6 5 12 5T22 12Q18 19 12 19T2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
   dashboard:'M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z',
   people:'M15 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M3 21v-2a6 5 0 0 1 6-5h4a6 5 0 0 1 6 5v2M18 4a4 4 0 0 1 0 8M19 15q3 1 3 5',
@@ -264,6 +265,9 @@ async function api(path, method='GET', body) {
   if (response?.ok && data && typeof data==='object') {
     const valid=path==='auth/login'||path==='auth/session' ? data.user?.active===true && data.user.id && Number.isSafeInteger(data.user.version) && data.user.version>0 &&
         typeof data.csrf==='string' && data.csrf && Number.isInteger(data.expiresIn) && data.expiresIn>0 :
+      path==='admin/homepage' ? (write ? data.ok===true :
+        /^[a-f0-9]{64}$/.test(data.version) && typeof data.data?.name==='string' &&
+        typeof data.data.aboutMarkdown==='string' && typeof data.data.introduction==='string') :
       path==='admin/dashboard' ? ['members','alumni','publications','images','trash'].every(k=>Number.isInteger(data.counts?.[k])) &&
         Array.isArray(data.recentActions) && Array.isArray(data.warnings) :
       path.startsWith('admin/references') ? ['assets','people','publications'].every(k=>Array.isArray(data[k])) :
@@ -439,7 +443,7 @@ async function navigate(page,replace=false) {
   }
   work.replaceChildren(muted('正在读取…'));
   try {
-    const body=await ({dashboard,people:()=>listing('people'),publications:()=>listing('publications'),
+    const body=await ({dashboard,homepage,people:()=>listing('people'),publications:()=>listing('publications'),
       assets,users,account:()=>accountForm(false),audit:()=>auditPage(view),trash:()=>trashPage(view)})[page]();
     if (current(view)) {work.replaceChildren(body); work.focus();}
   } catch(e) {
@@ -731,6 +735,41 @@ function editor(title,back,saveLabel,submit,row=null) {
   });
   return {sections,save,box:group('stack',heading(title,button('返回',cancel)),form)};
 }
+async function homepage() {
+  const {version,data,preview}=await api('admin/homepage');
+  const response=await fetch('/preview/lab.html',{signal:state.controller.signal,cache:'no-store'});
+  if(!response.ok) throw issue('无法读取官网预览');
+  const template=await response.text();
+  const {box,sections}=editor('页面文字','homepage','保存并公开',async()=>{
+    frame.inert=true;
+    try {
+      await api('admin/homepage','PUT',{version,data});
+      return '网站文字已保存并公开';
+    } finally {
+      frame.inert=false;
+    }
+  });
+  const frame=el('iframe','',{title:'官网预览',class:'site-preview'});
+  const pages={home:'首页',member:'成员',publications:'论文',news:'新闻',contact:'联系'};
+  const tabs=group('tabs');
+  function select(path) {
+    state.copyPage=path;
+    tabs.replaceChildren();
+    for(const [key,name] of Object.entries(pages)) {
+      const active=key===path.split('/')[0];
+      const tab=button(name,()=>frame.labPreview.navigate?.(key),active?'selected':'plain');
+      tab.setAttribute('aria-pressed',String(active));
+      tabs.append(tab);
+    }
+  }
+  // 只给同源预览传递公开数据和文字草稿，保存仍经过后台原有表单。
+  frame.labPreview={preview,data,path:state.copyPage,select,change:dirty};
+  frame.srcdoc=template.replaceAll('="./','="/preview/');
+  select(state.copyPage);
+  sections.append(tabs,frame);
+  return box;
+}
+
 function dirty(){state.dirty=true;}
 
 // 只有把手接管指针，让署名输入、成员选择和触屏滚动保持原来的操作方式。

@@ -70,3 +70,5 @@ const {person, publications} = await response.json();
 公開頁已固定使用上述四個API；原始data/lab.json只供明確首次seed，不再由瀏覽器讀取。public_frontend是主倉庫的普通資料夾，由共用gateway的公開listener提供頁面與代理。官網部分僅打包五個頁面程式檔，沒有data/assets原始內容。
 
 頁面啟動先GET /data/site.json，之後各頁各取一個內容API；相簿頁讀home，聯絡頁只用固定設定。site.json由Nginx唯讀提供，頂層只有siteSettings、assets（品牌圖）、opportunities（固定聯絡文字），沒有people/publications或合照ID清單。首頁合照仍由SQLite home API決定。初始化、公開檔案與配對備份見[OPERATIONS](OPERATIONS.md)。此靜態設定不計入四個業務API，也不作API故障時的回退。
+
+官网读取 siteSettings 的 name、fullName、institution、introduction 和 aboutMarkdown。aboutMarkdown 为空时使用 introduction。可选的 homeText 提供导航、按钮及栏目文字，缺少字段时使用原有默认值。可选的 pageText 提供成员、论文、新闻和联系页的标题、栏目、说明和操作文字。导航名称与页面标题独立。静态配置在重新加载页面时读取。

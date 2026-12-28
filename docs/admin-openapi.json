@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Lab Admin API",
-    "description": "SQLite11 管理契约，17 个操作模板，Cookie 账号密码登录。",
-    "version": "9.0.0"
+    "description": "SQLite11 管理契约，19 个操作模板，Cookie 账号密码登录。",
+    "version": "9.1.0"
   },
   "servers": [
     {
@@ -2270,6 +2270,338 @@
         ]
       }
     },
+    "/api/v1/admin/homepage": {
+      "get": {
+        "tags": [
+          "content"
+        ],
+        "summary": "读取网站文字和预览图片",
+        "operationId": "read_homepage_api_v1_admin_homepage_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomepageView"
+                }
+              }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录失效或账号密码错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源、凭据或权限验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "修改冲突、文件名或账号重复",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的格式",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁或转换忙碌",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "CookieSession": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "content"
+        ],
+        "summary": "保存并公开网站文字",
+        "operationId": "save_homepage_api_v1_admin_homepage_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomepageEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "headers": {
+              "X-Lab-Time": {
+                "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Session-Expires-In": {
+                "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1800
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录失效或账号密码错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源、凭据或权限验证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "内容或文件不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "此操作不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "修改冲突、文件名或账号重复",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文、文件或请求超过限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的格式",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "字段、关联或文件无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁或转换忙碌",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或服务暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "CookieSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "与实际 Host（含端口）同源，正式用 https，HTTP 测试用 http"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "取自登录或 session 响应的 csrf"
+          }
+        ]
+      }
+    },
     "/api/v1/admin/content/{resource}/{record_id}": {
       "put": {
         "tags": [
@@ -3502,7 +3834,7 @@
         ],
         "title": "AdminError"
       },
-      "Asset": {
+      "Asset-Input": {
         "properties": {
           "id": {
             "type": "string",
@@ -3520,7 +3852,7 @@
           "metadata": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/AssetMetadata"
+                "$ref": "#/components/schemas/AssetMetadata-Input"
               },
               {
                 "$ref": "#/components/schemas/DocumentMetadata"
@@ -3537,7 +3869,42 @@
         ],
         "title": "Asset"
       },
-      "AssetMetadata": {
+      "Asset-Output": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
+            "title": "Id"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/lab_backend__models__AssetMetadata"
+              },
+              {
+                "$ref": "#/components/schemas/DocumentMetadata"
+              }
+            ],
+            "title": "Metadata"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "url"
+        ],
+        "title": "Asset"
+      },
+      "AssetMetadata-Input": {
         "properties": {
           "mimeType": {
             "type": "string",
@@ -3666,7 +4033,7 @@
         ],
         "title": "AuditPage"
       },
-      "Author": {
+      "Author-Input": {
         "properties": {
           "personId": {
             "anyOf": [
@@ -3695,6 +4062,30 @@
           "name"
         ],
         "title": "Author"
+      },
+      "BrandAsset": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
+            "title": "Id"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Url"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "url"
+        ],
+        "title": "BrandAsset",
+        "description": "固定品牌圖只需識別碼與網址；相簿和個人照片由 SQLite 提供。"
       },
       "ChangePassword": {
         "properties": {
@@ -3748,13 +4139,13 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Asset"
+                "$ref": "#/components/schemas/Asset-Output"
               },
               {
                 "$ref": "#/components/schemas/PersonView"
               },
               {
-                "$ref": "#/components/schemas/Publication"
+                "$ref": "#/components/schemas/Publication-Output"
               }
             ],
             "title": "Data"
@@ -3791,13 +4182,13 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Asset"
+                "$ref": "#/components/schemas/Asset-Input"
               },
               {
                 "$ref": "#/components/schemas/Person"
               },
               {
-                "$ref": "#/components/schemas/Publication"
+                "$ref": "#/components/schemas/Publication-Input"
               }
             ],
             "title": "Data"
@@ -3973,13 +4364,13 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Asset"
+                "$ref": "#/components/schemas/Asset-Input"
               },
               {
                 "$ref": "#/components/schemas/Person"
               },
               {
-                "$ref": "#/components/schemas/Publication"
+                "$ref": "#/components/schemas/Publication-Input"
               },
               {
                 "$ref": "#/components/schemas/RemovePortrait"
@@ -4035,6 +4426,537 @@
         ],
         "title": "FileListing",
         "description": "资产页仅需文件及归属。编辑时重新按主键取当前可写记录和版本。"
+      },
+      "GroupPhoto": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
+            "title": "Id"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/lab_backend__models__GroupPhoto__AssetMetadata"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "url",
+          "metadata"
+        ],
+        "title": "GroupPhoto",
+        "description": "公开合照不含非图片的显示名称字段。"
+      },
+      "Home": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/GroupPhoto"
+            },
+            "type": "array",
+            "title": "Assets"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "assets"
+        ],
+        "title": "Home",
+        "description": "Home 和 News 共用合照，无须读取论文表。"
+      },
+      "HomeText": {
+        "properties": {
+          "home": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Home",
+            "default": "Home"
+          },
+          "members": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Members",
+            "default": "Members"
+          },
+          "publications": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Publications",
+            "default": "Publications"
+          },
+          "news": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "News",
+            "default": "News"
+          },
+          "menu": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Menu",
+            "default": "Menu"
+          },
+          "groupLabel": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Grouplabel",
+            "default": "Research group"
+          },
+          "papersLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Paperslink",
+            "default": "Our publications"
+          },
+          "membersLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Memberslink",
+            "default": "Meet the group"
+          },
+          "aboutLabel": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Aboutlabel",
+            "default": "ABOUT THE LAB"
+          },
+          "contact": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Contact",
+            "default": "Contact"
+          },
+          "recruitment": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Recruitment",
+            "default": "Are you looking for a PhD/RA position?"
+          },
+          "recruitmentLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Recruitmentlink",
+            "default": "Our latest recruitment information"
+          },
+          "photoLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Photolink",
+            "default": "View full photo"
+          },
+          "photoTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Phototitle",
+            "default": "Our group"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "HomeText",
+        "description": "首页和共享导航的默认文案，旧站点配置可直接读取。"
+      },
+      "HomepageCopy": {
+        "properties": {
+          "pageKicker": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Pagekicker",
+            "default": ""
+          },
+          "membersTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Memberstitle",
+            "default": "Members"
+          },
+          "alumniTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Alumnititle",
+            "default": "Alumni"
+          },
+          "membersBack": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Membersback",
+            "default": "Members"
+          },
+          "memberLabel": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Memberlabel",
+            "default": "MEMBER"
+          },
+          "alumniLabel": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Alumnilabel",
+            "default": "ALUMNI"
+          },
+          "interestsTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Intereststitle",
+            "default": "Research interests"
+          },
+          "memberPapers": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Memberpapers",
+            "default": "Publications"
+          },
+          "papersCount": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Paperscount",
+            "default": "papers"
+          },
+          "publicationsTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Publicationstitle",
+            "default": "Publications"
+          },
+          "publicationUnit": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Publicationunit",
+            "default": "publication"
+          },
+          "publicationsUnit": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Publicationsunit",
+            "default": "publications"
+          },
+          "emptyPapers": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Emptypapers",
+            "default": "No publications listed yet."
+          },
+          "archivePrefix": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Archiveprefix",
+            "default": "Before 2023"
+          },
+          "archiveLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Archivelink",
+            "default": "Earlier publication archive"
+          },
+          "allPapers": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Allpapers",
+            "default": "All publications"
+          },
+          "downloadPdf": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Downloadpdf",
+            "default": "Download PDF"
+          },
+          "sourceLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Sourcelink",
+            "default": "Source"
+          },
+          "newsTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Newstitle",
+            "default": "News & lab life"
+          },
+          "newsDescription": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Newsdescription",
+            "default": "Moments from the group."
+          },
+          "contactTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Contacttitle",
+            "default": "Contact"
+          },
+          "contactDescription": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Contactdescription",
+            "default": "Research enquiries, collaboration, and PhD opportunities."
+          },
+          "applicationTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Applicationtitle",
+            "default": "Application information"
+          },
+          "materialsTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Materialstitle",
+            "default": "Application materials"
+          },
+          "applyLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Applylink",
+            "default": "Apply"
+          },
+          "guidanceLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Guidancelink",
+            "default": "Original guidance"
+          },
+          "timelineTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Timelinetitle",
+            "default": "Timeline, program & funding"
+          },
+          "contactLabel": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Contactlabel",
+            "default": "GET IN TOUCH"
+          },
+          "copyEmailLabel": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Copyemaillabel",
+            "default": "Copy email"
+          },
+          "home": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Home",
+            "default": "Home"
+          },
+          "members": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Members",
+            "default": "Members"
+          },
+          "publications": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Publications",
+            "default": "Publications"
+          },
+          "news": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "News",
+            "default": "News"
+          },
+          "menu": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Menu",
+            "default": "Menu"
+          },
+          "groupLabel": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Grouplabel",
+            "default": "Research group"
+          },
+          "papersLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Paperslink",
+            "default": "Our publications"
+          },
+          "membersLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Memberslink",
+            "default": "Meet the group"
+          },
+          "aboutLabel": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Aboutlabel",
+            "default": "ABOUT THE LAB"
+          },
+          "contact": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Contact",
+            "default": "Contact"
+          },
+          "recruitment": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Recruitment",
+            "default": "Are you looking for a PhD/RA position?"
+          },
+          "recruitmentLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Recruitmentlink",
+            "default": "Our latest recruitment information"
+          },
+          "photoLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Photolink",
+            "default": "View full photo"
+          },
+          "photoTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Phototitle",
+            "default": "Our group"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Name"
+          },
+          "fullName": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Fullname"
+          },
+          "institution": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Institution"
+          },
+          "introduction": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Introduction"
+          },
+          "aboutMarkdown": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Aboutmarkdown"
+          },
+          "contactName": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Contactname"
+          },
+          "recruitmentMarkdown": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Recruitmentmarkdown"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "fullName",
+          "institution",
+          "introduction",
+          "aboutMarkdown",
+          "contactName",
+          "recruitmentMarkdown"
+        ],
+        "title": "HomepageCopy"
+      },
+      "HomepageEdit": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "maxLength": 50000,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Version"
+          },
+          "data": {
+            "$ref": "#/components/schemas/HomepageCopy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "data"
+        ],
+        "title": "HomepageEdit"
+      },
+      "HomepageView": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "maxLength": 50000,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Version"
+          },
+          "data": {
+            "$ref": "#/components/schemas/HomepageCopy"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/SitePreview"
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
+          },
+          "wordmark": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wordmark"
+          },
+          "photo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "data",
+          "preview",
+          "logo",
+          "wordmark",
+          "photo"
+        ],
+        "title": "HomepageView"
       },
       "Identity": {
         "properties": {
@@ -4132,13 +5054,13 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Asset"
+                "$ref": "#/components/schemas/Asset-Output"
               },
               {
                 "$ref": "#/components/schemas/PersonView"
               },
               {
-                "$ref": "#/components/schemas/Publication"
+                "$ref": "#/components/schemas/Publication-Output"
               }
             ],
             "title": "Data"
@@ -4228,6 +5150,270 @@
           "ok"
         ],
         "title": "Ok"
+      },
+      "Opportunity": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Title"
+          },
+          "bodyMarkdown": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Bodymarkdown",
+            "default": ""
+          },
+          "requirements": {
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Requirements"
+          },
+          "applicationChecklist": {
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Applicationchecklist"
+          },
+          "applicationUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applicationurl"
+          },
+          "guidanceUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guidanceurl"
+          },
+          "availability": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Availability",
+            "default": "open"
+          },
+          "deadlineAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadlineat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "Opportunity",
+        "description": "保留既有聯絡頁用到的固定招募文字，不新增招募 API 或資料表。"
+      },
+      "PageText": {
+        "properties": {
+          "pageKicker": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Pagekicker",
+            "default": ""
+          },
+          "membersTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Memberstitle",
+            "default": "Members"
+          },
+          "alumniTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Alumnititle",
+            "default": "Alumni"
+          },
+          "membersBack": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Membersback",
+            "default": "Members"
+          },
+          "memberLabel": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Memberlabel",
+            "default": "MEMBER"
+          },
+          "alumniLabel": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Alumnilabel",
+            "default": "ALUMNI"
+          },
+          "interestsTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Intereststitle",
+            "default": "Research interests"
+          },
+          "memberPapers": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Memberpapers",
+            "default": "Publications"
+          },
+          "papersCount": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Paperscount",
+            "default": "papers"
+          },
+          "publicationsTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Publicationstitle",
+            "default": "Publications"
+          },
+          "publicationUnit": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Publicationunit",
+            "default": "publication"
+          },
+          "publicationsUnit": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Publicationsunit",
+            "default": "publications"
+          },
+          "emptyPapers": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Emptypapers",
+            "default": "No publications listed yet."
+          },
+          "archivePrefix": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Archiveprefix",
+            "default": "Before 2023"
+          },
+          "archiveLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Archivelink",
+            "default": "Earlier publication archive"
+          },
+          "allPapers": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Allpapers",
+            "default": "All publications"
+          },
+          "downloadPdf": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Downloadpdf",
+            "default": "Download PDF"
+          },
+          "sourceLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Sourcelink",
+            "default": "Source"
+          },
+          "newsTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Newstitle",
+            "default": "News & lab life"
+          },
+          "newsDescription": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Newsdescription",
+            "default": "Moments from the group."
+          },
+          "contactTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Contacttitle",
+            "default": "Contact"
+          },
+          "contactDescription": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Contactdescription",
+            "default": "Research enquiries, collaboration, and PhD opportunities."
+          },
+          "applicationTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Applicationtitle",
+            "default": "Application information"
+          },
+          "materialsTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Materialstitle",
+            "default": "Application materials"
+          },
+          "applyLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Applylink",
+            "default": "Apply"
+          },
+          "guidanceLink": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Guidancelink",
+            "default": "Original guidance"
+          },
+          "timelineTitle": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Timelinetitle",
+            "default": "Timeline, program & funding"
+          },
+          "contactLabel": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Contactlabel",
+            "default": "GET IN TOUCH"
+          },
+          "copyEmailLabel": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Copyemaillabel",
+            "default": "Copy email"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PageText",
+        "description": "子页面的固定文案，独立于成员、论文和相册记录。"
       },
       "PaperPreview": {
         "properties": {
@@ -4624,7 +5810,261 @@
         ],
         "title": "PortraitPreview"
       },
-      "Publication": {
+      "PublicPerson": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
+            "title": "Id"
+          },
+          "englishName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Englishname"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Name",
+            "description": "名字及大写姓氏，选填英文名单独返回。",
+            "readOnly": true
+          },
+          "title": {
+            "type": "string",
+            "enum": [
+              "PROFESSOR",
+              "PHD",
+              "MSC",
+              "UNDERGRADUATE",
+              "POSTDOC",
+              "RESEARCH ASSISTANT",
+              "VISITING RESEARCHER"
+            ],
+            "title": "Title",
+            "readOnly": true
+          },
+          "portrait": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portrait"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "member",
+              "alumni"
+            ],
+            "title": "Status",
+            "description": "只由 alumniSince 是否为 null 计算。",
+            "readOnly": true
+          },
+          "alumniSince": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 7,
+                "minLength": 7,
+                "pattern": "^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$",
+                "description": "毕业或离组年月为 YYYY-MM，不能晚于 UTC+8 当月，null 表示在组。"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alumnisince"
+          },
+          "bioMarkdown": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Biomarkdown"
+          },
+          "interests": {
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "type": "array",
+            "title": "Interests"
+          },
+          "publicEmail": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publicemail"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/Link"
+            },
+            "type": "array",
+            "title": "Links"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "englishName",
+          "name",
+          "title",
+          "portrait",
+          "status",
+          "alumniSince",
+          "bioMarkdown",
+          "interests",
+          "publicEmail",
+          "links"
+        ],
+        "title": "PublicPerson",
+        "description": "详情附加履历，关联论文由外层 publications 提供。"
+      },
+      "PublicPublication": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "year": {
+            "type": "integer",
+            "maximum": 2200.0,
+            "minimum": 1800.0,
+            "title": "Year"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "conference",
+              "journal",
+              "workshop"
+            ],
+            "title": "Type"
+          },
+          "venueName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venuename"
+          },
+          "venueShortName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venueshortname"
+          },
+          "tags": {
+            "items": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Tags"
+          },
+          "authors": {
+            "items": {
+              "$ref": "#/components/schemas/lab_backend__models__PublicPublication__Author"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Authors"
+          },
+          "pdfPath": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048,
+                "minLength": 1,
+                "pattern": "^/assets/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\\.[pP][dD][fF]$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdfpath"
+          },
+          "sourceUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourceurl"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "year",
+          "type",
+          "venueName",
+          "venueShortName",
+          "tags",
+          "authors",
+          "pdfPath",
+          "sourceUrl"
+        ],
+        "title": "PublicPublication",
+        "description": "论文列表和个人页面使用相同的完整论文投影。"
+      },
+      "Publication-Input": {
         "properties": {
           "id": {
             "type": "string",
@@ -4653,7 +6093,119 @@
           },
           "authors": {
             "items": {
-              "$ref": "#/components/schemas/Author"
+              "$ref": "#/components/schemas/Author-Input"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Authors"
+          },
+          "year": {
+            "type": "integer",
+            "maximum": 2200.0,
+            "minimum": 1800.0,
+            "title": "Year"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "conference",
+              "journal",
+              "workshop"
+            ],
+            "title": "Type",
+            "default": "conference"
+          },
+          "venueName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venuename"
+          },
+          "venueShortName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venueshortname"
+          },
+          "tags": {
+            "items": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Tags",
+            "default": []
+          },
+          "pdfPath": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048,
+                "minLength": 1,
+                "pattern": "^/assets/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\\.[pP][dD][fF]$",
+                "description": "官網同源 /assets/ 下的 PDF 路徑；null 表示無下載檔案。檔案由公開前端提供。"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdfpath"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "authors",
+          "year"
+        ],
+        "title": "Publication"
+      },
+      "Publication-Output": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
+            "title": "Id"
+          },
+          "sourceUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourceurl"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "authors": {
+            "items": {
+              "$ref": "#/components/schemas/lab_backend__models__Author"
             },
             "type": "array",
             "maxItems": 100,
@@ -5031,6 +6583,199 @@
         "type": "object",
         "title": "RestoreOptions"
       },
+      "Site": {
+        "properties": {
+          "siteSettings": {
+            "$ref": "#/components/schemas/SiteSettings"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/BrandAsset"
+            },
+            "type": "array",
+            "maxItems": 2,
+            "title": "Assets"
+          },
+          "opportunities": {
+            "items": {
+              "$ref": "#/components/schemas/Opportunity"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Opportunities"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "siteSettings"
+        ],
+        "title": "Site",
+        "description": "公開 site.json 的完整形狀；未知欄位一律拒絕，防止整庫快照誤發布。"
+      },
+      "SitePreview": {
+        "properties": {
+          "site": {
+            "$ref": "#/components/schemas/Site"
+          },
+          "photos": {
+            "$ref": "#/components/schemas/Home"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/PublicPerson"
+            },
+            "type": "array",
+            "title": "People"
+          },
+          "publications": {
+            "items": {
+              "$ref": "#/components/schemas/PublicPublication"
+            },
+            "type": "array",
+            "title": "Publications"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "site",
+          "photos",
+          "people",
+          "publications"
+        ],
+        "title": "SitePreview"
+      },
+      "SiteSettings": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Name"
+          },
+          "fullName": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Fullname",
+            "default": ""
+          },
+          "institution": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Institution",
+            "default": ""
+          },
+          "introduction": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Introduction",
+            "default": ""
+          },
+          "aboutMarkdown": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Aboutmarkdown",
+            "default": ""
+          },
+          "homeText": {
+            "$ref": "#/components/schemas/HomeText"
+          },
+          "pageText": {
+            "$ref": "#/components/schemas/PageText"
+          },
+          "recruitmentMarkdown": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Recruitmentmarkdown",
+            "default": ""
+          },
+          "recruitmentUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recruitmenturl"
+          },
+          "publicationArchiveUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publicationarchiveurl"
+          },
+          "publicEmail": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publicemail"
+          },
+          "contactName": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Contactname",
+            "default": ""
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/Link"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Links"
+          },
+          "logoAssetId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logoassetid"
+          },
+          "wordmarkAssetId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wordmarkassetid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "SiteSettings",
+        "description": "固定頁面文字的白名單；不保存成員、論文及管理設定。"
+      },
       "TrashItem": {
         "properties": {
           "id": {
@@ -5109,13 +6854,13 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Asset"
+                "$ref": "#/components/schemas/Asset-Output"
               },
               {
                 "$ref": "#/components/schemas/Person"
               },
               {
-                "$ref": "#/components/schemas/Publication"
+                "$ref": "#/components/schemas/Publication-Output"
               },
               {
                 "type": "null"
@@ -5247,6 +6992,149 @@
         ],
         "title": "UserInfo",
         "description": "回應白名單獨立於儲存模型，新增私有欄位不會自動洩漏給瀏覽器。"
+      },
+      "lab_backend__models__AssetMetadata": {
+        "properties": {
+          "mimeType": {
+            "type": "string",
+            "enum": [
+              "image/svg+xml",
+              "image/png",
+              "image/jpeg",
+              "image/webp",
+              "application/pdf"
+            ],
+            "title": "Mimetype",
+            "default": "image/png"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "group_photo",
+              "other"
+            ],
+            "title": "Purpose",
+            "default": "other"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AssetMetadata",
+        "description": "图片只有格式、说明和用途。文档或外部链接可另存显示名称和来源。"
+      },
+      "lab_backend__models__Author": {
+        "properties": {
+          "personId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personid"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "Author"
+      },
+      "lab_backend__models__GroupPhoto__AssetMetadata": {
+        "properties": {
+          "mimeType": {
+            "type": "string",
+            "enum": [
+              "image/svg+xml",
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ],
+            "title": "Mimetype"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "purpose": {
+            "type": "string",
+            "const": "group_photo",
+            "title": "Purpose"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mimeType",
+          "caption",
+          "purpose"
+        ],
+        "title": "AssetMetadata",
+        "description": "首页只返回图片，每张都含 caption，未填写时为 null。"
+      },
+      "lab_backend__models__PublicPublication__Author": {
+        "properties": {
+          "personId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personid"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "personId",
+          "name"
+        ],
+        "title": "Author",
+        "description": "公开署名始终带 personId，未关联时为 null。"
       }
     },
     "securitySchemes": {

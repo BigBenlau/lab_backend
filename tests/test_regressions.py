@@ -115,6 +115,68 @@ class RegressionTests(unittest.TestCase):
                 from PIL import Image
                 Image.new('RGB', (2, 2)).save(path)
 
+    def test_homepage_edit(self):
+        path = self.store.root / 'public/site.json'
+        path.parent.mkdir(exist_ok=True)
+        original = {'siteSettings': {'name': 'Example Lab', 'introduction': 'Intro',
+                                     'recruitmentUrl': 'https://example.org/jobs'},
+                    'assets': [], 'opportunities': [{'title': 'Position'}]}
+        path.write_text(json.dumps(original))
+        self.add_files('group.png')
+        photo = Asset(id='group', url='/assets/group.png', metadata={'purpose': 'group_photo'})
+        self.store.change(lambda state: state['assets'].append({**photo.model_dump(), **new_metadata()}))
+
+        async def run(app):
+            endpoint = '/api/v1/admin/homepage'
+            self.assertEqual((await request(app, endpoint))[0], 401)
+            _, login, headers = await request(app, '/api/v1/auth/login', method='POST',
+                body={'login': 'tester', 'password': self.password}, include_headers=True)
+            cookies = SimpleCookie(headers[b'set-cookie'].decode())
+            token = cookies['lab_session_dev'].value
+            status, view = await request(app, endpoint, token=token)
+            self.assertEqual(status, 200)
+            self.assertEqual(view['photo'], photo.url)
+            self.assertEqual(view['preview']['photos']['assets'], [photo.model_dump()])
+            self.assertEqual(view['preview']['site']['siteSettings']['name'], 'Example Lab')
+            self.assertNotIn('preview', view['data'])
+            self.assertEqual(view['data']['papersLink'], 'Our publications')
+            self.assertEqual(view['data']['newsTitle'], 'News & lab life')
+            body = {key: view[key] for key in ('version', 'data')}
+            body['data'].update(aboutMarkdown='New intro\nDepartment A\nDepartment B', home='Start', newsTitle='Lab Updates', membersTitle='Team')
+            self.assertEqual((await request(app, endpoint, method='PUT', token=token, body=body))[0], 403)
+
+            async def save(payload):
+                return await request(app, endpoint, method='PUT', body=payload, token=token, csrf=login['csrf'])
+
+            rejected = copy.deepcopy(body)
+            rejected['data']['recruitmentUrl'] = 'https://example.org/changed'
+            self.assertEqual((await save(rejected))[0], 422)
+            self.assertEqual(json.loads(path.read_text()), original)
+            # 日志写入后事务失败，原文件仍可用，且可用同一版本再次提交。
+            from lab_backend.content import atomic_json
+            def interrupted(*args):
+                atomic_json(*args)
+                raise OSError('interrupted')
+            with patch('lab_backend.content.atomic_json', side_effect=interrupted):
+                self.assertEqual((await save(body))[0], 503)
+            self.assertEqual(json.loads(path.read_text()), original)
+            self.assertEqual(await save(body), (200, {'ok': True}))
+            self.assertEqual((await save(body))[0], 409)
+            _, updated = await request(app, endpoint, token=token)
+            self.assertEqual(updated['data'], body['data'])
+            self.assertNotEqual(view['version'], updated['version'])
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved['siteSettings']['homeText']['home'], 'Start')
+            self.assertEqual(saved['siteSettings']['pageText']['newsTitle'], 'Lab Updates')
+            self.assertEqual(saved['siteSettings']['pageText']['membersTitle'], 'Team')
+            self.assertEqual(self.store.read(('assets',))['assets'][0]['url'], photo.url)
+            self.assertEqual(saved['siteSettings']['recruitmentUrl'], original['siteSettings']['recruitmentUrl'])
+            self.assertEqual(saved['opportunities'][0]['title'], 'Position')
+            actions = self.store.read(('users',), include_audit=True)['audit']
+            self.assertEqual([item['action'] for item in actions].count('homepage.updated'), 1)
+
+        self.with_app(run)
+
     def test_http_rejects_storage_capacity_before_committing(self):
         """小型HTTP請求也可能令整表超限；回422且仍可讀寫原資料。"""
         async def run(app):

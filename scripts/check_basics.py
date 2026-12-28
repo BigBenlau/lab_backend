@@ -40,8 +40,8 @@ assert not any('/admin/' in p or '/auth/' in p for p in public['paths'])
 assert '/api/v1/public/home' in public['paths']
 assert '/api/v1/admin/content/{resource}' in admin['paths']
 assert sum(len(operations) * (len(MODELS) if '{resource}' in path else 1)
-           for path, operations in admin['paths'].items()) == 25
-for name, contract, count in [('public', public, 4), ('admin', admin, 17)]:
+           for path, operations in admin['paths'].items()) == 27
+for name, contract, count in [('public', public, 4), ('admin', admin, 19)]:
     assert sum(len(operations) for operations in contract['paths'].values()) == count
     for operations in contract['paths'].values():
         for operation in operations.values():
@@ -73,8 +73,10 @@ for name in ('PersonSummary', 'PublicPerson'):
     assert all(fields[key]['readOnly'] for key in ('name', 'title', 'status'))
     assert set(fields['title']['enum']) == set(MEMBER_ROLES.values())
 management = admin['components']['schemas']
-for resource, model in MODELS.items():
-    assert set(management[model.__name__]['properties']) == set(columns(resource, private=False))
+# 公开预览也使用 Author 和 AssetMetadata，生成器会区分写入与读取模型。
+input_models = {'people': 'Person', 'assets': 'Asset-Input', 'publications': 'Publication-Input'}
+for resource, schema in input_models.items():
+    assert set(management[schema]['properties']) == set(columns(resource, private=False))
 assert set(management['UserInfo']['properties']) == set(columns('users')) - {'passwordHash'}
 for name in ('ContentRecord', 'ListedRecord', 'UserInfo'):
     assert management[name]['properties']['version']['readOnly']
@@ -89,7 +91,7 @@ assert set(public['components']['schemas']['PersonSummary']['properties']) == {
 assert public['components']['schemas']['PersonSummary']['properties']['portrait']['anyOf'][0]['type'] == 'string'
 assert 'title' not in admin['components']['schemas']['Person']['properties']
 assert 'role' in admin['components']['schemas']['Person']['required']
-assert set(admin['components']['schemas']['AssetMetadata']['properties']) == {'mimeType','purpose','caption'}
+assert set(management['AssetMetadata-Input']['properties']) == {'mimeType','purpose','caption'}
 assert all('alt' not in shape.get('properties', {}) for contract in (admin,public)
            for shape in contract['components']['schemas'].values())
 for path in ('admin_frontend/admin/index.html','admin_frontend/admin/app.js','public_frontend/dist/lab.html',
@@ -149,7 +151,7 @@ assert set(admin['components']['schemas']['Edit']['required']) == {'data', 'vers
 assert set(admin['components']['schemas']['ContentRecord']['properties']) == {'data', 'version', 'created', 'updated'}
 assert set(admin['components']['schemas']['UserInfo']['properties']) == {'id', 'displayName', 'login', 'active', 'version', 'createdAt'}
 assert set(admin['components']['schemas']['CreateContent']['properties']['data']['anyOf'][i]['$ref'].split('/')[-1]
-           for i in range(3)) == {model.__name__ for model in MODELS.values()}
+           for i in range(3)) == set(input_models.values())
 # 管理契約表也是功能清單：新增 HTTP 操作時必須補上 UI 對應入口。
 documented = {(method.lower(), path) for method, path in re.findall(
     r'^\| (GET|POST|PUT|PATCH|DELETE) (/api/v1/(?:admin|auth)/[^ ]+) \|', (ROOT / 'docs/API.md').read_text(), re.M)}
@@ -214,11 +216,14 @@ assert 'root /srv/personal;' in personal and 'location / { return 404; }' in per
 assert 'disable_symlinks on;' in personal and 'if ($request_method !~ ^(GET|HEAD)$)' in personal
 assert not any(token in personal for token in ('proxy_pass', 'alias ', '/srv/public', '/srv/code'))
 assert '/srv/personal' not in proxy + admin_proxy
-# 管理端访问公开目录的唯一例外是个人主页的受保护图片预览，不能扩大到 PDF、配置或官网路由。
+# 只允许管理页访问经会话校验的图片和官网预览程序，禁止直接访问配置、PDF 和公开 API。
 assert 'lab-public-api' not in admin_proxy and admin_proxy.count('/srv/public') == 1
 preview = admin_proxy.split(r'location ~* ^/assets/.+\.(svg|png|jpe?g|webp)$ {', 1)[1].split('\n        }', 1)[0]
 assert 'root /srv/public;' in preview and 'disable_symlinks on;' in preview and 'try_files $uri =404;' in preview
 assert 'auth_request /_profile_session;' in preview
+for section in ('location = /preview/lab.html', 'location ~ ^/preview/'):
+    preview_code = admin_proxy.split(section, 1)[1].split('\n        }', 1)[0]
+    assert 'auth_request /_profile_session;' in preview_code and 'alias /srv/code/' in preview_code
 assert 'if ($request_method !~ ^(GET|HEAD)$) { return 405; }' in preview
 # PDF 识别依赖仅供已登录的管理端读取，不能借此访问公开数据卷或代理额外接口。
 reader = admin_proxy.split('location ^~ /pdfjs/ {', 1)[1].split('\n        }', 1)[0]

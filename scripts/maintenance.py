@@ -59,6 +59,57 @@ def portrait_owner(person):
     return hashlib.sha256(json.dumps([person['id'], stamp['at'], stamp['by']]).encode()).hexdigest()
 
 
+class HomeText(Model):
+    """首页和共享导航的默认文案，旧站点配置可直接读取。"""
+    home: Short = 'Home'
+    members: Short = 'Members'
+    publications: Short = 'Publications'
+    news: Short = 'News'
+    menu: Short = 'Menu'
+    groupLabel: Short = 'Research group'
+    papersLink: Short = 'Our publications'
+    membersLink: Short = 'Meet the group'
+    aboutLabel: Short = 'ABOUT THE LAB'
+    contact: Short = 'Contact'
+    recruitment: Short = 'Are you looking for a PhD/RA position?'
+    recruitmentLink: Short = 'Our latest recruitment information'
+    photoLink: Short = 'View full photo'
+    photoTitle: Short = 'Our group'
+
+
+class PageText(Model):
+    """子页面的固定文案，独立于成员、论文和相册记录。"""
+    pageKicker: Short = ''
+    membersTitle: Short = 'Members'
+    alumniTitle: Short = 'Alumni'
+    membersBack: Short = 'Members'
+    memberLabel: Short = 'MEMBER'
+    alumniLabel: Short = 'ALUMNI'
+    interestsTitle: Short = 'Research interests'
+    memberPapers: Short = 'Publications'
+    papersCount: Short = 'papers'
+    publicationsTitle: Short = 'Publications'
+    publicationUnit: Short = 'publication'
+    publicationsUnit: Short = 'publications'
+    emptyPapers: Short = 'No publications listed yet.'
+    archivePrefix: Short = 'Before 2023'
+    archiveLink: Short = 'Earlier publication archive'
+    allPapers: Short = 'All publications'
+    downloadPdf: Short = 'Download PDF'
+    sourceLink: Short = 'Source'
+    newsTitle: Short = 'News & lab life'
+    newsDescription: Short = 'Moments from the group.'
+    contactTitle: Short = 'Contact'
+    contactDescription: Short = 'Research enquiries, collaboration, and PhD opportunities.'
+    applicationTitle: Short = 'Application information'
+    materialsTitle: Short = 'Application materials'
+    applyLink: Short = 'Apply'
+    guidanceLink: Short = 'Original guidance'
+    timelineTitle: Short = 'Timeline, program & funding'
+    contactLabel: Short = 'GET IN TOUCH'
+    copyEmailLabel: Short = 'Copy email'
+
+
 class SiteSettings(Model):
     """固定頁面文字的白名單；不保存成員、論文及管理設定。"""
     name: Short
@@ -66,6 +117,8 @@ class SiteSettings(Model):
     institution: Short = ''
     introduction: str = ''
     aboutMarkdown: str = ''
+    homeText: HomeText = Field(default_factory=HomeText)
+    pageText: PageText = Field(default_factory=PageText)
     recruitmentMarkdown: str = ''
     recruitmentUrl: str | None = None
     publicationArchiveUrl: str | None = None

@@ -104,6 +104,32 @@ function harness({ hash = '', session = false, override = () => undefined } = {}
   return { context, nodes, calls, location, events, state: () => vm.runInContext('state', context) };
 }
 
+test('官网预览切换页面后只提交文字草稿，保留公开资料与图片', async () => {
+  const view={version:'a'.repeat(64),data:{name:'Example',introduction:'Intro',aboutMarkdown:'Old',membersTitle:'Members'},
+    preview:{people:[{name:'Member',portrait:'/assets/portrait.jpg'}],photos:{assets:[]},publications:[]}};
+  const app=harness({session:true,hash:'#/homepage',override:(url,options)=>{
+    if(url.endsWith('/homepage')) return reply(options.method==='PUT'?{ok:true}:structuredClone(view));
+    if(url==='/preview/lab.html') return {ok:true,text:()=>'<script src="./lab.js"></script>'};
+  }});
+  await settle();
+  const form=app.nodes.workspace.querySelector('form');
+  const frame=form.querySelector('iframe');
+  assert.match(frame.srcdoc,/src="\/preview\/lab.js"/);
+  assert.deepEqual(frame.labPreview.preview,view.preview);
+  const draft=frame.labPreview;
+  draft.data.aboutMarkdown='New intro';
+  draft.change();
+  draft.navigate=path=>draft.select(path);
+  await findButton(form,'成员').emit('click');
+  assert.equal(app.state().copyPage,'member');
+  draft.data.membersTitle='Team';
+  draft.change();
+  assert.equal(app.state().dirty,true);
+  await form.emit('submit');
+  const save=app.calls.find(call=>call.options.method==='PUT');
+  assert.deepEqual(JSON.parse(save.options.body),{version:view.version,data:{...view.data,aboutMarkdown:'New intro',membersTitle:'Team'}});
+});
+
 test('SQLite11 校验路径定位到标签、研究方向和对应的链接输入框', async () => {
   const {context}=harness();
   await settle();
@@ -142,7 +168,7 @@ test('匿名只能看到登录页，登录成功后可切换全部管理功能',
   assert.equal(app.nodes['admin-shell'].hidden, false);
   assert.equal(app.nodes['login-page'].hidden, true);
   assert.match(app.nodes.workspace.textContent, /工作台/);
-  assert.equal(app.nodes.navigation.querySelectorAll('a').length, 8);
+  assert.equal(app.nodes.navigation.querySelectorAll('a').length, 9);
   assert.deepEqual(app.calls.filter(c=>c.url.includes('/admin/')).map(c=>c.url),['/api/v1/admin/dashboard']);
   assert.doesNotMatch(app.nodes.navigation.textContent+app.nodes.workspace.textContent,/个人主页/);
   for (const page of ['people', 'publications', 'assets', 'users', 'audit', 'trash', 'account']) {

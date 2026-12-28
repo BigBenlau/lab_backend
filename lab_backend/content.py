@@ -23,14 +23,16 @@ from fastapi import APIRouter, Request, Query, Response
 from fastapi.responses import FileResponse
 from pydantic import Field, Tag
 from .store import StoreError, MAX_FILE, json_size, exclusive_lock, json_loads, read_file, sync_dir, write_new
-from .cli import atomic_json
+from .cli import atomic_json, file_hash
 from scripts.maintenance import (checked_file, local_asset, load_site, site_links, content_links,
+                                 HomeText, PageText, Site, check_site,
                                  media_url, linked_assets, check_media, check_local_media, MediaFileError, MEDIA_TYPES,
                                  portrait_files, portrait_owner, PortraitFile,
                                  static_files, MAX_STATIC_TOTAL, MAX_STATIC_FILES, STATIC_SUFFIXES, MANAGED_PATH)
-from .models import (Asset, Audit, Portrait, person_sort_key, ChangeStamp, Id, Items, Model, MEMBER_ROLES, MODELS, is_image, asset_name, Ok, Person, Publication,
+from .models import (Asset, Audit, Home, PublicPerson, PublicPublication, Portrait, Short, person_sort_key, ChangeStamp, Id, Items, Model, MEMBER_ROLES, MODELS, is_image, asset_name, Ok, Person, Publication,
                      PersonView, blank_content_field, data_only, now, new_metadata, person_name, person_view, publication_index)
 from .auth import audit, deny
+from . import public
 
 router = APIRouter(prefix='/api/v1/admin', tags=['content'])
 
@@ -39,6 +41,35 @@ Resource = Literal['assets', 'people', 'publications']
 # 为联合类型标记稳定的资源名，错误响应只保留当前表单的字段。
 ContentData = Annotated[Asset, Tag('assets')] | Annotated[Person, Tag('people')] | Annotated[Publication, Tag('publications')]
 PortraitId = Annotated[str, Field(pattern='^[0-9a-f]{32}$')]
+
+
+class HomepageCopy(HomeText, PageText):
+    name: Short
+    fullName: Short
+    institution: Short
+    introduction: str
+    aboutMarkdown: str
+    contactName: Short
+    recruitmentMarkdown: str
+
+
+class HomepageEdit(Model):
+    version: Annotated[str, Field(pattern='^[0-9a-f]{64}$')]
+    data: HomepageCopy
+
+
+class SitePreview(Model):
+    site: Site
+    photos: Home
+    people: list[PublicPerson]
+    publications: list[PublicPublication]
+
+
+class HomepageView(HomepageEdit):
+    preview: SitePreview
+    logo: str | None
+    wordmark: str | None
+    photo: str | None
 
 
 class CreateContent(Model):
@@ -763,8 +794,21 @@ def reconcile(store):
     op = json_loads(read_file(pending))
     with store.connection(content=False) as conn:
         committed = conn.execute('SELECT 1 FROM main.audit WHERE id=?', (op['event'],)).fetchone()
-    new = safe_path(web, op['new']) if op['new'] else None
     temp = directory(private, 'upload-temp') / 'incoming'
+    if 'homepage' in op:
+        # 审计已提交才发布。重启时可能已完成替换，需核对文件再清理日志。
+        if committed:
+            if temp.exists():
+                os.replace(temp, web / 'site.json')
+            if file_hash(checked_file(web, 'site.json')) != op['homepage']:
+                raise StoreError('网站配置校验失败')
+            sync_dir(web)
+            sync_dir(temp.parent)
+        pending.unlink()
+        sync_dir(pending.parent)
+        temp.unlink(missing_ok=True)
+        return
+    new = safe_path(web, op['new']) if op['new'] else None
     stash, restore = op.get('stash'), op.get('restoreRecord')
     links = op.get('links', {})
     if committed:
@@ -848,6 +892,75 @@ def media_lock(store, *, wait=False):
             yield
     except BlockingIOError:
         deny('备份或文件操作正在进行，请稍后重试', 409, code='media_busy')
+
+
+def homepage_site(web):
+    try:
+        site = load_site(web)
+        return site, file_hash(checked_file(web, 'site.json'))
+    except (ValueError, OSError):
+        deny('无法读取网站配置，请联系管理员检查 site.json', 503)
+
+
+@router.get('/homepage', response_model=HomepageView, summary='读取网站文字和预览图片')
+def read_homepage(request: Request):
+    store = request.app.state.store
+    with media_lock(store):
+        with store.connection() as conn:
+            authorized_users(request, conn)
+            members = store.read_rows(conn, 'people')
+            papers = store.read_rows(conn, 'publications', suffix='ORDER BY rowid DESC')
+            photos = store.read_rows(conn, 'assets', suffix="WHERE json_extract(metadata, '$.purpose')='group_photo' ORDER BY rowid")
+        site, version = homepage_site(store.root / 'public')
+        settings = site['siteSettings']
+        data = {key: settings[key] for key in HomepageCopy.model_fields if key in settings}
+        data.update(settings['homeText'])
+        data.update(settings['pageText'])
+        brands = {item['id']: item['url'] for item in site['assets']}
+        # 预览只使用官网公开投影，编辑请求仍只接收文字。
+        preview = SitePreview(
+            site=site, photos={'assets': [data_only('assets', row) for row in photos]},
+            people=[public.person_fields(PublicPerson, row) for row in sorted(members, key=person_sort_key)],
+            publications=[public.page_fields(PublicPublication, row) for row in papers])
+        photo = photos[0]['url'] if photos else None
+        return HomepageView(version=version, data=HomepageCopy(**data), preview=preview,
+                            logo=brands.get(settings['logoAssetId']),
+                            wordmark=brands.get(settings['wordmarkAssetId']), photo=photo)
+
+
+@router.put('/homepage', response_model=Ok, summary='保存并公开网站文字')
+def save_homepage(request: Request, body: HomepageEdit):
+    store = request.app.state.store
+    private, web = store.admin_path.parent, store.root / 'public'
+
+    def operation(state):
+        actor, _ = request.app.state.security.actor(request, state)
+        site, version = homepage_site(web)
+        if version != body.version:
+            deny('网站文字已被其他管理员修改，请保留输入并重新读取后核对', 409, code='version_conflict')
+        settings = site['siteSettings']
+        data = body.data.model_dump()
+        settings['homeText'] = {key: data.pop(key) for key in HomeText.model_fields}
+        settings['pageText'] = {key: data.pop(key) for key in PageText.model_fields}
+        settings.update(data)
+        try:
+            check_site(web, site, {key: [] for key in MODELS})
+        except (ValueError, OSError):
+            deny('网站配置超出容量限制或关联文件不可用', 422)
+        raw = json.dumps(site, ensure_ascii=False).encode()
+        temp = directory(private, 'upload-temp') / 'incoming'
+        write_new(temp, raw, mode=0o644)
+        sync_dir(temp.parent)
+        audit(state, actor['id'], 'homepage.updated', '网站文字')
+        atomic_json(directory(private, 'upload-journal') / 'pending.json',
+                    {'event': state['audit'][-1]['id'], 'homepage': sha256(raw).hexdigest()})
+
+    with media_lock(store):
+        try:
+            store.change(operation, resources=('users',))
+        finally:
+            reconcile(store)
+    return {'ok': True}
 
 
 def maintain_media(store):

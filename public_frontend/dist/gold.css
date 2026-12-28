@@ -29,3 +29,9 @@ html{scroll-padding-top:140px}.site-header{position:sticky;top:0;z-index:40;box-
 :root,:root *{font-family:"Times New Roman",Times,serif!important}
 .hm-about .recruiting-call{margin-top:18px}
 #alumni-heading{margin-bottom:22px}
+/* 仅管理页预览生成文字编辑标记。 */
+[data-copy]{cursor:text}
+[data-copy]:is(:hover,:focus-visible){outline:2px dashed currentColor;outline-offset:4px}
+[data-copy][hidden]{display:none!important}
+.copy-editor{font:inherit;color:#173d32;background:#fff;border:2px solid #00543c;border-radius:4px;max-width:100%;width:100%;min-width:0;padding:4px 8px;resize:vertical}
+#navigation .copy-editor{width:150px}

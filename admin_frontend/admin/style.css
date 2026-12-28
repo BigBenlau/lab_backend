@@ -386,3 +386,6 @@ summary {cursor:pointer}
   .editor-dates~.buttons {gap:6px}
   .editor-dates~.buttons .primary {min-width:0}
 }
+
+.editor:has(.site-preview) {max-width:none}
+.site-preview {display:block;width:100%;height:calc(100dvh - 230px);min-height:440px;border:0;background:#f2eadb}
