@@ -151,7 +151,8 @@ function people(id) {
   if(id){
     const p=data.people.find(p=>p.id===id);if(!p)return notFound();
     const related=data.publications;
-    content.innerHTML=`<a class="breadcrumb" href="#member">← ${copy('membersBack',pageLabel('membersBack','Members'))}</a>${heading(p.name,p.title,p.status==='alumni'?pageLabel('alumniLabel','ALUMNI'):pageLabel('memberLabel','MEMBER'),null,null,p.status==='alumni'?'alumniLabel':'memberLabel')}<div class="profile-layout"><aside>${imageUrl(p.portrait,'profile-portrait')}</aside><section><div class="prose">${prose(p.bioMarkdown||'')}</div>${p.interests.length?`<h2>${copy('interestsTitle',pageLabel('interestsTitle','Research interests'))}</h2><div class="tag-row">${p.interests.map(i=>`<span class="tag">${esc(i)}</span>`).join('')}</div>`:''}${emailLink(p.publicEmail)}<div class="profile-links">${p.links.map(l=>link(l.url,l.label)).join('')}</div>${p.alumniSince?`<p class="alumni-date"><time datetime="${esc(p.alumniSince)}">${esc(alumniDate(p.alumniSince))}</time></p>`:''}</section></div><section class="member-papers bottom-space"><div class="section-heading"><h2>${copy('memberPapers',pageLabel('memberPapers','Publications'))}</h2><span>${related.length} ${copy('papersCount',pageLabel('papersCount','papers'))}</span></div>${related.length?related.map(paperRow).join(''):`<p>${copy('emptyPapers',pageLabel('emptyPapers','No publications listed yet.'))}</p>`}</section>`;return;
+    const portrait=imageUrl(p.portrait,'profile-portrait');
+    content.innerHTML=`<a class="breadcrumb" href="#member">← ${copy('membersBack',pageLabel('membersBack','Members'))}</a>${heading(p.name,p.title,p.status==='alumni'?pageLabel('alumniLabel','ALUMNI'):pageLabel('memberLabel','MEMBER'),null,null,p.status==='alumni'?'alumniLabel':'memberLabel')}<div class="profile-layout">${portrait?`<aside>${portrait}</aside>`:''}<section><div class="prose">${prose(p.bioMarkdown||'')}</div>${p.interests.length?`<h2>${copy('interestsTitle',pageLabel('interestsTitle','Research interests'))}</h2><div class="tag-row">${p.interests.map(i=>`<span class="tag">${esc(i)}</span>`).join('')}</div>`:''}${emailLink(p.publicEmail)}<div class="profile-links">${p.links.map(l=>link(l.url,l.label)).join('')}</div>${p.alumniSince?`<p class="alumni-date"><time datetime="${esc(p.alumniSince)}">${esc(alumniDate(p.alumniSince))}</time></p>`:''}</section></div><section class="member-papers bottom-space"><div class="section-heading"><h2>${copy('memberPapers',pageLabel('memberPapers','Publications'))}</h2><span>${related.length} ${copy('papersCount',pageLabel('papersCount','papers'))}</span></div>${related.length?related.map(paperRow).join(''):`<p>${copy('emptyPapers',pageLabel('emptyPapers','No publications listed yet.'))}</p>`}</section>`;return;
   }
   const cards=status=>data.people.filter(p=>p.status===status)
     .map(p=>`<article class="person"><div class="avatar">${imageUrl(p.portrait)}</div>${p.title?`<span class="news-type">${esc(p.title)}</span>`:''}<h3>${memberLink(p)}</h3>${status==='alumni'&&p.alumniSince?`<p class="alumni-date"><time datetime="${esc(p.alumniSince)}">${esc(alumniDate(p.alumniSince))}</time></p>`:''}</article>`).join('');
@@ -189,7 +190,33 @@ function openDialog(html) {
 dialog.querySelector('.dialog-close').addEventListener('click',()=>dialog.close());
 dialog.addEventListener('click',e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();}});
 dialog.addEventListener('close',()=>{document.body.style.overflow='';if(previousFocus?.isConnected)previousFocus.focus();});
+// 官网按浏览历史记录阅读点。管理预览在同一个 srcdoc 内切页，不改写后台的历史项。
+if (!editor && 'scrollRestoration' in history) history.scrollRestoration='manual';
+let nextReading;
+function rememberPaper(event) {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const link=event.target.closest('a[href]');
+  if (!link) return;
+  if (link.matches('.breadcrumb[href="#publications"]')) {
+    nextReading=history.state?.fromList;
+    return;
+  }
+  const article=link.closest('#paper-results .paper');
+  if (!article || !/^#(publications|member)\//.test(link.hash)) return;
+  const title=article.querySelector('h3 a');
+  const reading={hash:title.hash,top:title.getBoundingClientRect().top,y:window.scrollY};
+  history.replaceState({...history.state,reading},'');
+  nextReading=reading;
+}
+function restoreReading(reading) {
+  // 接口返回后才有实际高度。优先按论文定位，原文已删除时退回原滚动距离。
+  const link=reading && Array.from(content.querySelectorAll('#paper-results h3 a')).find(a=>a.hash===reading.hash);
+  const top=link ? window.scrollY+link.getBoundingClientRect().top-reading.top : reading?.y || 0;
+  window.scrollTo({top,behavior:'instant'});
+  if (link) link.focus({preventScroll:true});
+}
 content.addEventListener('click',e=>{
+  if(!editor) rememberPaper(e);
   const galleryControl=e.target.closest('[data-gallery-step]');
   if(galleryControl){
     const gallery=document.querySelector('#home-gallery'),sheets=[...gallery.querySelectorAll('.stack-sheet')];
@@ -301,6 +328,11 @@ async function route(){
   const [rawPage='home',rawId]=(path||'home').split('/');
   const page=({people:'member',join:'contact'})[rawPage]||rawPage;
   let id;try{id=rawId?decodeURIComponent(rawId):undefined;}catch{return notFound();}
+  if (nextReading && page==='publications') {
+    history.replaceState({...history.state,[id?'fromList':'reading']:nextReading},'');
+  }
+  nextReading=undefined;
+  const reading=!editor && page==='publications' && !id && history.state?.reading;
   content.className=page==='home'?'home-main':'wrap';
   document.querySelectorAll('#navigation a').forEach(a=>{if(a.hash===`#${page}`)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
   document.querySelector('#navigation').classList.remove('open');document.querySelector('#menu-toggle').setAttribute('aria-expanded','false');
@@ -311,9 +343,12 @@ async function route(){
     if(version!==routeVersion)return;
     data=pageData(baseData,page,id,payload);
     if(page==='home')home();else if(page==='member')people(id);else if(page==='contact')join();else if(page==='publications')publications(id);else if(page==='news')newsPage(id);else notFound();
-  }catch(error){if(version===routeVersion)showError(error,route);}
-  if(editor) bindCopy();
-  document.title=`${content.querySelector('h1')?.textContent||data.siteSettings.name} · ${data.siteSettings.name}`;window.scrollTo(0,0);
+  }catch(error){if(version===routeVersion)showError(error,route);return;}
+  document.title=`${content.querySelector('h1')?.textContent||data.siteSettings.name} · ${data.siteSettings.name}`;
+  if(editor) {
+    bindCopy();
+    window.scrollTo(0,0);
+  } else restoreReading(reading);
 }
 document.querySelector('#menu-toggle').addEventListener('click',()=>{const open=document.querySelector('#navigation').classList.toggle('open');document.querySelector('#menu-toggle').setAttribute('aria-expanded',String(open));});
 document.querySelector('.skip').addEventListener('click',event=>{event.preventDefault();content.focus();content.scrollIntoView();});

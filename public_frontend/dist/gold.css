@@ -35,3 +35,15 @@ html{scroll-padding-top:140px}.site-header{position:sticky;top:0;z-index:40;box-
 [data-copy][hidden]{display:none!important}
 .copy-editor{font:inherit;color:#173d32;background:#fff;border:2px solid #00543c;border-radius:4px;max-width:100%;width:100%;min-width:0;padding:4px 8px;resize:vertical}
 #navigation .copy-editor{width:150px}
+
+/* 姓名链接覆盖整张卡片，保持单个键盘焦点。长姓名不能撑宽网格。 */
+.person{position:relative;min-width:0}
+.person h3 a::after{content:"";position:absolute;inset:0;border-radius:24px}
+.person h3 a:focus-visible::after{outline:3px solid var(--gold);outline-offset:3px}
+.person h3,.person .news-type,.person p,.page-heading h1,.profile-layout>section,.paper>div{min-width:0;overflow-wrap:anywhere}
+.profile-layout>section:only-child{grid-column:1/-1}
+@media(max-width:600px){
+  .people-grid{grid-template-columns:minmax(0,1fr)}
+  .person{grid-template-columns:min(110px,32%) minmax(0,1fr);column-gap:clamp(12px,4vw,22px)}
+  .person .avatar{width:100%;align-self:start}
+}

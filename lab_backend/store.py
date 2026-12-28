@@ -48,11 +48,17 @@ def schema_properties(resource):
 def projection(resource, fields, public=True):
     """只允许程序指定的业务列，沿用原字段的类型、长度和 URL 校验；缓存模型，不缓存数据。"""
     models = MODELS if public else ALL_MODELS
-    if resource not in MODELS or not set(fields) <= models[resource].model_fields.keys():
+    if resource not in MODELS or not set(fields) <= set(columns(resource, private=not public)):
         raise StoreError('无效的查询字段')
-    selected = {key: models[resource].model_fields[key] for key in fields}
-    return create_model('Projection', __base__=Model, **{
-        key: (field.annotation, field) for key, field in selected.items()})
+    # 编辑版本是私有外层元数据，只有管理查询可以按需取出，不能扩展公开投影。
+    selected = {}
+    for key in fields:
+        if key == 'version':
+            selected[key] = (int, ...)
+        else:
+            field = models[resource].model_fields[key]
+            selected[key] = (field.annotation, field)
+    return create_model('Projection', __base__=Model, **selected)
 
 
 def json_loads(text):

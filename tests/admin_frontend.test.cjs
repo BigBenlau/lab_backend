@@ -46,7 +46,7 @@ class Element {
   focus() {}
   dispatchEvent(event) { return this.emit(event.type); }
   requestSubmit() { return this.emit('submit'); }
-  after() {}
+  after(node) {this.adjacent=node;}
   remove() {}
   close() {this.open=false;}
   showModal() {this.open=true;}
@@ -928,10 +928,16 @@ test('论文首先选择 PDF，按首页位置预填可编辑字段，核对后�
   assert.equal(field('pdfName').value,'2024_ACT_A_Better_Model_for');
   assert.deepEqual(names(),['Jane Doe','Li Yu']);assert.equal(field('personId').value,'');
   assert.match(form.textContent,/已预填/);assert.equal(save.disabled,false);
+  assert.equal(field('title').adjacent.hidden,false);
+  assert.match(field('title').adjacent.textContent,/PDF 识别/);
+  assert.equal(form.querySelector('[class=pdf-hint]').hidden,false);
   await findButton(form,'关联 Jane Doe · 博士研究生（PHD）').emit('click');
   assert.equal(field('personId').value,'member');assert.deepEqual(names(),['Jane Doe','Li Yu']);
   field('title').value='Corrected Title';await field('title').emit('input');
   field('name').value='J. Doe';await field('name').emit('input');
+  assert.equal(field('title').adjacent.hidden,true);
+  assert.equal(field('year').adjacent.hidden,false);
+  assert.equal(form.querySelector('[class=pdf-hint]').hidden,true);
   assert.equal(field('pdfName').value,'2024_ACT_Corrected_Title');
   await form.emit('submit');
   assert.equal(writes(app).length,1);
@@ -1886,10 +1892,15 @@ test('到期提示使用服务器剩余秒数，轮询不会恢复为完整有�
   const timers=[];
   app.context.setTimeout=(fn,ms)=>{timers.push({fn,ms});return timers.length;};
   await app.context.api('admin/users');
-  assert.deepEqual(timers.map(t=>t.ms),[1777000,60000]);
+  assert.equal(timers.length,3);
+  assert.ok(Math.abs(timers[0].ms-1477000)<50&&Math.abs(timers[1].ms-1777000)<50);
+  assert.equal(timers[2].ms,60000);
+  assert.equal(app.nodes.expiry.hidden,true);
   await app.context.checkSession();
-  assert.equal(timers.at(-1).ms,15000);
-  timers.at(-1).fn();
+  assert.equal(app.nodes.expiry.hidden,false);
+  assert.equal(app.nodes['expiry-time'].textContent,'0:15');
+  assert.ok(Math.abs(timers.at(-2).ms-15000)<50);
+  timers.at(-2).fn();
   assert.equal(app.state().user,null);
   assert.equal(app.nodes['login-page'].hidden,false);
 });
@@ -2015,4 +2026,174 @@ test('轮询发现账号版本已变时清空旧工作区，即使用户 ID 和 
   assert.equal(app.state().csrf,'');
   assert.equal(app.nodes.workspace.textContent,'');
   assert.equal(app.nodes['login-page'].hidden,false);
+});
+
+const refPaper=(id,names,version=1)=>({id,label:'Paper '+id,year:2025,version,
+  slots:names.map((name,index)=>({name,index,ambiguous:false,proof:id+'-'+index+'-'+version}))});
+async function newMember(papers,write) {
+  const app=harness({session:true,override:(url,options)=>{
+    if(url.endsWith('/references?for=person-match')) return reply({people:[],assets:[],publications:structuredClone(papers)});
+    if(options.method==='POST') return write(options);
+  }});
+  await settle();await app.context.openEditor('people');
+  const form=app.nodes.workspace.querySelector('form');
+  fill(form,{familyName:'Lao',givenName:'Chon Kit',englishName:'Ben',role:'phd_student'});
+  await form.querySelector('[name=givenName]').emit('input');
+  return {app,form,checks:()=>form.querySelectorAll('[name=paperLink]')};
+}
+test('新增成员预选唯一完整姓名，简写、重名及同文重复留给人工，取消全部仅保存成员',async()=>{
+  const papers=[refPaper('a',['Chon Kit Lao']),refPaper('b',['Ben Chon Kit LAO']),refPaper('c',['C. K. Lao']),
+    refPaper('d',['Chon Kit Lao','Ben Lao']),refPaper('e',['LAO']),refPaper('f',['CHON KIT LAO'])];
+  papers.at(-1).slots[0].ambiguous=true;
+  const {app,form,checks}=await newMember(papers,()=>reply({version:1,data:{id:'saved'}},201));
+  assert.deepEqual(checks().map(c=>c.checked),[true,true,false,false,false,false]);
+  for(const check of checks().slice(0,2)) {check.checked=false;await check.emit('change');}
+  await form.querySelector('[name=familyName]').emit('change');
+  assert.equal(checks().some(c=>c.checked),false);
+  await form.emit('submit');
+  const data=JSON.parse(writes(app)[0].options.body);
+  assert.equal(data.data.familyName,'LAO');
+  assert.ok(!data.paperLinks&&!data.data.publicationIds);
+});
+test('多篇及再次冲突保留照片和主动取消项，允许复核移位，排除全部可仅保存成员',async()=>{
+  const papers=['a','b','c','d','e'].map(id=>refPaper(id,['Chon Kit Lao']));
+  const file={name:'a.png',size:350}, sent=[];
+  const {app,form,checks}=await newMember(papers,options=>{
+    const body=JSON.parse(options.body.get('payload'));
+    sent.push(body);
+    if(sent.length===1) {
+      papers.splice(0,3,refPaper('b',[],2),refPaper('c',['Other','Chon Kit Lao'],2));
+      return reply({code:'paper_link_conflict',fields:[['paperLinks',0,'missing'],['paperLinks',1,'occupied'],['paperLinks',2,'changed']]},409);
+    }
+    if(sent.length===2) {
+      papers.length=0;
+      return reply({code:'paper_link_conflict',fields:[['paperLinks',0,'missing'],['paperLinks',1,'missing']]},409);
+    }
+    return reply({version:1,data:{id:'saved'}},201);
+  });
+  checks()[4].checked=false;await checks()[4].emit('change');
+  await choose(form,file);await form.emit('submit');
+  assert.equal(sent.length,1);
+  assert.equal(app.nodes.workspace.querySelector('form'),form);
+  assert.equal(form.querySelector('[name=givenName]').value,'Chon Kit');
+  assert.ok(findButton(form,'保存成员并关联 1 篇'));
+  assert.equal(form.querySelectorAll('[name=excludedPaper]').filter(n=>n.disabled).length,3);
+  assert.match(form.textContent,/已关联其他成员/);assert.match(form.textContent,/论文已删除/);
+  assert.match(form.textContent,/第 2 位 · Chon Kit Lao/);
+  assert.deepEqual(checks().map(c=>c.checked),[false,true,false]);
+  checks()[0].checked=true;await checks()[0].emit('change');
+  assert.ok(findButton(form,'保存成员并关联 2 篇'));
+  await form.emit('submit');
+  assert.ok(findButton(form,'仅保存成员'));
+  await form.emit('submit');
+  assert.deepEqual(sent.map(payload=>payload.paperLinks?.map(p=>[p.id,p.index])),
+    [[['a',0],['b',0],['c',0],['d',0]],[['c',1],['d',0]],undefined]);
+  assert.equal(new Set(sent.map(p=>p.data.id)).size,1);
+  assert.ok(writes(app).every(call=>call.options.body.get('file')===file));
+});
+test('编辑冲突逐项核对，取消时保留输入，确认后保留其他人修改并使用最新版本',async()=>{
+  const row={version:2,data:{id:'m',familyName:'A',givenName:'One',englishName:'Name',portrait:null,role:'professor',alumniSince:null}};
+  const latest={version:3,data:{...row.data,givenName:'Remote',englishName:'Latest'}};
+  const app=harness({session:true,override:(url,options)=>{
+    if(url.endsWith('?id=m')) return reply({items:[latest]});
+    if(options.method==='PUT') return JSON.parse(options.body).version===2?
+      reply({code:'version_conflict'},409):reply({version:4,data:{id:'m'}});
+  }});
+  await settle();await app.context.openEditor('people',row);
+  const {workspace,message}=app.nodes,form=workspace.querySelector('form');
+  fill(form,{givenName:'Mine'});await form.emit('submit');
+  assert.equal(message.open,true);assert.match(message.textContent,/Mine.*Remote/);
+  await findButton(message,'返回修改').emit('click');
+  assert.equal(form.querySelector('[name=givenName]').value,'Mine');
+  await form.emit('submit');
+  await findButton(message,'核对后保存').emit('click');
+  assert.equal(writes(app).length,2);
+  message.querySelector('[name=resolution]').value='local';
+  await findButton(message,'核对后保存').emit('click');await settle();
+  const result=JSON.parse(writes(app).at(-1).options.body);
+  assert.equal(result.version,3);
+  assert.equal(result.data.englishName,'Latest');assert.equal(result.data.givenName,'Mine');
+});
+test('断线后先核对稳定 ID，读取失败不重发，已写入的新增不重复提交',async()=>{
+  let saved,lookups=0;
+  const app=harness({session:true,override:(url,options)=>{
+    if(options.method==='POST'){saved=JSON.parse(options.body).data;throw Error('offline');}
+    if(url.includes('?id=')) {lookups++;return lookups===1?reply({},503):reply({items:[{data:saved,version:1}]});}
+  }});
+  await settle();await app.context.openEditor('people');
+  const form=app.nodes.workspace.querySelector('form');
+  fill(form,{givenName:'An',familyName:'Ex',role:'postdoc'});
+  await form.emit('submit');assert.match(app.nodes.toast.textContent,/先查询/);
+  await form.emit('submit');assert.match(app.nodes.toast.textContent,/停止重复新增/);
+  assert.equal(writes(app).length,1);assert.equal(lookups,2);
+});
+test('后端不再发送回收站计数，限流提示和字段定位可同时保留表单',async()=>{
+  const app=harness({session:true,override:url=>{
+    if(url.endsWith('/dashboard')) return reply({counts:{members:1,alumni:2,publications:3,images:4},recentActions:[],warnings:[]});
+    if(url.includes('/audit')) {
+      const res=reply({},429),get=res.headers.get;
+      res.headers.get=k=>k==='Retry-After'?'42':get(k);return res;
+    }
+  }});
+  await settle();assert.match(app.nodes.workspace.textContent,/在组成员/);
+  await assert.rejects(app.context.api('admin/audit'),/42 秒/);
+  await app.context.openEditor('people');
+  const form=app.nodes.workspace.querySelector('form');
+  app.context.report({fields:[['data','givenName'],['data','familyName']],message:'请检查'},'检查',form);
+  assert.equal(form.querySelectorAll('[aria-invalid=true]').length,2);
+});
+test('临期轮询不续期，主动继续才续闲置时间，绝对期限和切换账号不续期',async()=>{
+  let absolute=800,remaining=250,csrf=identity.csrf;
+  const app=harness({hash:'#/people',session:true,override:url=>{
+    if(!url.endsWith('/session')&&!url.endsWith('/dashboard'))return;
+    const poll=url.endsWith('/session');
+    const res=reply(poll?{...identity,expiresIn:remaining,csrf}:{counts:{members:0,alumni:0,publications:0,images:0},recentActions:[],warnings:[]});
+    const get=res.headers.get;
+    res.headers.get=k=>k==='X-Session-Absolute-In'?String(absolute):!poll&&k==='X-Session-Expires-In'?'800':get(k);
+    return res;
+  }});
+  await settle();await app.context.checkSession();
+  const extend=app.nodes['continue-session'];
+  assert.equal(app.nodes.expiry.hidden,false);assert.equal(extend.hidden,false);
+  assert.ok(!app.calls.some(r=>r.url.endsWith('/dashboard')));
+  await extend.emit('click');assert.equal(app.nodes.expiry.hidden,true);
+  absolute=remaining=120;await app.context.checkSession();
+  assert.equal(extend.hidden,true);assert.match(app.nodes['expiry-label'].textContent,/8 小时/);
+  csrf='other';await app.context.checkSession();
+  assert.equal(app.state().user,null);assert.equal(app.nodes.expiry.hidden,true);
+});
+
+test('旧接口切换期间仍能保存成员，暂不发送任何论文指令',async()=>{
+  const app=harness({session:true,override:(url,options)=>{
+    if(url.endsWith('?for=person-match')) return reply({code:'invalid_fields'},422);
+    if(options.method==='POST') return reply({data:{id:'added'},version:1},201);
+  }});
+  await settle();await app.context.openEditor('people');
+  const form=app.nodes.workspace.querySelector('form');
+  assert.match(form.textContent,/本次仅保存成员/);
+  fill(form,{familyName:'Kang',givenName:'An',role:'phd_student'});
+  await form.emit('submit');
+  assert.equal('paperLinks' in JSON.parse(writes(app)[0].options.body),false);
+});
+
+test('冲突刷新断网只排除冲突行，其余论文和原署名保持可提交',async()=>{
+  let reads=0;
+  const app=harness({session:true,override:(url,options)=>{
+    if(url.endsWith('?for=person-match')) {
+      if(++reads>1) throw Error('offline');
+      return reply({people:[],assets:[],publications:[refPaper('first',['Alex Doe']),refPaper('second',['Alex Doe'])]});
+    }
+    if(options.method==='POST') return writes(app).length===1?
+      reply({code:'paper_link_conflict',fields:[['paperLinks',1,'occupied']]},409):
+      reply({data:{id:'ok'},version:1},201);
+  }});
+  await settle();await app.context.openEditor('people');
+  const form=app.nodes.workspace.querySelector('form');
+  fill(form,{familyName:'Doe',givenName:'Alex',role:'professor'});
+  await form.querySelector('[name=familyName]').emit('input');
+  await form.emit('submit');
+  assert.match(app.nodes.toast.textContent,/冲突项已排除/);
+  assert.equal(form.querySelectorAll('[name=paperLink]').length,1);
+  await form.emit('submit');
+  assert.deepEqual(JSON.parse(writes(app)[1].options.body).paperLinks.map(r=>r.id),['first']);
 });

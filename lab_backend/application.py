@@ -115,9 +115,12 @@ class Boundary:
                 if self.admin:
                     additions.append((b'x-lab-time', str(int(lab_now().timestamp()*1000)).encode()))
                 # 成功业务请求同步剩余秒数，后台轮询不算活动，不传输其他 Session 数据。
-                if session and 200 <= message['status'] < 300 and path.startswith('/api/v1/admin/'):
-                    seconds = app.security.lifetime(session, activity=True)
-                    additions.append((b'x-session-expires-in', str(seconds).encode()))
+                if session and 200 <= message['status'] < 300:
+                    if path.startswith('/api/v1/admin/'):
+                        seconds = app.security.lifetime(session, activity=True)
+                        additions.append((b'x-session-expires-in', str(seconds).encode()))
+                    if path.startswith('/api/v1/admin/') or path == '/api/v1/auth/session':
+                        additions.append((b'x-session-absolute-in', str(session.absolute_remaining()).encode()))
                 message['headers'] = [(k, v) for k, v in message.get('headers', []) if k.lower() not in {a[0] for a in additions}] + additions
             await send(message)
 
@@ -253,7 +256,10 @@ def create_app(admin=False):
     async def http_error(request: Request, exc: StarletteHTTPException):
         """統一 HTTP 錯誤格式，不把請求內容寫入錯誤回應。"""
         detail = {404: '找不到所选内容', 405: '此操作不可用'}.get(exc.status_code, exc.detail) if admin else exc.detail
-        return problem(exc.status_code, detail, admin)
+        response = problem(exc.status_code, detail, admin)
+        if exc.status_code == 429 and exc.headers and 'Retry-After' in exc.headers:
+            response.headers['Retry-After'] = exc.headers['Retry-After']
+        return response
 
     @app.exception_handler(RequestValidationError)
     @app.exception_handler(ValidationError)
@@ -354,6 +360,10 @@ def create_app(admin=False):
             for method, operation in operations.items():
                 login = path == '/api/v1/auth/login' and method == 'post'
                 operation['security'] = [] if login else [{'CookieSession': []}]
+                if login:
+                    operation['responses']['429']['headers'] = {'Retry-After': {
+                        'description': '达到账号登录失败上限时返回，表示建议等待的秒数',
+                        'schema': {'type': 'integer', 'minimum': 1, 'maximum': 600}}}
                 if '/content/' in path and method in ('post', 'put'):
                     success = operation['responses']['201' if method == 'post' else '200']
                     success['headers'] = {'X-File-Size': {
@@ -379,6 +389,10 @@ def create_app(admin=False):
                     headers = response.setdefault('headers', {})
                     headers['X-Lab-Time'] = {'description':'服务器 Unix 毫秒，用于校准 UTC+8 月份上限',
                                               'schema':{'type':'integer'}}
+                    if login or path == '/api/v1/auth/session' or path.startswith('/api/v1/admin/'):
+                        headers['X-Session-Absolute-In'] = {
+                            'description':'距离 8 小时绝对上限的秒数，继续登录也不会重置',
+                            'schema':{'type':'integer','minimum':0,'maximum':28800}}
                     if path.startswith('/api/v1/admin/'):
                         headers['X-Session-Expires-In'] = {
                             'description':'成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者',

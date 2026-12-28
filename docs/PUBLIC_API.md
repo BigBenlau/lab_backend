@@ -32,6 +32,10 @@ SQLite11 的公开响应始终返回下表所列的字段。选填文字空白�
 
 ### 展示规则
 
+- 从清单打开论文时，浏览器在该历史项记录论文 ID、标题在视口中的位置和滚动距离。浏览器返回及详情页的 “All publications” 都等到新列表渲染后定位。原论文已移除时沿用滚动距离。历史项不保存 API 快照。
+- 姓名链接覆盖整个成员卡片，可键盘聚焦并按 Enter 打开。长姓名在卡内换行，无照片的成员详情使用整行正文。
+- Gateway 建置时对 lab.js、api.js、lab.css 和 gold.css 一起计算 SHA256。HTML 引用同一 `/release/<摘要>/` 下的文件，模块的相对导入沿用该目录。只有带指纹的公开程序可长期缓存。普通程序地址及公开图片每次重新验证。HTML、站点设置、API 和 PDF 仍为 `no-store`。
+
 - Home 和 News 共用同一接口，合照按入库顺序返回，`purpose` 固定为 `group_photo`。`mimeType` 仅限 SVG、PNG、JPEG 或 WebP 的图片类型。首页不查询论文。
 - 成员按姓、名和 ID 排序。`name` 为名字加大写姓氏。官网列表及详情将非空 `englishName` 放在最前，已有同一完整前缀时只显示一次，例如 Ben Chon Kit LAO。未填英文名为 null。
 - `title` 是唯一身份的[英文对照](DATABASE.md#成员身份和账号规则)，校友也使用相同英文。`alumniSince` 为 null 时 `status=member`，有值时 `status=alumni`。毕业或离组年月为 `YYYY-MM`，最早 0001-01，最晚 UTC+8 当月。

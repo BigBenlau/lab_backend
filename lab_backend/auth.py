@@ -60,6 +60,10 @@ class Session:
     def remaining(self, stamp):
         return min(self.expires_at, self.last_active_at + IDLE_SECONDS) - stamp
 
+    def absolute_remaining(self):
+        """只向页面提供绝对期限剩余秒数，不能用业务请求延长它。"""
+        return max(0, math.ceil(self.expires_at - time.monotonic()))
+
 
 class Security:
     """單一程序的基本 Cookie Session；重啟即登出，不快取業務內容。"""
@@ -85,7 +89,8 @@ class Security:
             # 窗口从第一次失败开始，后续失败沿用原截止时间，避免不断延长锁定。
             count, until = self.failures.get(key, (0, stamp + 600))
             if count >= 6:
-                deny('登录尝试过多，请稍后再试', 429, code='login_limited')
+                raise HTTPException(429, {'detail': '登录尝试过多，请稍后再试', 'code': 'login_limited'},
+                                    headers={'Retry-After': str(math.ceil(until - stamp))})
             if failed:
                 if len(self.failures) >= 4096 and key not in self.failures:
                     self.failures.pop(next(iter(self.failures)))
@@ -267,6 +272,7 @@ def login(body: Credentials, request: Request, response: Response):
             sec.failures.pop(sec.digest(body.login), None)
     response.set_cookie(sec.cookie, token, secure=sec.config.secure_cookie, httponly=True,
                         samesite='strict', path='/', max_age=SESSION_SECONDS)
+    response.headers['X-Session-Absolute-In'] = str(session.absolute_remaining())
     return {'user': public_user(user), 'csrf': session.csrf, 'expiresIn': sec.lifetime(session)}
 
 

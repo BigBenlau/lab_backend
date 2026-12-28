@@ -46,6 +46,14 @@
                 "schema": {
                   "type": "integer"
                 }
+              },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
+                }
               }
             }
           },
@@ -147,6 +155,16 @@
                   "$ref": "#/components/schemas/AdminError"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "达到账号登录失败上限时返回，表示建议等待的秒数",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 600
+                }
+              }
             }
           },
           "503": {
@@ -197,6 +215,14 @@
                 "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
                 "schema": {
                   "type": "integer"
+                }
+              },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
                 }
               }
             }
@@ -684,6 +710,14 @@
                   "type": "integer"
                 }
               },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
+                }
+              },
               "X-Session-Expires-In": {
                 "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
                 "schema": {
@@ -843,6 +877,14 @@
                 "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
                 "schema": {
                   "type": "integer"
+                }
+              },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
                 }
               },
               "X-Session-Expires-In": {
@@ -1058,6 +1100,14 @@
                 "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
                 "schema": {
                   "type": "integer"
+                }
+              },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
                 }
               },
               "X-Session-Expires-In": {
@@ -1306,6 +1356,14 @@
                   "type": "integer"
                 }
               },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
+                }
+              },
               "X-Session-Expires-In": {
                 "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
                 "schema": {
@@ -1451,6 +1509,7 @@
               "enum": [
                 "publication",
                 "person",
+                "person-match",
                 "restore",
                 "audit"
               ],
@@ -1514,6 +1573,14 @@
                 "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
                 "schema": {
                   "type": "integer"
+                }
+              },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
                 }
               },
               "X-Session-Expires-In": {
@@ -1723,6 +1790,14 @@
                 "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
                 "schema": {
                   "type": "integer"
+                }
+              },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
                 }
               },
               "X-Session-Expires-In": {
@@ -1989,6 +2064,14 @@
                   "type": "integer"
                 }
               },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
+                }
+              },
               "X-Session-Expires-In": {
                 "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
                 "schema": {
@@ -2142,6 +2225,14 @@
                   "type": "integer"
                 }
               },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
+                }
+              },
               "X-Session-Expires-In": {
                 "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
                 "schema": {
@@ -2292,6 +2383,14 @@
                 "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
                 "schema": {
                   "type": "integer"
+                }
+              },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
                 }
               },
               "X-Session-Expires-In": {
@@ -2452,6 +2551,14 @@
                 "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
                 "schema": {
                   "type": "integer"
+                }
+              },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
                 }
               },
               "X-Session-Expires-In": {
@@ -2752,6 +2859,14 @@
                   "type": "integer"
                 }
               },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
+                }
+              },
               "X-Session-Expires-In": {
                 "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
                 "schema": {
@@ -2957,6 +3072,14 @@
                 "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
                 "schema": {
                   "type": "integer"
+                }
+              },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
                 }
               },
               "X-Session-Expires-In": {
@@ -3204,6 +3327,14 @@
                   "type": "integer"
                 }
               },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
+                }
+              },
               "X-Session-Expires-In": {
                 "description": "成功操作后的会话剩余秒数，取闲置期限及绝对期限中的较短者",
                 "schema": {
@@ -3399,6 +3530,14 @@
                 "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
                 "schema": {
                   "type": "integer"
+                }
+              },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
                 }
               },
               "X-Session-Expires-In": {
@@ -3623,6 +3762,14 @@
                 "description": "服务器 Unix 毫秒，用于校准 UTC+8 月份上限",
                 "schema": {
                   "type": "integer"
+                }
+              },
+              "X-Session-Absolute-In": {
+                "description": "距离 8 小时绝对上限的秒数，继续登录也不会重置",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28800
                 }
               },
               "X-Session-Expires-In": {
@@ -4087,6 +4234,38 @@
         "title": "BrandAsset",
         "description": "固定品牌圖只需識別碼與網址；相簿和個人照片由 SQLite 提供。"
       },
+      "Byline": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 50000,
+            "title": "Name"
+          },
+          "ambiguous": {
+            "type": "boolean",
+            "title": "Ambiguous"
+          },
+          "proof": {
+            "type": "string",
+            "maxLength": 50000,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Proof"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "index",
+          "name",
+          "ambiguous",
+          "proof"
+        ],
+        "title": "Byline"
+      },
       "ChangePassword": {
         "properties": {
           "currentPassword": {
@@ -4196,6 +4375,14 @@
           "version": {
             "type": "null",
             "title": "Version"
+          },
+          "paperLinks": {
+            "items": {
+              "$ref": "#/components/schemas/PaperLink"
+            },
+            "type": "array",
+            "title": "Paperlinks",
+            "description": "仅限新增成员，每篇只选一个未关联的署名"
           }
         },
         "additionalProperties": false,
@@ -4277,10 +4464,6 @@
           "images": {
             "type": "integer",
             "title": "Images"
-          },
-          "trash": {
-            "type": "integer",
-            "title": "Trash"
           }
         },
         "additionalProperties": false,
@@ -4289,8 +4472,7 @@
           "members",
           "alumni",
           "publications",
-          "images",
-          "trash"
+          "images"
         ],
         "title": "DashboardCounts"
       },
@@ -4361,6 +4543,11 @@
       },
       "Edit": {
         "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
           "data": {
             "anyOf": [
               {
@@ -4377,18 +4564,13 @@
               }
             ],
             "title": "Data"
-          },
-          "version": {
-            "type": "integer",
-            "minimum": 1.0,
-            "title": "Version"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "data",
-          "version"
+          "version",
+          "data"
         ],
         "title": "Edit",
         "description": "提供当前版本及完整业务字段。仅 people 可单独提交 removePortraitId。缺少版本返回 422，版本过期返回 409。"
@@ -5414,6 +5596,44 @@
         "type": "object",
         "title": "PageText",
         "description": "子页面的固定文案，独立于成员、论文和相册记录。"
+      },
+      "PaperLink": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$",
+            "title": "Id"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "index": {
+            "type": "integer",
+            "exclusiveMaximum": 100.0,
+            "minimum": 0.0,
+            "title": "Index"
+          },
+          "proof": {
+            "type": "string",
+            "maxLength": 50000,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Proof"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "index",
+          "proof"
+        ],
+        "title": "PaperLink",
+        "description": "新增成员时选中的一篇论文及原署名位置。校验摘要只用于并发核对。"
       },
       "PaperPreview": {
         "properties": {
@@ -6483,6 +6703,31 @@
               }
             ],
             "title": "Haspdf"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "slots": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Byline"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slots"
           }
         },
         "additionalProperties": false,

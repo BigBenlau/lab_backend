@@ -101,7 +101,9 @@ identity = admin['components']['schemas']['Person']['properties']['role']
 assert len(identity['enum']) == 7 and 'memberships' not in admin['components']['schemas']['Person']['properties']
 assert '/api/v1/admin/schema' not in admin['paths']
 assert set(admin['components']['schemas']['DashboardCounts']['properties']) == {
-    'members', 'alumni', 'publications', 'images', 'trash'}
+    'members', 'alumni', 'publications', 'images'}
+assert 'paperLinks' in admin['components']['schemas']['CreateContent']['properties']
+assert 'paperLinks' not in admin['components']['schemas']['Edit']['properties']
 assert '/api/v1/admin/trash/{id}/restore' in admin['paths']
 assert 'englishName' in public['components']['schemas']['PersonSummary']['properties']
 for model in ('PersonSummary', 'PublicPerson'):
@@ -221,9 +223,10 @@ assert 'lab-public-api' not in admin_proxy and admin_proxy.count('/srv/public') 
 preview = admin_proxy.split(r'location ~* ^/assets/.+\.(svg|png|jpe?g|webp)$ {', 1)[1].split('\n        }', 1)[0]
 assert 'root /srv/public;' in preview and 'disable_symlinks on;' in preview and 'try_files $uri =404;' in preview
 assert 'auth_request /_profile_session;' in preview
-for section in ('location = /preview/lab.html', 'location ~ ^/preview/'):
+for section, filename in [('location = /preview/lab.html', 'preview.html'),
+                          (r'location ~ ^/preview/(lab\.js|api\.js|lab\.css|gold\.css)$', '$1')]:
     preview_code = admin_proxy.split(section, 1)[1].split('\n        }', 1)[0]
-    assert 'auth_request /_profile_session;' in preview_code and 'alias /srv/code/' in preview_code
+    assert 'auth_request /_profile_session;' in preview_code and f'alias /srv/code/{filename};' in preview_code
 assert 'if ($request_method !~ ^(GET|HEAD)$) { return 405; }' in preview
 # PDF 识别依赖仅供已登录的管理端读取，不能借此访问公开数据卷或代理额外接口。
 reader = admin_proxy.split('location ^~ /pdfjs/ {', 1)[1].split('\n        }', 1)[0]
@@ -333,6 +336,39 @@ assert web['volumes'][1:] == [
 # 真實 Compose 合併、Nginx 解析與端口可達性仍須在部署環境驗證。
 class ReplaceList(list):
     """標記必須整份取代的端口／掛載，防止 HTTP 仍依賴 TLS。"""
+
+# DF3 只在明确的活动命令下叠加。原有 HTTP、HTTPS 和恢复模式的断言保持不变。
+df3 = yaml.safe_load((ROOT / 'deploy/df3/compose.yml').read_text())
+assert set(df3) == {'services', 'networks'} and set(df3['services']) == {'gateway'}
+assert df3['networks'] == {'df3_net': {'name': 'df3-ingress', 'internal': True}}
+event_gateway = df3['services']['gateway']
+assert set(event_gateway) == {'entrypoint', 'command', 'ports', 'networks', 'volumes'}
+assert event_gateway['ports'] == ['0.0.0.0:21425:21425'] and event_gateway['networks'] == ['df3_net']
+assert event_gateway['volumes'] == [
+    {'type': 'bind', 'source': '../maintenance/df3/df3.conf',
+     'target': '/etc/nginx/df3.conf', 'read_only': True, 'bind': {'create_host_path': False}}]
+assert event_gateway['command'] == ['serve']
+launch = event_gateway['entrypoint']
+assert launch[:3] == ['/bin/sh', '-eu', '-c'] and launch[4:] == ['df3-gateway']
+assert launch[3].count('include /etc/nginx/df3.conf;') == 1
+assert 'sh /etc/lab/entrypoint.sh check-config' in launch[3] and 'nginx -t -c /tmp/nginx.conf' in launch[3]
+game = (ROOT / 'deploy/df3/nginx.conf').read_text()
+assert game.count('listen ') == 1 and 'listen 21425 ssl default_server;' in game
+assert 'ssl_certificate /run/public-tls/cert.pem;' in game and 'ssl_certificate_key /run/public-tls/key.pem;' in game
+assert 'set $df3_backend df3-app:3000;' in game and 'proxy_pass http://$df3_backend;' in game
+assert 'if ($http_host != "__DF3_IP__:21425")' in game and 'wss://__DF3_IP__:21425' in game
+# 只向活动站转发分别通过校验的会话与设备 Cookie，不要求两者同时存在。
+for key in ('session', 'device'):
+    cookie = game.split(f'map $cookie_df3_{key} $df3_{key}_pair {{', 1)[1].split('\n}', 1)[0]
+    assert cookie.split() == ['default', '"";', '"~^[a-f0-9]{64}$"', f'"df3_{key}=$cookie_df3_{key}";']
+assert 'map "$df3_session_pair:$df3_device_pair" $df3_cookie {' in game
+assert 'proxy_set_header Cookie $df3_cookie;' in game
+assert 'location = /health { return 404; }' in game and '"/ws:websocket" upgrade;' in game
+for key, value in [('Host', '$http_host'), ('Upgrade', '$http_upgrade'), ('Connection', '$df3_connection'),
+                   ('X-Real-IP', '$remote_addr'), ('Authorization', '""')]:
+    assert f'proxy_set_header {key} {value};' in game
+assert not any(token in game for token in ('admin-api', 'public-api', '/srv/', '$http_cookie', 'proxy_set_header Origin'))
+subprocess.run(['bash', '-n', str(ROOT / 'deploy/df3/gateway.sh')], check=True)
 
 class ComposeLoader(yaml.SafeLoader):
     """只額外接受專案 HTTP 覆蓋檔使用的 Compose 標記。"""

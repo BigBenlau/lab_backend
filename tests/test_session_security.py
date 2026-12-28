@@ -32,11 +32,23 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(set(identity),{'user','csrf','expiresIn'})
         self.assertEqual(set(identity['user']),{'id','displayName','login','active','version','createdAt'})
         self.assertEqual(identity['expiresIn'],1800)
+        self.assertEqual(int(headers[b'x-session-absolute-in']),28800)
         cookie = SimpleCookie(headers[b'set-cookie'].decode())['lab_session_dev']
         self.assertTrue(cookie['httponly'])
         self.assertEqual(cookie['samesite'],'strict')
         self.assertEqual(int(cookie['max-age']),28800)
         return dict(token=cookie.value, csrf=identity['csrf'])
+
+    def test_rate_limit_returns_real_remaining_delay(self):
+        async def run(app):
+            with patch.object(auth, 'time', SimpleNamespace(monotonic=lambda: 10)):
+                for _ in range(6):
+                    app.state.security.login_limit('tester', failed=True)
+            with patch.object(auth, 'time', SimpleNamespace(monotonic=lambda: 30.6)):
+                status, body, headers = await request(app, LOGIN, method='POST', include_headers=True,
+                    body={'login':'tester','password':self.password})
+            self.assertEqual((status,body['code'],headers[b'retry-after']),(429,'login_limited',b'580'))
+        self.with_app(run)
 
     def test_concurrent_success_only_last_issue_survives_and_late_logout_fails(self):
         other = dict(self.user, id='admin2', login='second')
@@ -91,7 +103,8 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual((session.issued_at,session.last_active_at,session.expires_at),(0,0,28800))
                 for t in (60,120,1799):
                     clock[0]=t
-                    status,data=await request(app,SESSION,**creds)
+                    status,data,headers=await request(app,SESSION,**creds,include_headers=True)
+                    self.assertEqual(int(headers[b'x-session-absolute-in']),28800-t)
                     self.assertEqual((status,data['expiresIn'],session.last_active_at),(200,1800-t,0))
                 clock[0]=1800
                 self.assertEqual((await request(app,SESSION,**creds))[0],401)
@@ -101,6 +114,7 @@ class SessionTests(unittest.TestCase):
                     clock[0]=1800+offset
                     status,_,headers=await request(app,USERS,**creds,include_headers=True)
                     self.assertEqual((status,int(headers[b'x-session-expires-in'])),(200,min(1800,28800-offset)))
+                    self.assertEqual(int(headers[b'x-session-absolute-in']),28800-offset)
                 clock[0]+=1
                 self.assertEqual((await request(app,USERS,**creds))[0],401)
         self.with_app(run)

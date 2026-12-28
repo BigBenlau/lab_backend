@@ -90,6 +90,24 @@ test('预览使用官网页面和图片，成员姓名、个人照片、论文�
   assert.doesNotMatch(html,/data-copy="[^"]+"[^>]*>(Paper One|Exact signature)/);
 });
 
+test('管理预览的成员详情保留可编辑文案，无照片时不占栏，切换论文不读取官网历史', async () => {
+  const editor={path:'member/amy',preview:{people:[person()],publications:[paper('linked')]}};
+  const {render,context,element}=await renderers(editor);
+  const site=base();
+  site.siteSettings.pageText={memberPapers:'Selected work'};
+  render.setData(site);
+  Object.defineProperty(context.history,'state',{get(){assert.fail('预览不应读取浏览历史');}});
+  context.history.replaceState=()=>assert.fail('预览不应改写浏览历史');
+  await render.route();
+  const content=element('#content');
+  assert.match(content.innerHTML,/data-copy="memberPapers"[^>]*>Selected work/);
+  assert.match(content.innerHTML,/#publications\/linked/);
+  assert.doesNotMatch(content.innerHTML,/<aside>/);
+  editor.path='publications';
+  await render.route();
+  assert.match(content.innerHTML,/data-copy="publicationsTitle"/);
+});
+
 test('子页面标题独立于导航和成员、论文记录，动态文字按纯文本显示', async () => {
   const {render,element}=await renderers();
   const data=base();
@@ -361,4 +379,29 @@ test('旧式照片、缺失标签、错误成员详情和状态冲突不会当�
   assert.throws(()=>pageData(base(),'member','other',{person:person(),publications:[]}));
   assert.throws(()=>pageData(base(),'publications',null,[{...paper('p'),tags:undefined}]));
   assert.throws(()=>pageData(base(),'home',null,{assets:[{metadata:{mimeType:'application/pdf',purpose:'group_photo'}}]}));
+});
+
+test('异步载入后按论文 ID 恢复标题高度与键盘焦点，删除时使用原滚动距离',async t=>{
+  const {context,render,element}=await renderers();
+  const hash='#publications/p35',scrolls=[];
+  let focused=false;
+  context.location.hash='#publications';
+  context.history.state={reading:{hash,top:210,y:3500}};
+  context.window.scrollY=0;
+  context.window.scrollTo=({top})=>scrolls.push(top);
+  const link={hash,getBoundingClientRect:()=>({top:4510}),focus:({preventScroll})=>{focused=preventScroll;}};
+  element('#content').querySelectorAll=()=>[link];
+  const original=global.fetch;
+  t.after(()=>{global.fetch=original;});
+  let release;
+  global.fetch=()=>new Promise(resolve=>{release=resolve;});
+  const pending=render.route();
+  assert.deepEqual(scrolls,[]);
+  release(response([paper('new'),paper('p35')]));
+  await pending;
+  assert.equal(focused,true);assert.deepEqual(scrolls,[4300]);
+  element('#content').querySelectorAll=()=>[];
+  global.fetch=async()=>response([paper('new')]);
+  await render.route();
+  assert.deepEqual(scrolls,[4300,3500]);
 });

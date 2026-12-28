@@ -32,6 +32,8 @@ created／updated／version由系統維護，不屬於可寫data；公開不輸�
 
 ### people
 
+新增成员时的 `paperLinks`、候选 `slots` 和校验摘要只在管理请求中使用。提交后只更新所选论文 `authors[index].personId`、版本及修改标记，并追加审计。没有匹配表或可写的反向清单。SQLite11 仍是两个库、五张表、46 个字段。
+
 | column | SQL 型別／約束 | 可空 | API／Python型別與限制 | 預設／來源 | 用途 |
 |---|---|---|---|---|---|
 | `created` | TEXT（JSON） | 否 | ChangeStamp {at:string,by:string} | `系統產生` | 建立時間及操作者；由伺服器維護，管理回應外層同名欄位 |

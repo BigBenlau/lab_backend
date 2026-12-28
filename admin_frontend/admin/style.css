@@ -389,3 +389,21 @@ summary {cursor:pointer}
 
 .editor:has(.site-preview) {max-width:none}
 .site-preview {display:block;width:100%;height:calc(100dvh - 230px);min-height:440px;border:0;background:#f2eadb}
+
+/* 到期提醒位于内容上方，不遮挡底部保存按钮。 */
+#expiry {position:sticky;top:0;z-index:5;background:#fff5d9;color:#694707;display:flex;gap:6px 12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:9px 14px;font-size:.92rem;border-bottom:1px solid #e4ca87}
+#expiry-time {font-variant-numeric:tabular-nums}
+#expiry button {min-height:32px;padding:3px 10px}
+.review-field {border-top:1px solid var(--line);padding-top:12px}
+.review-field p {font-size:.9rem;color:var(--muted)}
+.review-field pre {padding:8px 12px;background:var(--bg);margin:4px 0 10px;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;max-height:10rem;overflow:auto}
+#message:has(.review-field) {max-width:min(650px,94vw)}
+.paper-match {display:flex;align-items:flex-start;gap:12px;padding:13px 16px;border-radius:10px;border:1px solid var(--line);cursor:pointer}
+.paper-match input {flex:none;width:18px;height:18px;accent-color:var(--green);margin:3px 0 0}
+.paper-match .stack {gap:3px;min-width:0}
+.paper-match span {color:var(--muted);font-size:.94rem}
+.paper-match:has(input:checked) {background:var(--soft);border-color:#6da890}
+.paper-match.conflict {background:#fff6e6;border-color:#e8cc98;cursor:default}
+.paper-match.conflict small,.pdf-hint {font-weight:550;color:#80540a}
+.pdf-hint {background:#fff4d6;border-radius:5px;padding:2px 7px;justify-self:start}
+h2 .pdf-hint {margin-left:10px}

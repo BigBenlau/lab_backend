@@ -44,6 +44,11 @@
         <button id="identity" class="plain" type="button" title="账号与密码"></button>
         <button id="logout" type="button">退出</button>
       </header>
+      <div id="expiry" hidden>
+        <strong id="expiry-label" role="status"></strong>
+        <span id="expiry-time" role="timer"></span>
+        <button id="continue-session" type="button">继续登录</button>
+      </div>
       <main>
         <p id="notice" role="status" aria-live="polite"></p>
         <section id="workspace" tabindex="-1" aria-label="当前管理页面"></section>

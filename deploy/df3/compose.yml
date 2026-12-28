@@ -1,0 +1,39 @@
+# 由 gateway.sh 显式叠加到线上 HTTPS 网关。相对路径以首份 deploy/compose.yml 为准。
+services:
+  gateway:
+    # 仅活动模式使用这个入口。原脚本先生成临时主配置，网站配置始终从原映像加载。
+    entrypoint:
+      - /bin/sh
+      - -eu
+      - -c
+      - |
+        umask 077
+        sh /etc/lab/entrypoint.sh check-config
+        awk '{ print } /include .*https-redirect[.]conf;/ {
+          print "    include /etc/nginx/df3.conf;"
+          added++
+        } END { exit (added != 1) }' /tmp/nginx.conf > /tmp/df3-main.next
+        mv /tmp/df3-main.next /tmp/nginx.conf
+        nginx -t -c /tmp/nginx.conf
+        case "$$1" in
+          check-config) exit 0 ;;
+          serve) exec nginx -c /tmp/nginx.conf -g 'daemon off;' ;;
+          *) exit 2 ;;
+        esac
+      - df3-gateway
+    command: ["serve"]
+    ports:
+      - "0.0.0.0:21425:21425"
+    networks:
+      - df3_net
+    volumes:
+      - type: bind
+        source: ../maintenance/df3/df3.conf
+        target: /etc/nginx/df3.conf
+        read_only: true
+        bind: {create_host_path: false}
+
+networks:
+  df3_net:
+    name: df3-ingress
+    internal: true

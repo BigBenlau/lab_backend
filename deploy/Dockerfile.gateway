@@ -16,6 +16,17 @@ COPY admin_frontend/admin /srv/admin
 COPY public_frontend/deliverables/logo/casino-symbol.svg /srv/admin/casino-symbol.svg
 COPY public_frontend/dist/lab.html /srv/code/index.html
 COPY public_frontend/dist/lab.js public_frontend/dist/api.js public_frontend/dist/lab.css public_frontend/dist/gold.css /srv/code/
+# 四个文件同时取指纹，lab.js 的相对导入也会指向同版 api.js。原路径供旧页面重新验证。
+# 预览使用同一份原始模板，避免后台请求不存在的 /preview/release/ 路径。
+RUN cd /srv/code \
+    && sha256sum lab.js api.js lab.css gold.css > /tmp/web-hashes \
+    && release=$(sha256sum /tmp/web-hashes | cut -d' ' -f1) \
+    && mkdir -p "release/$release" \
+    && cp lab.js api.js lab.css gold.css "release/$release/" \
+    && sed -E 's#"\./(lab\.js|api\.js|lab\.css|gold\.css)"#"./release/'"$release"'/\1"#g' index.html > index.next \
+    && mv index.html preview.html && mv index.next index.html \
+    && test "$(grep -c "release/$release/" index.html)" = 4 \
+    && rm /tmp/web-hashes
 # 与官网数据卷分开。根白名单只传递个人站的公开文件。
 COPY personal_frontend/dist/ /srv/personal/
 COPY deploy/nginx.conf.template /etc/lab/nginx.conf.template

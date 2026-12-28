@@ -41,6 +41,15 @@ Resource = Literal['assets', 'people', 'publications']
 # 为联合类型标记稳定的资源名，错误响应只保留当前表单的字段。
 ContentData = Annotated[Asset, Tag('assets')] | Annotated[Person, Tag('people')] | Annotated[Publication, Tag('publications')]
 PortraitId = Annotated[str, Field(pattern='^[0-9a-f]{32}$')]
+Proof = Annotated[str, Field(pattern='^[0-9a-f]{64}$')]
+
+
+class PaperLink(Model):
+    """新增成员时选中的一篇论文及原署名位置。校验摘要只用于并发核对。"""
+    id: Id
+    version: int = Field(ge=1)
+    index: int = Field(ge=0, lt=100)
+    proof: Proof
 
 
 class HomepageCopy(HomeText, PageText):
@@ -76,6 +85,7 @@ class CreateContent(Model):
     """data 按路径选择。people 用 Person，publications 用 Publication，assets 用 Asset。"""
     data: ContentData
     version: None = None
+    paperLinks: list[PaperLink] = Field(default_factory=list, description='仅限新增成员，每篇只选一个未关联的署名')
 
 
 class RemovePortrait(Model):
@@ -83,7 +93,7 @@ class RemovePortrait(Model):
     removePortraitId: PortraitId
 
 
-class Edit(CreateContent):
+class Edit(Model):
     """提供当前版本及完整业务字段。仅 people 可单独提交 removePortraitId。缺少版本返回 422，版本过期返回 409。"""
     version: int = Field(ge=1)
     data: ContentData | Annotated[RemovePortrait, Tag('removePortrait')]
@@ -120,6 +130,13 @@ class FileListing(Model):
     fileSize: int | None
 
 
+class Byline(Model):
+    index: int
+    name: str
+    ambiguous: bool
+    proof: Proof
+
+
 class Reference(Model):
     id: Id
     label: str
@@ -132,6 +149,8 @@ class Reference(Model):
     year: int | None = None
     sourceUrl: str | None = None
     hasPdf: bool | None = None
+    version: int | None = None
+    slots: list[Byline] | None = None
 
 
 class PortraitChoice(Model):
@@ -171,14 +190,68 @@ def authorized_users(request, conn):
     return {u['id']: u['displayName'] for u in users}
 
 
+def name_key(value):
+    """与管理页 authorKey 同步，只折叠大小写、空格和标点，不推测拼音或译名。"""
+    return ''.join(c for c in unicodedata.normalize('NFKC', value).lower() if c.isalnum())
+
+
+def byline_keys(person, *, initials=False):
+    family, given = person['familyName'], person['givenName']
+    english = person.get('englishName')
+    names = [given]
+    if english:
+        names.extend([english, english + ' ' + given])
+    if initials:
+        # 简写可手动核对，不能仅按一个姓氏匹配。
+        names += [''.join(word[0] for word in part.split()) for part in names]
+    return {name_key(name) for part in names if name_key(part) and name_key(family)
+            for name in (part + family, family + part)}
+
+
+def known_bylines(people, papers):
+    names = {name for person in people for name in byline_keys(person)}
+    aliases = {name_key(a['name']) for p in papers for a in p['authors'] if a['personId']}
+    return names, aliases
+
+
+def byline_slots(paper, known, version):
+    """绑定创建标记、署名顺序、位置和同名风险。无关字段变化可沿用原预览。"""
+    stamp = [paper['id'], paper['created']['at'], paper['created']['by'], signature(paper), version]
+    names, aliases = known
+    slots = []
+    for index, author in enumerate(paper['authors']):
+        if author['personId']:
+            continue
+        key = name_key(author['name'])
+        ambiguous = key in names or key in aliases
+        # 新出现的同名成员需要再核对。其他论文新增历史别名仅影响下次预选，
+        # 不能因此取消本次已选、署名和归属均未变化的其他论文。
+        proof = sha256(json.dumps([*stamp, index, key in names]).encode()).hexdigest()
+        slots.append(dict(index=index, name=author['name'], ambiguous=ambiguous, proof=proof))
+    return slots
+
+
+def match_references(store, conn):
+    """一个快照中读取姓名和论文。不下发成员私有字段、已关联人的 ID 或创建者信息。"""
+    people = store.read_rows(conn, 'people', fields=('familyName', 'givenName', 'englishName'))
+    papers = store.read_rows(conn, 'publications', fields=('id', 'title', 'year', 'authors', 'created', 'version'),
+                             suffix='ORDER BY rowid DESC')
+    known = known_bylines(people, papers)
+    return [dict(id=p['id'], label=p['title'], year=p['year'], version=p['version'],
+                 slots=byline_slots(p, known, p['version'])) for p in papers]
+
+
 @router.get('/references', response_model=References, response_model_exclude_unset=True)
-def reference_options(request: Request, purpose: Literal['publication', 'person', 'restore', 'audit'] = Query('audit', alias='for'),
+def reference_options(request: Request, purpose: Literal['publication', 'person', 'person-match', 'restore', 'audit'] = Query('audit', alias='for'),
                       personId: Id | None = None, file: Literal['image', 'pdf'] | None = None):
     """依用途选择字段。成员建议来自已关联署名，不能以同名直接改变论文关系。"""
     store = request.app.state.store
     result = {key: [] for key in MODELS}
     with store.connection() as conn:
         authorized_users(request, conn)
+        if purpose == 'person-match':
+            result['publications'] = match_references(store, conn)
+            return result
         aliases = {}
         if purpose == 'person' and personId:
             members = store.read_rows(conn, 'people', fields=('id', 'created'), suffix='WHERE id=?', parameters=(personId,))
@@ -257,7 +330,6 @@ class DashboardCounts(Model):
     alumni: int
     publications: int
     images: int
-    trash: int
 
 
 class Dashboard(Model):
@@ -288,7 +360,6 @@ def dashboard(request: Request):
                 if rows:
                     label = record_name(resource, rows[0])
             entry.update(actorLabel=names.get(entry['actor'], '系统维护'), targetLabel=label or names.get(target, ''))
-    counts['trash'] = sum(1 for _ in active_trash(store.admin_path.parent))
     return {'counts': counts, 'recentActions': logs['items'], 'warnings': logs['warnings']}
 
 
@@ -1116,11 +1187,47 @@ def validate_input(resource, data):
         deny(message, 422, code=code, fields=[[field]])
 
 
+def link_papers(state, person, links, actor):
+    """先在写锁内核对整批，再修改作者。任何冲突都不能留下新成员、照片或成功审计。"""
+    if len({link.id for link in links}) != len(links):
+        deny('每篇论文只能选择一个署名', 422, code='invalid_fields', fields=[['paperLinks']])
+    papers = {p['id']: p for p in state['publications']}
+    known = known_bylines(state['people'], papers.values())
+    allowed = byline_keys(person, initials=True)
+    conflicts = []
+    for i, link in enumerate(links):
+        paper = papers.get(link.id)
+        if not paper:
+            reason = 'missing'
+        elif link.index >= len(paper['authors']) or link.version > paper['version']:
+            reason = 'changed'
+        elif paper['authors'][link.index]['personId']:
+            reason = 'occupied'
+        else:
+            # 允许标签、会议信息、PDF 在预览后更新。从最新行改一个位置，不回写旧论文。
+            slots = byline_slots(paper, known, link.version)
+            if any(s['index'] == link.index and s['proof'] == link.proof
+                   and name_key(s['name']) in allowed for s in slots):
+                continue
+            reason = 'changed'
+        conflicts.append(['paperLinks', i, reason])
+    if conflicts:
+        deny('论文署名或关联已变更，本次未保存，请核对后再保存', 409,
+             code='paper_link_conflict', fields=conflicts)
+    for link in links:
+        paper = papers[link.id]
+        paper['authors'][link.index]['personId'] = person['id']
+        touch(paper, actor)
+        audit(state, actor, 'content.updated', audit_target('publications', paper))
+
+
 def save_content(request, resource, body, record_id=None, delete_version=None):
     """新增、修改、删除走同一提交路径，防止绕过权限、版本检查和文件回收。"""
     store = request.app.state.store
     media = getattr(request.state, 'media', {})
     model = MODELS[resource]
+    if isinstance(body, CreateContent) and 'paperLinks' in body.model_fields_set and resource != 'people':
+        deny('只有新增成员可关联旧论文', 422, code='invalid_fields', fields=[['paperLinks']])
     # JSON 和上传表单共用路由。先核对资源，避免用其他表的合法数据触发转换或写交易。
     if body and isinstance(body.data, RemovePortrait):
         if resource != 'people' or not record_id or media:
@@ -1162,6 +1269,9 @@ def save_content(request, resource, body, record_id=None, delete_version=None):
         if not row and find(state, resource, data['id']):
             deny('该记录已存在，请刷新确认上次保存结果', 409, code='record_exists')
         validate_input(resource, data)
+        if not record_id and resource == 'people' and body.paperLinks:
+            # 文件日志使用最后一条成员审计。论文审计先加入同一事务，失败时一并回滚。
+            link_papers(state, data, body.paperLinks, actor['id'])
         assign_file(store, resource, data, row, media)
         data = model.model_validate(data).model_dump()
         # 同一路径可能已经被其他记录使用，不能仅靠全库引用集合的差集判断用途。

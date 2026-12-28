@@ -448,7 +448,7 @@ class MediaTests(unittest.TestCase):
             person = (await request(public_app(), '/api/v1/public/people/alex'))[1]
             self.assertEqual(person['publications'][0]['authors'],
                              [{'name': 'Original name', 'personId': 'alex'}, {'name': 'External', 'personId': None}])
-            self.assertEqual((await request(app, ADMIN+'dashboard', **auth))[1]['counts']['trash'], 0)
+            self.assertEqual((await request(app, ADMIN+'trash', **auth))[1]['total'], 0)
         self.with_app(restore)
 
     def test_record_conflicts_auth_and_expiration(self):
@@ -611,7 +611,8 @@ class MediaTests(unittest.TestCase):
             await request(app, CONTENT+'assets/link?version=1', method='DELETE', **auth)
             status, dash = await request(app, ADMIN+'dashboard', **auth)
             self.assertEqual(status, 200, dash)
-            self.assertEqual(dash['counts'], dict(members=1,alumni=1,publications=1,images=1,trash=1))
+            self.assertEqual(dash['counts'], dict(members=1,alumni=1,publications=1,images=1))
+            self.assertEqual((await request(app, ADMIN+'trash', **auth))[1]['total'], 1)
             self.assertEqual(len(dash['recentActions']), 5)
             self.assertEqual(dash['recentActions'][0]['targetLabel'], '外部链接 · link')
             _, refs = await request(app, ADMIN+'references?for=publication', **auth)
