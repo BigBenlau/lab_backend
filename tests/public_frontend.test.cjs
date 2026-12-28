@@ -233,6 +233,38 @@ test('列表和详情统一把选填英文名放在最前，忽略重复前缀�
   }
 });
 
+test('官网和管理预览共用学位标签，仅三种在读学生加一次 STUDENT', async () => {
+  const {pageData}=await api;
+  const titles=['BSC','MSC','PHD','PROFESSOR','POSTDOC','RESEARCH ASSISTANT','VISITING RESEARCHER'];
+  const rows=['member','alumni'].flatMap(status=>titles.map((title,i)=>person({
+    id:status+i, title, status, alumniSince:status==='member'?null:'2024-06',
+    bioMarkdown:'PhD alumnus · October 2026.\n\n**Original**'
+  })));
+  const expected=['BSC STUDENT','MSC STUDENT','PHD STUDENT',...titles.slice(3),...titles];
+  for (const editor of [undefined,{path:'member',preview:{people:rows,publications:[]}}]) {
+    const {render,element}=await renderers(editor);
+    const html=()=>element('#content').innerHTML;
+    if (editor) await render.route();
+    else {
+      render.setData(pageData(base(),'member',null,rows));
+      render.people();
+    }
+    assert.deepEqual([...html().matchAll(/<span class="news-type">([^<]+)<\/span>/g)].map(m=>m[1]),expected);
+    for (const [i,row] of rows.entries()) {
+      if (editor) {
+        editor.path='member/'+row.id;
+        await render.route();
+      } else {
+        render.setData(pageData(base(),'member',row.id,{person:row,publications:[]}));
+        render.people(row.id);
+      }
+      assert.ok(html().includes('</h1><p>'+expected[i]+'</p></header>'),row.id);
+      assert.match(html(),/PhD alumnus · October 2026\.<\/p><p><strong>Original<\/strong>/);
+    }
+  }
+  assert.deepEqual(rows.map(row=>row.title),[...titles,...titles]);
+});
+
 test('校友卡片只显示身份英文，列表和详情均不生成图片替代文字',async()=>{
   const {pageData}=await api, {render,element}=await renderers();
   const rows=['PHD','MSC'].map((title,i)=>person({id:'alum'+i,status:'alumni',title,

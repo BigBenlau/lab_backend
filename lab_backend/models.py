@@ -27,9 +27,9 @@ def check_password(value):
 
 NewPassword = Annotated[str, Field(min_length=8, max_length=128,
     description='大小写字母、数字和符号四类中至少包含三类，不能为常见弱密码或账号名。'), AfterValidator(check_password)]
-# 身份是唯一来源，官网职衔与校友状态分开计算。
+# 键是 SQLite 和管理接口的身份代码，值是公开 title。毕业年月只改变状态，不改变学位。
 MEMBER_ROLES = {'professor': 'PROFESSOR', 'phd_student': 'PHD', 'masters_student': 'MSC',
-                'undergraduate': 'UNDERGRADUATE', 'postdoc': 'POSTDOC',
+                'undergraduate': 'BSC', 'postdoc': 'POSTDOC',
                 'research_assistant': 'RESEARCH ASSISTANT', 'visiting_researcher': 'VISITING RESEARCHER'}
 FUTURE_MONTH = '毕业／离组年月不能晚于当前月份'
 
@@ -285,7 +285,8 @@ class PersonSummary(Model):
     id: Id
     englishName: Short | None
     name: str = Field(json_schema_extra={'readOnly': True}, description='名字及大写姓氏，选填英文名单独返回。')
-    title: Literal[*MEMBER_ROLES.values()] = Field(json_schema_extra={'readOnly': True})
+    title: Literal[*MEMBER_ROLES.values()] = Field(json_schema_extra={'readOnly': True},
+        description='学生只返回学位缩写，官网根据 status 为在读学生加上 STUDENT。')
     portrait: Portrait | None
     status: Literal['member', 'alumni'] = Field(json_schema_extra={'readOnly': True}, description='只由 alumniSince 是否为 null 计算。')
     alumniSince: AlumniSince | None

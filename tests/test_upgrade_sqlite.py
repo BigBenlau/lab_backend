@@ -19,7 +19,7 @@ from lab_backend.store import APP_ID, PendingMedia, Store, StoreError, exclusive
 from scripts.maintenance import portrait_owner, rebuild
 from scripts.upgrade_sqlite import OLD_SCHEMA, UpgradeError, inventory, upgrade, verify_ready, verify_schema
 
-LABELS = {'professor':'PROFESSOR', 'phd_student':'PHD', 'masters_student':'MSC', 'undergraduate':'UNDERGRADUATE',
+LABELS = {'professor':'PROFESSOR', 'phd_student':'PHD', 'masters_student':'MSC', 'undergraduate':'BSC',
           'postdoc':'POSTDOC', 'research_assistant':'RESEARCH ASSISTANT', 'visiting_researcher':'VISITING RESEARCHER'}
 ADMIN = '/api/v1/admin/'
 PUBLIC = '/api/v1/public/'

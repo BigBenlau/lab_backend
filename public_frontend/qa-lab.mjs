@@ -15,6 +15,8 @@ assert(albumSize >= 2 && member && papers.length > 12, '此瀏覽器案例需要
 const detail = await read('/api/people/' + encodeURIComponent(member.id));
 assert(detail.publications.length > 0, '成員資料應回傳關聯論文');
 const memberRoute = 'member/' + encodeURIComponent(member.id);
+// API 只回傳學位，另行核對官網兩個顯示位置的完整文字。
+const displayTitle = p => p.status==='member' && ['BSC','MSC','PHD'].includes(p.title) ? p.title+' STUDENT' : p.title;
 const displayName = p => {
   const english=p.englishName?.trim(), name=p.name.trim();
   return english && !(name.toLowerCase()+' ').startsWith(english.toLowerCase()+' ')?english+' '+name:name;
@@ -91,9 +93,10 @@ await check("!document.querySelector('.page-heading p:not(.eyebrow)') && !!docum
 assert.deepEqual(await evaluate("[...document.querySelectorAll('#current-members .person h3 a')].map(a=>a.textContent)"),people.filter(p=>p.status==='member').map(displayName));
 assert.deepEqual(await evaluate("[...document.querySelectorAll('#alumni-members time')].map(t=>t.dateTime)"),people.filter(p=>p.alumniSince).map(p=>p.alumniSince));
 assert.deepEqual(await evaluate("[...document.querySelectorAll('#alumni-members .person h3 a')].map(a=>a.textContent)"),people.filter(p=>p.status==='alumni').map(displayName));
-assert.deepEqual(await evaluate("[...document.querySelectorAll('.person .news-type')].map(a=>a.textContent)"),['member','alumni'].flatMap(status=>people.filter(p=>p.status===status).map(p=>p.title)));
+assert.deepEqual(await evaluate("[...document.querySelectorAll('.person .news-type')].map(a=>a.textContent)"),['member','alumni'].flatMap(status=>people.filter(p=>p.status===status).map(displayTitle)));
 await navigate(memberRoute);
 assert.equal(await evaluate("document.querySelector('h1').textContent"), displayName(member));
+assert.equal(await evaluate("document.querySelector('.page-heading h1 + p').textContent"), displayTitle(detail.person));
 await check(`document.querySelectorAll('.member-papers .paper').length===${detail.publications.length}`,'linked publications');
 await evaluate("document.querySelector('.member-papers .paper h3 a').click()");await ready();
 await check("location.hash.startsWith('#publications/')",'member paper opens detail page');

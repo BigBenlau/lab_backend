@@ -39,7 +39,7 @@ export interface PersonSummary {
   id: string;
   englishName: string | null;
   readonly name: string;
-  readonly title: "PROFESSOR" | "PHD" | "MSC" | "UNDERGRADUATE" | "POSTDOC" | "RESEARCH ASSISTANT" | "VISITING RESEARCHER";
+  readonly title: "PROFESSOR" | "PHD" | "MSC" | "BSC" | "POSTDOC" | "RESEARCH ASSISTANT" | "VISITING RESEARCHER";
   portrait: string | null;
   readonly status: "member" | "alumni";
   alumniSince: string | null;
@@ -49,7 +49,7 @@ export interface PublicPerson {
   id: string;
   englishName: string | null;
   readonly name: string;
-  readonly title: "PROFESSOR" | "PHD" | "MSC" | "UNDERGRADUATE" | "POSTDOC" | "RESEARCH ASSISTANT" | "VISITING RESEARCHER";
+  readonly title: "PROFESSOR" | "PHD" | "MSC" | "BSC" | "POSTDOC" | "RESEARCH ASSISTANT" | "VISITING RESEARCHER";
   portrait: string | null;
   readonly status: "member" | "alumni";
   alumniSince: string | null;

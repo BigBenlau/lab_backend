@@ -39,6 +39,15 @@
       "portrait": null,
       "status": "alumni",
       "alumniSince": "2024-06"
+    },
+    {
+      "id": "member-undergrad",
+      "englishName": null,
+      "name": "Kai TEST",
+      "title": "BSC",
+      "portrait": null,
+      "status": "member",
+      "alumniSince": null
     }
   ],
   "/api/v1/public/people/member-example": {

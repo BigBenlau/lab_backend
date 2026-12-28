@@ -702,6 +702,40 @@ test('成员表单展示反向论文，送出仅含可写字段，照片可设�
   assert.ok(form.querySelector('[name=file]'));
 });
 
+test('学位可搜索和筛选，后台表单、作者候选和回收站保留身份代码与独立中文状态',async()=>{
+  const degrees=[['undergraduate','本科生（BSC）'],['masters_student','硕士研究生（MSC）'],['phd_student','博士研究生（PHD）']];
+  const members=degrees.map(([role],i)=>({id:'m'+i,givenName:'Name'+i,familyName:'TEST',role,
+    portrait:null,alumniSince:null,links:[],interests:[]}));
+  const items=members.map(data=>({version:1,data}));
+  const app=harness({session:true,hash:'#/people',override:url=>url.endsWith('/content/people')?reply({items}):undefined});
+  await settle();
+  const work=app.nodes.workspace, search=work.querySelector('[name=search]'), filter=work.querySelector('[name=role]');
+  for (const [i,[role,label]] of degrees.entries()) {
+    assert.equal(filter.querySelector('[value='+role+']').textContent,label);
+    filter.value=role; await filter.emit('change');
+    assert.equal(work.querySelectorAll('tr').length,2);
+    assert.ok(work.querySelectorAll('tr')[1].textContent.includes(label+'在读学生'));
+    const data={...members[i],alumniSince:'2024-06'};
+    assert.ok(app.context.trashDetails({kind:'people',data,relatedPapers:[]}).textContent.includes(label+' · 已毕业'));
+  }
+  filter.value=''; await filter.emit('change');
+  search.value='bSc'; await search.emit('input');
+  assert.equal(work.querySelectorAll('tr').length,2);
+  await findButton(work,'编辑').emit('click');
+  const form=work.querySelector('form'), role=form.querySelector('[name=role]');
+  assert.equal(role.value,'undergraduate');
+  assert.equal(role.querySelector('[value=undergraduate]').textContent,'本科生（BSC）');
+  const month=form.querySelector('[name=alumniSince]');
+  month.value='2024-06'; await month.emit('input');
+  assert.equal(form.querySelector('[class=identity-heading]').querySelector('[role=status]').textContent,'已毕业');
+  assert.equal(role.value,'undergraduate');
+
+  const paper=await newPaper(null,{members});
+  await paper.field('personId').emit('click');
+  for (const [,label] of degrees) assert.ok(memberOptions(paper.form).some(node=>node.textContent.includes(label)));
+  assert.doesNotMatch(paper.form.textContent,/STUDENT/);
+});
+
 test('毕业日期使用月份控件，选填、月份范围、清空和原值都正确',async()=>{
   const record={data:{id:'old',givenName:'Amy',familyName:'Chen',role:'masters_student',
       alumniSince:'2025-06',portrait:null},version:1};

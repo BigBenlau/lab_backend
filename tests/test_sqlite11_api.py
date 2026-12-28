@@ -10,14 +10,17 @@ import test_admin_media as media
 import test_regressions as base
 from fixtures import state_from_sample
 from lab_backend.application import public_app
-from lab_backend.models import Asset, Publication, new_metadata
-from lab_backend.store import StoreError, columns, json_size, table_schema
+from lab_backend.cli import import_csv
+from lab_backend.models import Asset, Person, Publication, new_metadata
+from lab_backend.store import Store, StoreError, columns, json_size, table_schema
+from scripts.maintenance import rebuild, snapshot
 from scripts.prepare_initial_data import convert
 from test_regressions import request
 
 ADMIN = '/api/v1/admin'
 CONTENT = ADMIN + '/content/'
 PUBLIC = '/api/v1/public/'
+DEGREES = {'undergraduate': 'BSC', 'masters_student': 'MSC', 'phd_student': 'PHD'}
 MEMBER = dict(id='p', familyName='Lao', givenName='Chon Kit', englishName='Ben', role='phd_student')
 PAPER = dict(id='a', title='Example', year=2025, authors=[dict(name='C. Lao', personId='p'), dict(name='External')])
 
@@ -107,6 +110,7 @@ class SQLite11APITests(unittest.TestCase):
                 ('people', dict(MEMBER, portrait='file:///invalid'), ['portrait']),
                 ('people', dict(MEMBER, links=[dict(label='Docs', url='file:///invalid')]), ['links', 0, 'url']),
                 ('people', dict(MEMBER, memberships=[]), []),
+                ('people', dict(MEMBER, role='BSC'), ['role']),
                 ('publications', dict(PAPER, tags=['One', 42]), ['tags', 1]),
                 ('publications', dict(PAPER, venue={}), []),
                 ('assets', dict(id='a', url='/assets/a.jpg', metadata={'private-extra': 'private-value'}), ['metadata']),
@@ -129,6 +133,66 @@ class SQLite11APITests(unittest.TestCase):
                 change.assert_not_called()
             self.assertEqual(self.store.read_audit()['total'], 0)
         self.with_app(run)
+
+    def test_student_titles_follow_role_while_status_follows_graduation(self):
+        # 让同一人经历在读、毕业和清空年月，逐次比较管理写入、公开响应与官网预览。
+        web = self.store.root / 'public'
+        web.mkdir(exist_ok=True)
+        (web / 'site.json').write_text('{"siteSettings":{"name":"Synthetic Lab"}}')
+        bio = 'PhD alumnus · October 2026.\n\n**Original** [link](https://example.invalid)'
+
+        async def run(app):
+            auth, public = self.auth(app), public_app()
+            for index, (role, title) in enumerate(DEGREES.items()):
+                person_id = f'student{index}'
+                for version, month in enumerate((None, '2024-06', None)):
+                    with self.subTest(role=role, month=month, version=version):
+                        data = dict(MEMBER, id=person_id, role=role, alumniSince=month, bioMarkdown=bio)
+                        path = CONTENT + 'people'
+                        if version:
+                            status, row = await request(app, path+'/'+person_id, method='PUT',
+                                                        body=dict(data=data, version=version), **auth)
+                            self.assertEqual(status, 200)
+                        else:
+                            status, row = await request(app, path, method='POST', body=dict(data=data), **auth)
+                            self.assertEqual(status, 201)
+                        self.assertEqual((row['data']['role'], row['version']), (role, version+1))
+                        with self.store.connection() as conn:
+                            stored = conn.execute('SELECT role, alumniSince, bioMarkdown FROM content.people WHERE id=?',
+                                                  (person_id,)).fetchone()
+                            self.assertEqual(tuple(stored), (role, month, bio))
+                        people = (await request(public, PUBLIC+'people'))[1]
+                        summary = next(p for p in people if p['id'] == person_id)
+                        detail = (await request(public, PUBLIC+'people/'+person_id))[1]['person']
+                        preview = (await request(app, ADMIN+'/homepage', **auth))[1]['preview']['people']
+                        self.assertEqual(next(p for p in preview if p['id'] == person_id), detail)
+                        self.assertEqual(detail['bioMarkdown'], bio)
+                        for person in (summary, detail):
+                            self.assertEqual((person['title'], person['status'], person['alumniSince']),
+                                             (title, 'alumni' if month else 'member', month))
+                            self.assertNotIn('role', person)
+        self.with_app(run)
+
+    def test_student_role_codes_survive_csv_and_full_backup(self):
+        expected = {f'student{i}': role for i, role in enumerate(DEGREES)}
+        rows = [Person(**dict(MEMBER, id=key, role=role)).model_dump() for key, role in expected.items()]
+        batch = base.RegressionTests.csv_batch(self, rows)
+        import_csv(self.store, batch)
+        self.assertEqual(self.store.read(('people',))['people'], [])
+        import_csv(self.store, batch, apply=True)
+        web = self.store.root / 'public'
+        (web / 'assets').mkdir(parents=True, exist_ok=True)
+        (web / 'site.json').write_text('{"siteSettings":{"name":"Synthetic Lab"}}')
+        versions = self.root / 'versions'
+        versions.mkdir()
+        bundle = versions / snapshot(self.store, versions)['version']
+        restored = Store(self.root / 'restored')
+        restored.root.mkdir()
+        rebuild(restored, bundle/'public.zip', bundle/'database.zip', document=bundle/'site.json', apply=True)
+        for store in (self.store, restored):
+            members = store.read(('people',))['people']
+            self.assertEqual({p['id']: p['role'] for p in members}, expected)
+            self.assertTrue(all('title' not in p for p in members))
 
     def test_current_write_models_and_public_projections(self):
         async def run(app):

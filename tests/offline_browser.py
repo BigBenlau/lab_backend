@@ -76,8 +76,9 @@ def check(browser):
             return reply(dict(siteSettings=dict(name='Test Lab',fullName='Testing',institution='Lab'),assets=[],opportunities=[]))
         if path=='/api/people':
             return reply(people)
-        if path=='/api/people/a':
-            return reply(dict(person=people[0],publications=[]))
+        if path.startswith('/api/people/'):
+            person=next((p for p in people if p['id']==path.split('/')[-1]),None)
+            return reply(dict(person=person,publications=[])) if person else reply({},404)
         if path=='/api/publications':
             time.sleep(.135)
             return reply(papers)
@@ -109,6 +110,9 @@ def check(browser):
         page.goto(PUBLIC+'#'+name)
         page.reload()
         settle(selector)
+        if name=='member':
+            # 基线只替换本轮预期改变的文字，其他布局仍逐像素比较。
+            page.locator('#current-members .news-type').evaluate("n=>n.textContent='PHD STUDENT'")
         baseline=page.screenshot()
         old=False
         page.reload()
@@ -140,11 +144,18 @@ def check(browser):
     settle('#paper-results h3')
     assert page.evaluate('scrollY')>1000
     people[0].update(name='Alex '+'X'*85,title='VISITING RESEARCHER')
+    # 保留长姓名和非学生对照，同时覆盖三种学位。第二位原本就是 MSC 校友。
+    for title in ('BSC','MSC','PHD'):
+        people.append(dict(PEOPLE[0],id=title,name=title+' EXAMPLE',title=title))
+        if title!='MSC':
+            people.append(dict(PEOPLE[1],id=title+'-alum',name=title+' SAMPLE',title=title))
     page.goto(PUBLIC+'#member')
     settle('.person')
+    expected=['VISITING RESEARCHER','BSC STUDENT','MSC STUDENT','PHD STUDENT','MSC','BSC','PHD']
     for width in WIDTHS:
         page.set_viewport_size(dict(width=width,height=800))
         fits(width)
+        assert page.locator('.person .news-type').all_text_contents()==expected,width
         assert page.locator('.person').evaluate_all('rows=>rows.every(r=>r.scrollWidth<=r.clientWidth+1)'),width
     # 整卡由姓名链接覆盖，直接点击照片中心坐标，检查命中的确是同一链接。
     avatar=page.locator('.person .avatar').first.bounding_box()
@@ -159,6 +170,15 @@ def check(browser):
     for width in WIDTHS:
         page.set_viewport_size(dict(width=width,height=800))
         fits('detail '+str(width))
+    page.set_viewport_size(dict(width=320,height=800))
+    for key,label in [('BSC','BSC STUDENT'),('MSC','MSC STUDENT'),('PHD','PHD STUDENT'),
+                      ('BSC-alum','BSC'),('b','MSC'),('PHD-alum','PHD')]:
+        page.goto(PUBLIC+'#member/'+key)
+        settle('.profile-layout')
+        assert page.locator('.page-heading h1 + p').inner_text()==label,key
+        fits('student '+key)
+    page.set_viewport_size(dict(width=1440,height=800))
+    people[0]=PEOPLE[0].copy()
     page.goto(ADMIN+'#/people')
     page.get_by_role('button',name='新增成员').click()
     page.locator('[name=familyName]').fill('Lao')
@@ -185,8 +205,11 @@ def check(browser):
     frame.locator('[data-copy="aboutMarkdown"]').dblclick()
     frame.locator('textarea.copy-editor').fill('Updated **introduction**')
     page.get_by_role('button',name='成员',exact=True).click()
+    frame.locator('.person').first.wait_for()
+    assert frame.locator('.person .news-type').all_text_contents()==['PHD STUDENT',*expected[1:]]
     frame.locator('.person h3 a').first.click()
     frame.locator('.member-papers .paper').first.wait_for()
+    assert frame.locator('.page-heading h1 + p').inner_text()=='PHD STUDENT'
     assert not frame.locator('.profile-layout aside').count()
     frame.locator('[data-copy="memberPapers"]').dblclick()
     frame.locator('input.copy-editor').fill('New heading')

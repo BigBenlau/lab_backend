@@ -111,14 +111,16 @@ created、updated各為單一JSON物件，例如`{"at":"2026-11-06T10:00:00Z","b
 
 ## 成员身份和账号规则
 
-每人必须且只能有一项身份。旧 `faculty` 输入转换为 `professor`。升级时其他未知身份、空数组及多项身份必须先人工核对。公开 `title` 按下表即时计算，在组成员和校友共用同一英文。状态根据年月自动显示。
+每人必须且只能有一项身份。旧 `faculty` 输入转换为 `professor`。升级时其他未知身份、空数组及多项身份必须先人工核对。SQLite11、管理 API、CSV 和 LABSQL11 备份共用下表的 `role` 代码。公开 `title` 只在读取时计算，毕业前后学位缩写相同。
+
+官网和后台官网预览按 `status` 判断在读状态，在读学生的学位缩写后加一个空格和 `STUDENT`，例如 `BSC STUDENT`。后台管理界面将身份与中文状态分开显示，例如「本科生（BSC）」和「在读学生」。清空毕业年月只改变状态，保留身份代码和个人介绍。
 
 | role | 管理页身份 | 公开 title | 年月为空 / 有值 |
 |---|---|---|---|
 | professor | 教授 | PROFESSOR | 在组 / 已离组 |
 | phd_student | 博士研究生 | PHD | 在读学生 / 已毕业 |
 | masters_student | 硕士研究生 | MSC | 在读学生 / 已毕业 |
-| undergraduate | 本科生 | UNDERGRADUATE | 在读学生 / 已毕业 |
+| undergraduate | 本科生 | BSC | 在读学生 / 已毕业 |
 | postdoc | 博士后 | POSTDOC | 在组 / 已离组 |
 | research_assistant | 研究助理 | RESEARCH ASSISTANT | 在组 / 已离组 |
 | visiting_researcher | 访问学者 | VISITING RESEARCHER | 在组 / 已离组 |

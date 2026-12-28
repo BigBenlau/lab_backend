@@ -563,12 +563,13 @@
               "PROFESSOR",
               "PHD",
               "MSC",
-              "UNDERGRADUATE",
+              "BSC",
               "POSTDOC",
               "RESEARCH ASSISTANT",
               "VISITING RESEARCHER"
             ],
             "title": "Title",
+            "description": "学生只返回学位缩写，官网根据 status 为在读学生加上 STUDENT。",
             "readOnly": true
           },
           "portrait": {
@@ -658,12 +659,13 @@
               "PROFESSOR",
               "PHD",
               "MSC",
-              "UNDERGRADUATE",
+              "BSC",
               "POSTDOC",
               "RESEARCH ASSISTANT",
               "VISITING RESEARCHER"
             ],
             "title": "Title",
+            "description": "学生只返回学位缩写，官网根据 status 为在读学生加上 STUDENT。",
             "readOnly": true
           },
           "portrait": {

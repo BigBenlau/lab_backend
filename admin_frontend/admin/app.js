@@ -4,7 +4,7 @@ const work = $('#workspace'), notice = $('#notice'), loginForm = $('#login-form'
 const pages = {dashboard:'工作台', homepage:'页面文字', people:'成员与校友', publications:'论文管理', assets:'资产管理',
   users:'管理员账号', audit:'操作记录', trash:'回收站', account:'账号与密码'};
 const roles = {professor:'教授（PROFESSOR）', phd_student:'博士研究生（PHD）', masters_student:'硕士研究生（MSC）',
-  undergraduate:'本科生（UNDERGRADUATE）', postdoc:'博士后（POSTDOC）',
+  undergraduate:'本科生（BSC）', postdoc:'博士后（POSTDOC）',
   research_assistant:'研究助理（RESEARCH ASSISTANT）', visiting_researcher:'访问学者（VISITING RESEARCHER）'};
 const monthRule={pattern:'^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$'};
 const validMonth=new RegExp(monthRule.pattern);

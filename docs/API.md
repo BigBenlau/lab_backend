@@ -27,6 +27,8 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 
 首页和 News 仅查询合照。成员名片和详情都返回只读的 `name`、`title` 和 `status`。`portrait` 是当前照片地址字符串或 `null`，简介仅在详情返回。成员按姓、名、ID 排序。个人论文仅按作者的 `personId` 反查，成员不存在返回 404。`pdfPath` 由官网 Nginx 从同源 `/assets/` 提供。管理员专用预览和回收站不可通过官网访问。
 
+学生的公开 `title` 与管理预览的 `preview.people[].title` 一致，只返回 `BSC`、`MSC` 或 `PHD`。本科的旧值 `UNDERGRADUATE` 已改为 `BSC`，按枚举解析的客户端需同步更新。管理端仍按原 `role` 代码读写，详见[身份对照表](DATABASE.md#成员身份和账号规则)。
+
 ## 管理与登录的 19 个操作模板
 
 正式网关使用 HTTPS 27182，显式 HTTP 测试使用 27181。两个 Python API 均不发布主机端口。管理页和接口同源，管理入口的来源 IP 由云防火墙限制。[部署与维护](OPERATIONS.md)
