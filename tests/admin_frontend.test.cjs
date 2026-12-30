@@ -797,16 +797,42 @@ test('图片描述及用途可修改，移除已有 PDF 只提交空引用，不
   await settle();await app.context.navigate('assets');await findButton(app.nodes.workspace,'编辑').emit('click');
   let form=app.nodes.workspace.querySelector('form');fill(form,{caption:'New',purpose:'group_photo'});
   await form.querySelector('[name=purpose]').emit('change');
+  const month=form.querySelector('[name=takenAt]');
+  assert.equal(month.getAttribute('type'),'month');
+  assert.match(form.textContent,/拍摄年月/);
   fill(form,{takenAt:'2025-11-12'});
   await form.emit('submit');
+  assert.equal(writes(app).length,0);
+  assert.equal(month.value,'2025-11-12');
+  fill(form,{takenAt:'2025-11'});
+  await form.emit('submit');
   const saved=JSON.parse(app.calls.find(c=>c.options.method==='PUT').options.body);
-  assert.equal(saved.data.metadata.takenAt,'2025-11-12');
+  assert.equal(saved.data.metadata.takenAt,'2025-11');
   assert.equal(saved.data.metadata.caption,'New');assert.equal(saved.data.metadata.purpose,'group_photo');
   assert.equal(Object.hasOwn(saved.data.metadata,'width'),false);assert.equal(Object.hasOwn(saved.data.metadata,'height'),false);
   await app.context.navigate('publications');await findButton(app.nodes.workspace,'编辑').emit('click');
   form=app.nodes.workspace.querySelector('form');assert.equal(form.querySelector('[name=pdfPath]'),undefined);
   await findButton(form,'移除文件').emit('click');await form.emit('submit');
   assert.equal(JSON.parse(app.calls.filter(c=>c.options.method==='PUT')[1].options.body).data.pdfPath,null);
+});
+
+test('旧合照回填年月，清空后为 null，切换用途不提交隐藏的年月',async()=>{
+  const app=harness({session:true});
+  await settle();
+  const meta={purpose:'group_photo',takenAt:'2024-02-29',mimeType:'image/png'};
+  const purpose=app.context.select('purpose',{group_photo:'首页合照',other:'一般图片'},'group_photo');
+  const fields=app.context.metadataFields(meta,true,purpose);
+  const month=fields.box.querySelector('[name=takenAt]');
+  assert.equal(month.value,'2024-02');
+  month.value='';
+  assert.equal(fields.read().takenAt,null);
+  month.type='month';
+  await month.emit('paste',{clipboardData:{getData:()=> '2026-13'}});
+  assert.equal(month.value,'2026-13');
+  assert.throws(()=>fields.read(),/拍摄年月/);
+  purpose.value='other';await purpose.emit('change');
+  assert.ok(month.disabled);
+  assert.ok(!Object.hasOwn(fields.read(),'takenAt'));
 });
 
 test('保存等待期间锁定整份内容表单，失败解锁且保留输入', async () => {
@@ -861,7 +887,7 @@ test('上传队列只在保存后逐项写入，拒绝第 11 张，失败项单�
     const data=JSON.parse(body.get('payload')).data;
     assert.equal(data.metadata.purpose,'group_photo');
     assert.equal(data.url,undefined);
-    attempts.push({id:data.id,name:file.name});
+    attempts.push({id:data.id,name:file.name,month:data.metadata.takenAt});
     return attempts.length===2?reply({detail:'合成失败'},422):reply({data,version:1},201);
   }});
   await settle();
@@ -871,11 +897,15 @@ test('上传队列只在保存后逐项写入，拒绝第 11 张，失败项单�
   const files=Array.from({length:10},(_,i)=>({name:'photo'+i+'.svg',size:1234}));
   await choose(form,...files);
   assert.match(form.textContent,/已选择 10 \/ 10/);
+  const months=form.querySelectorAll('[name=takenAt]');
+  assert.equal(months.length,10);
+  months[0].value='2024-12';months[1].value='2025-01';
   await choose(form,files[0]);
   assert.match(app.nodes.toast.textContent,/最多选择 10/);
   assert.equal(writes(app).length,0);
   await form.emit('submit');
   assert.equal(attempts.length,10);
+  assert.deepEqual(attempts.slice(0,3).map(a=>a.month),['2024-12','2025-01',null]);
   assert.match(form.textContent,/已保存 9 张/);
   assert.match(app.nodes.toast.textContent,/合成失败/);
   assert.ok(app.state().dirty);

@@ -30,7 +30,8 @@ from scripts.maintenance import (checked_file, local_asset, load_site, site_link
                                  portrait_files, portrait_owner, PortraitFile,
                                  static_files, MAX_STATIC_TOTAL, MAX_STATIC_FILES, STATIC_SUFFIXES, MANAGED_PATH)
 from .models import (Asset, Audit, Home, PublicPerson, PublicPublication, Portrait, Short, person_sort_key, ChangeStamp, Id, Items, Model, MEMBER_ROLES, MODELS, is_image, asset_name, Ok, Person, Publication,
-                     PersonView, blank_content_field, data_only, now, new_metadata, person_name, person_view, publication_index)
+                     PersonView, blank_content_field, data_only, now, new_metadata, normalize_stored_photo,
+                     person_name, person_view, publication_index)
 from .auth import audit, deny
 from . import public
 
@@ -714,7 +715,11 @@ def read_record(private, ident):
     item = json_loads(read_file(path / 'summary.json'))
     if datetime.fromisoformat(item['expiresAt']) <= datetime.now(timezone.utc):
         deny('记录已过期，无法恢复', 404, code='trash_expired')
-    return item, json_loads(read_file(path / 'record.json'))
+    snapshot = json_loads(read_file(path / 'record.json'))
+    # 旧版删除的合照在查看和恢复时使用相同年月，原始回收记录保持不变。
+    if item['kind'] == 'assets':
+        normalize_stored_photo(snapshot['row'])
+    return item, snapshot
 
 
 def touch(row, actor):

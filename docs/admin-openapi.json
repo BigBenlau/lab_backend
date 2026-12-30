@@ -4069,8 +4069,10 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 50000,
-                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                "maxLength": 7,
+                "minLength": 7,
+                "pattern": "^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$",
+                "description": "合照拍摄年月为 YYYY-MM，未填写时为 null。"
               },
               {
                 "type": "null"
@@ -4103,7 +4105,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "AssetMetadata",
-        "description": "首页合照可选填拍摄日期。文档或外部链接可另存显示名称和来源。"
+        "description": "首页合照可选填拍摄年月。文档或外部链接可另存显示名称和来源。"
       },
       "Audit": {
         "properties": {
@@ -4507,8 +4509,10 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 50000,
-                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                "maxLength": 7,
+                "minLength": 7,
+                "pattern": "^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$",
+                "description": "合照拍摄年月为 YYYY-MM，未填写时为 null。"
               },
               {
                 "type": "null"
@@ -7283,8 +7287,10 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 50000,
-                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                "maxLength": 7,
+                "minLength": 7,
+                "pattern": "^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$",
+                "description": "合照拍摄年月为 YYYY-MM，未填写时为 null。"
               },
               {
                 "type": "null"
@@ -7317,7 +7323,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "AssetMetadata",
-        "description": "首页合照可选填拍摄日期。文档或外部链接可另存显示名称和来源。"
+        "description": "首页合照可选填拍摄年月。文档或外部链接可另存显示名称和来源。"
       },
       "lab_backend__models__Author": {
         "properties": {
@@ -7365,8 +7371,10 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 50000,
-                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                "maxLength": 7,
+                "minLength": 7,
+                "pattern": "^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$",
+                "description": "合照拍摄年月为 YYYY-MM，未填写时为 null。"
               },
               {
                 "type": "null"
@@ -7401,7 +7409,7 @@
           "purpose"
         ],
         "title": "AssetMetadata",
-        "description": "未填写的说明和拍摄日期为 null。"
+        "description": "未填写的说明和拍摄年月为 null。"
       },
       "lab_backend__models__PublicPublication__Author": {
         "properties": {

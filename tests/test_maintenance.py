@@ -17,10 +17,10 @@ from fixtures import sample_data, state_from_sample
 import test_regressions as helpers
 from lab_backend.application import public_app
 from lab_backend.auth import audit
-from lab_backend.cli import backup, backup_state, file_hash, import_csv, read_backup, restore
-from lab_backend.models import MODELS, new_metadata
+from lab_backend.cli import BACKUP_MAGIC, backup, backup_state, content_hash, file_hash, import_csv, read_backup, restore
+from lab_backend.models import FILES, MODELS, new_metadata
 from lab_backend.store import Store, StoreError, encode_csv, exclusive_lock, json_size, validate_capacity
-from scripts.maintenance import (snapshot, rebuild, rebuild_site, backup_static, check_files, container_probe,
+from scripts.maintenance import (snapshot, snapshot_json, load_site, write_static, rebuild, rebuild_site, backup_static, check_files, container_probe,
                                  main, monitor, restore_static, retention_cutoff, retention_plan, verify_static)
 
 
@@ -636,6 +636,66 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(sample.call_count, 2)
             with patch('sys.argv', ['maintenance', 'monitor']):
                 self.assertEqual(main(), 1)
+
+    def test_photo_month_import_and_backup(self):
+        self.web.rename(self.store.root/'public')
+        csv = self.root/'csv'
+        csv.mkdir()
+        photo = dict(id='photo',url='https://example.invalid/one.jpg',
+                     metadata=dict(mimeType='image/jpeg',purpose='group_photo',takenAt='2025-12'))
+        daily = dict(photo,id='extra',metadata=dict(photo['metadata'],takenAt='2025-12-25'))
+        path = csv/'assets.csv'
+        path.write_text(encode_csv('assets',[photo,daily],private=False))
+        before = self.store.read(include_audit=True)
+        for apply in (False,True):
+            with self.assertRaises(ValueError):
+                import_csv(self.store,csv,apply=apply)
+            self.assertEqual(before,self.store.read(include_audit=True))
+        path.write_text(encode_csv('assets',[photo],private=False))
+        import_csv(self.store,csv)
+        import_csv(self.store,csv,apply=True)
+        versions = self.root/'versions'
+        versions.mkdir()
+        bundle = versions/snapshot(self.store,versions,scheduled=True)['version']
+        self.assertEqual(read_backup(bundle/'database.zip')['assets'][-1]['metadata']['takenAt'],'2025-12')
+        self.assertEqual(json.loads((bundle/'site.json').read_text())['content']['assets'][-1]['metadata']['takenAt'],'2025-12')
+
+    def test_photo_backup_matches_original_before_converting_month(self):
+        # 合成有完整日期的旧合照和没有 takenAt 的更早资产，使用真实 ZIP 与配对校验。
+        old = self.store.read(include_audit=True)
+        del old['assets'][0]['metadata']['takenAt']
+        old['assets'].append(dict(id='group', url='https://example.invalid/group.jpg',
+                                  metadata=dict(mimeType='image/jpeg',purpose='group_photo',caption=None,
+                                                takenAt='2024-02-29'), **new_metadata()))
+        version = '20261228T120000Z-0123456789ab'
+        db, archive, doc = (self.root/file for file in ('database.zip','public.zip','site.json'))
+        with zipfile.ZipFile(db,'w') as out:
+            out.comment = BACKUP_MAGIC
+            for key, name in FILES.items():
+                out.writestr(name,encode_csv(key,old[key]))
+        write_static(self.web,archive,version,dict(sha256=file_hash(db),contentHash=content_hash(old)),old)
+        data = snapshot_json(version,load_site(self.web),old)
+        target = Store(self.root/'restored')
+        target.root.mkdir()
+        # 即使只差同月中的一天也必须拒绝，不允许先截短日期再核对。
+        data['content']['assets'][1]['metadata']['takenAt'] = '2024-02-28'
+        doc.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError,'site.json'):
+            rebuild(target,archive,db,document=doc,apply=True)
+        self.assertEqual(list(target.root.iterdir()),[])
+        data['content']['assets'][1]['metadata']['takenAt'] = '2024-02-29'
+        doc.write_text(json.dumps(data))
+        for apply in (False,True):
+            rebuild(target,archive,db,document=doc,apply=apply)
+        site_target = Store(self.root/'site-only')
+        site_target.root.mkdir()
+        rebuild_site(site_target,doc,self.web,apply=True)
+        for store in (target,site_target):
+            self.assertEqual([r['metadata']['takenAt'] for r in store.read(('assets',))['assets']],[None,'2024-02'])
+        data['content']['assets'][1]['metadata']['takenAt'] = '2025-02-29'
+        doc.write_text(json.dumps(data))
+        with self.assertRaises(ValueError):
+            rebuild_site(Store(self.root/'invalid'),doc,self.web)
 
     def test_online_snapshot_full_and_content_only_recovery(self):
         """同一快照產生三件組，管理持鎖時仍能備份；還原先演練到新卷。"""

@@ -101,9 +101,11 @@ created、updated各為單一JSON物件，例如`{"at":"2026-11-06T10:00:00Z","b
 | 物件 | 欄位與規則 |
 |---|---|
 | 歷史照片 | 私有說明只有 id、at、suffix，按成員 ID 及建立標記區分。照片只存檔案和路徑，不存圖說、來源或替代文字 |
-| AssetMetadata（assets.metadata） | 圖片保存 mimeType（image/svg+xml、image/png、image/jpeg 或 image/webp）、caption（可空）及 purpose（group_photo 或 other）。预设 image/png 和 other。仅 group_photo 可填 takenAt，格式为 YYYY-MM-DD，旧记录缺少该字段时读取为 null。PDF 可用 application/pdf。PDF 和普通外部連結保留 displayName、caption、credit，合照必須為圖片 |
+| AssetMetadata（assets.metadata） | 圖片保存 mimeType（image/svg+xml、image/png、image/jpeg 或 image/webp）、caption（可空）及 purpose（group_photo 或 other）。預設 image/png 和 other。只有 group_photo 可填拍攝年月 takenAt，格式為 YYYY-MM（0001-01 至 9999-12），未填或舊紀錄缺少此欄位時讀為 null。PDF 可用 application/pdf。PDF 和普通外部連結保留 displayName、caption、credit，合照必須為圖片 |
 | Author | name 必填 1–500 字符，personId 为 Id 或 null，保留原署名及次序 |
 | Link | label必填1–500；url必填1–2048，遵守上述URL規則 |
+
+合照沿用 SQLite11 的 `assets.metadata`。新寫入及 CSV 匯入使用年月。讀取舊庫、回收站或備份時，先驗證舊版完整日期，再取年月。讀取不會改寫原庫。LABSQL11 還原仍以封存時的完整內容核對配對檔案，還原至新卷時只寫入年月。
 
 “成员与校友”将简介和照片分别保存到 `people.bioMarkdown` 和 `people.portrait`。`portrait` 只保存当前照片。可重新选用的历史照片存放在 `private/portraits/` 下，按成员 ID 和创建标记区分归属。历史照片、回收站和暂存文件都不增加数据表。API 直接返回照片路径或 URL，未设置时返回 null。`people.title` 已删除。合照及一般图片优先用非空的 `caption` 显示，否则按类型和 ID 显示。固定品牌图仅含 `id` 和 `url`。
 

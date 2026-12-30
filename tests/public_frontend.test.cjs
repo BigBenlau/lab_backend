@@ -206,11 +206,11 @@ test('個人頁與單頁列表維持API論文順序，初始展示全部且不�
 test('首頁保留全部合照且不顯示近期論文，英文名可空且不改作者署名', async () => {
   const {pageData} = await api, {render, element} = await renderers();
   render.setData(pageData(base(), 'home', undefined, {
-    assets: [{id: 'a', url: '/assets/合照.jpg', metadata: {caption: 'Group A',takenAt:'2025-11-12',purpose:'group_photo',mimeType:'image/jpeg'}}, {id: 'b', url: '/assets/b.jpg', metadata: {caption: 'Group B',purpose:'group_photo',mimeType:'image/jpeg'}}],
+    assets: [{id: 'a', url: '/assets/合照.jpg', metadata: {caption: 'Group A',takenAt:'2025-11',purpose:'group_photo',mimeType:'image/jpeg'}}, {id: 'b', url: '/assets/b.jpg', metadata: {caption: 'Group B',purpose:'group_photo',mimeType:'image/jpeg'}}],
   }));
   render.home(); const html = element('#content').innerHTML;
   assert.match(html, /\/assets\/合照.jpg/); assert.match(html, /\/assets\/b.jpg/);
-  assert.match(html, /2025\.11\.12/);
+  assert.match(html, /class="gallery-date"[^>]*>2025\.11<\/div>/);
   assert.doesNotMatch(html, /1 \/ 2|View full photo/);
   assert.doesNotMatch(html, /hm-stories|FROM THE LAB|Recent publications/);
   assert.doesNotMatch(html, /View all 55 publications|>third<\/a>|>second<\/a>|>first<\/a>/);
@@ -218,6 +218,17 @@ test('首頁保留全部合照且不顯示近期論文，英文名可空且不�
     const data = pageData(base(), 'member', undefined, [person({englishName})]); render.setData(data);
     assert.equal(data.people[0].name, englishName === 'Avery' ? 'Avery An EXAMPLE' : 'An EXAMPLE');
     assert.match(render.authors(paper('a')), />Exact signature<\/a>/);
+  }
+});
+
+test('首页合照只显示年月，兼容旧日期并保留空值占位',async()=>{
+  const {pageData}=await api, {render,element}=await renderers();
+  for(const [takenAt,label] of [['2025-01','2025.01'],['2024-02-29','2024.02'],[null,'YYYY.MM'],
+      [undefined,'YYYY.MM'],['2025-13','YYYY.MM'],['<i>bad</i>','YYYY.MM']]){
+    const metadata={takenAt,purpose:'group_photo',mimeType:'image/jpeg'};
+    render.setData(pageData(base(),'home',null,{assets:[{id:'g',url:'/assets/g.jpg',metadata}]}));
+    render.home();
+    assert.equal(element('#content').innerHTML.match(/class="gallery-date"[^>]*>(.*?)<\/div>/)[1],label);
   }
 });
 

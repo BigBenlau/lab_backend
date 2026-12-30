@@ -81,20 +81,63 @@ class MediaTests(unittest.TestCase):
         token, session = app.state.security.issue(self.user)
         return {'token': token, 'csrf': session.csrf}
 
-    def test_group_photo_date(self):
+    def test_group_photo_month(self):
+        async def run(app):
+            auth = self.auth(app)
+            raw = image_data()
+            def photo(month):
+                return dict(GROUP, metadata={'purpose':'group_photo', 'takenAt':month})
+            # 文件上传也必须先验证年月，不能留下部分记录。
+            self.assertEqual((await send(app, auth, 'assets', photo('2024-02-29'), 'group.png', raw))[0], 422)
+            self.assertFalse(self.store.read(('assets',))['assets'])
+            status, row = await send(app, auth, 'assets', photo('2024-02'), 'group.png', raw)
+            self.assertEqual(status, 201)
+            self.assertEqual(row['data']['metadata']['takenAt'], '2024-02')
+            for value in ('2025-02-29', '2024-02-29', '2025-2', '2025-00', '2025-13', '0000-12',
+                          '2025', '2025.02', 202502, '0001-01', '9999-12', '2025-11', None):
+                valid = value in ('0001-01', '9999-12', '2025-11', None)
+                data = dict(row['data'], metadata={**row['data']['metadata'], 'takenAt':value})
+                status, result = await request(app, CONTENT + 'assets/group', method='PUT',
+                    body={'version':row['version'], 'data':data}, **auth)
+                self.assertEqual(status, 200 if valid else 422, value)
+                if valid:
+                    row = result
+                    self.assertEqual(row['data']['metadata']['takenAt'], value)
+                else:
+                    self.assertTrue(any(path[-1]=='takenAt' for path in result['fields']))
+                public = (await request(public_app(), '/api/v1/public/home'))[1]
+                self.assertEqual(public['assets'][0]['metadata']['takenAt'], row['data']['metadata']['takenAt'])
+            data = dict(row['data'], metadata={'purpose':'other','takenAt':'2025-01'})
+            status, _ = await request(app, CONTENT+'assets/group', method='PUT',
+                                      body={'version':row['version'],'data':data}, **auth)
+            self.assertEqual(status, 422)
+        self.with_app(run)
+
+    def test_legacy_photo_month_in_sqlite_and_trash(self):
         async def run(app):
             auth = self.auth(app)
             status, row = await send(app, auth, 'assets', GROUP, 'group.png', image_data())
             self.assertEqual(status, 201)
-            for value, expected in [('2025-02-29', 422), ('2024-02-29', 200), (None, 200)]:
-                row['data']['metadata']['takenAt'] = value
-                status, result = await request(app, CONTENT + 'assets/group', method='PUT',
-                    body={'version':row['version'], 'data':row['data']}, **auth)
-                self.assertEqual(status, expected)
-                if status == 200:
-                    row = result
-                    public = (await request(public_app(), '/api/v1/public/home'))[1]
-                    self.assertEqual(public['assets'][0]['metadata']['takenAt'], value)
+            meta = json.dumps(dict(row['data']['metadata'], takenAt='2024-02-29'))
+            with self.store.connection(write=True) as conn:
+                conn.execute('UPDATE content.assets SET metadata=? WHERE id=?', (meta,'group'))
+            public = (await request(public_app(), '/api/v1/public/home'))[1]
+            self.assertEqual(public['assets'][0]['metadata']['takenAt'], '2024-02')
+            with self.store.connection() as conn:
+                self.assertEqual(conn.execute('SELECT metadata FROM content.assets').fetchone()[0], meta)
+            self.assertEqual((await request(app, CONTENT+'assets/group?version=1', method='DELETE', **auth))[0],200)
+            # 模拟上一个版本放入回收站的完整日期，检查预览和实际恢复。
+            path = next((self.store.root/'private/trash/records').glob('*/record.json'))
+            item = json.loads(path.read_text())
+            item['row']['metadata']['takenAt'] = '2024-02-29'
+            path.write_text(json.dumps(item))
+            ident = path.parent.name
+            preview = (await request(app, ADMIN+'trash?id='+ident, **auth))[1]
+            self.assertEqual(preview['items'][0]['data']['metadata']['takenAt'], '2024-02')
+            self.assertEqual((await request(app, ADMIN+'trash/'+ident+'/restore', method='POST', body={}, **auth))[0],200)
+            with self.store.connection() as conn:
+                saved = json.loads(conn.execute('SELECT metadata FROM content.assets').fetchone()[0])
+                self.assertEqual(saved['takenAt'], '2024-02')
         self.with_app(run)
 
     def test_pdf_compression_naming_conflict_rename_and_download(self):

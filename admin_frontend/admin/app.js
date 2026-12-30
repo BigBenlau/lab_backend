@@ -541,6 +541,7 @@ function localizeValidation(form) {
     const text=validity.valueMissing?'请填写此必填项':validity.tooShort?'输入内容太短':
       validity.rangeOverflow||validity.rangeUnderflow?'请填写指定范围内的值':
       node.type==='email'?'请输入有效的邮箱地址':node.type==='url'?'请输入完整的网址':
+      node.name==='takenAt'?'请填写有效的拍摄年月（YYYY-MM）':
       node.name==='pdfName'?'文件名只能使用英文字母、数字、下划线、连字符或点':'请检查输入格式';
     node.setCustomValidity(text);
   },true);
@@ -548,6 +549,20 @@ function localizeValidation(form) {
 }
 function input(name, value='', type='text', attrs={}) {
   const node=el('input','',{name,type,...attrs}); node.value=value??''; return node;
+}
+function monthInput(name,value,attrs,refresh) {
+  const month=input(name,value,'month',{...monthRule,min:'0001-01',...attrs});
+  // 原生月份控件可能把无效粘贴静默清空。保留原文，让管理员修正后再提交。
+  month.addEventListener('paste',event=>{
+    const text=event.clipboardData?.getData('text/plain');
+    if(!text || month.type!=='month') return;
+    event.preventDefault();
+    if(!validMonth.test(text)) month.type='text';
+    month.value=text;
+    month.setCustomValidity('');
+    dirty();refresh?.();
+  });
+  return month;
 }
 function select(name, values, value='', label='') {
   const node=el('select','',{name,'aria-label':label||null});
@@ -1279,8 +1294,8 @@ function personEditor({sections:section,save},row,refs) {
   const english=input('englishName',d.englishName,'text',{placeholder:'可留空'});
   family.addEventListener('blur',()=>{family.value=family.value.trim().toUpperCase();});
   const email=input('publicEmail',d.publicEmail,'email');
-  const month=input('alumniSince',d.alumniSince,'month',{...monthRule,min:'0001-01',max:labMonth(),
-    id:'alumni-since','aria-describedby':'alumni-since-error'});
+  const month=monthInput('alumniSince',d.alumniSince,{max:labMonth(),
+    id:'alumni-since','aria-describedby':'alumni-since-error'},showDate);
   const role=select('role',{'':'请选择身份',...roles},d.role==='faculty'?'professor':d.role||'');
   const status=el('span','',{role:'status',class:'member-status'});
   const monthLabel=el('label','毕业／离组年月',{for:'alumni-since',class:'label'});
@@ -1314,15 +1329,6 @@ function personEditor({sections:section,save},row,refs) {
     state.monthTimer=setTimeout(refreshMonth,Math.min(next-now+1,86400000));
   }
   for(const event of ['input','change','focus']) month.addEventListener(event,showDate);
-  // 原生月份控件对粘贴的支持不一致，不能让非法月份被浏览器默默变为空值。
-  month.addEventListener('paste',event=>{
-    const text=event.clipboardData?.getData('text/plain');
-    if(!text || month.type!=='month') return;
-    event.preventDefault();
-    if(!validMonth.test(text)) month.type='text';
-    month.value=text;
-    dirty();showDate();
-  });
   const form=section.closest?.('form')||section;
   for(const event of ['click','keydown']) form.addEventListener(event,showDate,true);
   role.addEventListener('change',showDate);
@@ -2209,19 +2215,24 @@ const isImage = a=>a.metadata?.mimeType?.startsWith('image/') && !/\.pdf$/i.test
 function metadataFields(meta={},image=true,purpose=null) {
   const name=image?null:input('displayName',meta.displayName,'text',{maxlength:500});
   const credit=image?null:input('credit',meta.credit,'text',{maxlength:500}), caption=input('caption',meta.caption);
-  const takenAt=input('takenAt',meta.takenAt,'date');
-  const dateField=field('拍摄日期',takenAt);
+  // 单张编辑和批量上传共用同一个年月控件。切换版本期间也能显示旧接口的完整日期。
+  const takenAt=monthInput('takenAt',meta.takenAt?.slice(0,7),{max:'9999-12',placeholder:'YYYY-MM'});
+  const dateField=field('拍摄年月',takenAt);
   function showDate() {
     dateField.hidden=(purpose?.value||purpose||meta.purpose)!=='group_photo';
     takenAt.disabled=dateField.hidden;
   }
   if(purpose?.addEventListener) purpose.addEventListener('change',showDate);
   showDate();
-  return {box:group('grid two',name&&field('显示名称',name),credit&&field('来源 / 作者',credit),field('说明',caption),dateField),
-    // 图片用途由调用处指定。只复制白名单内的描述字段，文件类型由服务端复核。
-    read:()=>({...(meta.mimeType?{mimeType:meta.mimeType}:{}),caption:caption.value.trim()||null,
+  function read() {
+    if(!dateField.hidden && (takenAt.validity?.badInput || (takenAt.value && !validMonth.test(takenAt.value))))
+      throw issue('请填写有效的拍摄年月（YYYY-MM）','takenAt');
+    // 切换为一般图片时不提交隐藏的拍摄年月，文件类型由服务端复核。
+    return {...(meta.mimeType?{mimeType:meta.mimeType}:{}),caption:caption.value.trim()||null,
       ...(!dateField.hidden?{takenAt:takenAt.value||null}:{}),
-      ...(name?{displayName:name.value.trim()||null,credit:credit.value.trim()||null}:{})})};
+      ...(name?{displayName:name.value.trim()||null,credit:credit.value.trim()||null}:{})};
+  }
+  return {box:group('grid two',name&&field('显示名称',name),credit&&field('来源 / 作者',credit),field('说明',caption),dateField),read};
 }
 function assetEditor(section,row,restore,mode) {
   const d=row?.data||{}, link=mode==='link'||external(d.url);
@@ -2441,7 +2452,7 @@ function trashDetails(item) {
   function add(label,value) {if(value) lines.push(label+'：'+value);}
   function photo(meta) {
     if(!meta) return;
-    add('显示名称',meta.displayName); add('说明',meta.caption); add('拍摄日期',meta.takenAt); add('来源',meta.credit); add('类型',meta.mimeType);
+    add('显示名称',meta.displayName); add('说明',meta.caption); add('拍摄年月',meta.takenAt?.slice(0,7)); add('来源',meta.credit); add('类型',meta.mimeType);
   }
   if(item.kind==='people') {
     add('姓名',memberName(d)); add('英文名',d.englishName);

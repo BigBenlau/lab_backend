@@ -29,6 +29,9 @@ def check(browser):
     page.on('pageerror',lambda exc: errors.append(str(exc)))
     people=[dict(p) for p in PEOPLE]
     papers=list(PAPERS)
+    photos=[dict(id=key,url=f'/assets/{key}.svg',metadata=dict(purpose='group_photo',
+                 mimeType='image/svg+xml',caption=None,takenAt=month))
+            for key,month in [('first','2025-11'),('second',None)]]
     settings=dict(name='Test Lab',fullName='Testing',institution='Lab',links=[],introduction='Intro',
                   aboutMarkdown='About us',homeText={},pageText={'memberPapers':'Publications'})
     edits=[]
@@ -67,13 +70,15 @@ def check(browser):
             data=dict(name=settings['name'],aboutMarkdown=settings['aboutMarkdown'],
                       introduction=settings['introduction'],**settings['pageText'])
             site=dict(siteSettings=settings,assets=[],opportunities=[])
-            return reply(dict(version='a'*64,data=data,preview=dict(site=site,photos={'assets':[]},
+            return reply(dict(version='a'*64,data=data,preview=dict(site=site,photos={'assets':photos},
                               people=people,publications=papers)))
         if admin and (path=='/data/site.json' or path.startswith('/api/') and not path.startswith('/api/v1/')):
             errors.append(path)
             return route.abort()
         if path=='/data/site.json':
             return reply(dict(siteSettings=dict(name='Test Lab',fullName='Testing',institution='Lab'),assets=[],opportunities=[]))
+        if path=='/api/home':
+            return reply(dict(assets=photos))
         if path=='/api/people':
             return reply(people)
         if path.startswith('/api/people/'):
@@ -96,6 +101,8 @@ def check(browser):
             if len(requests)==1:
                 return reply(dict(code='paper_link_conflict',detail='Conflict',fields=[['paperLinks',0,'missing']]),409)
             return reply(dict(data=requests[-1]['data'],version=1),201)
+        if path=='/api/v1/admin/content/assets':
+            return reply(dict(items=[dict(version=1,data=photos[0],fileSize=None)]))
         return reply({},404)
     context.route('**/*',serve)
     def settle(selector):
@@ -177,7 +184,18 @@ def check(browser):
         settle('.profile-layout')
         assert page.locator('.page-heading h1 + p').inner_text()==label,key
         fits('student '+key)
-    page.set_viewport_size(dict(width=1440,height=800))
+    # 用真实轮播按钮检查有年月和无年月的切换，窄屏和桌面都要显示完整。
+    page.goto(PUBLIC+'#home')
+    settle('.gallery-date')
+    for width in (320,1440):
+        page.set_viewport_size(dict(width=width,height=800))
+        stamp=page.locator('.gallery-date')
+        assert stamp.inner_text()=='2025.11'
+        assert stamp.evaluate('n=>n.getBoundingClientRect().left>=0 && n.getBoundingClientRect().right<=innerWidth')
+        page.locator('.gallery-next').click()
+        assert stamp.inner_text()=='YYYY.MM'
+        page.locator('.gallery-prev').click()
+        assert stamp.inner_text()=='2025.11'
     people[0]=PEOPLE[0].copy()
     page.goto(ADMIN+'#/people')
     page.get_by_role('button',name='新增成员').click()
@@ -202,6 +220,7 @@ def check(browser):
     # 同一会话里切到页面文字，双击编辑后跨页预览。成员关联来自预览，不能写进文字草稿。
     page.get_by_role('link',name='页面文字').click()
     frame=page.frame_locator('iframe.site-preview')
+    assert frame.locator('.gallery-date').inner_text()=='2025.11'
     frame.locator('[data-copy="aboutMarkdown"]').dblclick()
     frame.locator('textarea.copy-editor').fill('Updated **introduction**')
     page.get_by_role('button',name='成员',exact=True).click()
@@ -224,9 +243,17 @@ def check(browser):
     page.get_by_text('网站文字已保存并公开',exact=True).wait_for()
     assert edits==[dict(version='a'*64,data=dict(name='Test Lab',introduction='Intro',
                    aboutMarkdown='Updated **introduction**',memberPapers='New heading'))]
+    page.get_by_role('link',name='资产管理').click()
+    page.get_by_role('button',name='编辑',exact=True).click()
+    month=page.locator('[name=takenAt]')
+    assert month.get_attribute('type')=='month' and month.input_value()=='2025-11'
+    month.fill('2024-02')
+    assert month.input_value()=='2024-02'
+    month.fill('')
+    assert month.input_value()==''
     assert not errors,errors
     context.close()
-    print('PASS offline Chromium, desktop comparisons, slow history, responsive widths, keyboard, member conflict, text preview')
+    print('PASS offline Chromium, desktop comparisons, slow history, responsive widths, keyboard, member conflict, text preview, photo month')
 
 
 if __name__=='__main__':

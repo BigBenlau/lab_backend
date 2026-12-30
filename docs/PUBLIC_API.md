@@ -24,7 +24,7 @@ SQLite11 的公开响应始终返回下表所列的字段。选填文字空白�
 | 类型 | 返回字段 |
 |---|---|
 | Home | `{assets: GroupPhoto[]}`，没有合照时为 `{"assets":[]}` |
-| GroupPhoto | `{id,url,metadata}`。`metadata` 必含 `mimeType`、`caption`、`purpose` 和 `takenAt`。无说明时 `caption` 为 `null`。`takenAt` 为拍摄日期 YYYY-MM-DD，未填写时返回 null，首页显示 YYYY.MM.DD |
+| GroupPhoto | `{id,url,metadata}`。`metadata` 必含 `mimeType`、`caption`、`purpose` 和 `takenAt`。无说明时 `caption` 为 `null`。`takenAt` 为拍摄年月 `YYYY-MM`，例如 `2025-11` 显示为 `2025.11`。未填写时返回 `null`，首页显示占位文字 `YYYY.MM` |
 | PersonSummary | `{id,name,englishName,title,status,alumniSince,portrait}` |
 | PublicPerson | PersonSummary 的全部字段，加上 `bioMarkdown`、`interests: string[]`、`publicEmail`、`links: {label,url}[]` |
 | PersonDetail | `{person: PublicPerson, publications: PublicPublication[]}` |

@@ -50,9 +50,10 @@ def check_month(value):
     return value
 
 
-# 僅保存年月，不補造畢業日；限制有效月份及非零的四位年份。
-AlumniSince = Annotated[str, Field(min_length=7, max_length=7,
-    pattern=r'^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$',
+# 合照和毕业年月共用格式，只有毕业年月另受实验室当前月份限制。
+YearMonth = Annotated[str, Field(min_length=7, max_length=7,
+    pattern=r'^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(?:0[1-9]|1[0-2])$')]
+AlumniSince = Annotated[YearMonth, Field(
     description='毕业或离组年月为 YYYY-MM，不能晚于 UTC+8 当月，null 表示在组。'), AfterValidator(check_month)]
 PDF_PATH_PATTERN = r'/assets/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[pP][dD][fF]'
 MemberRole = Literal[*MEMBER_ROLES]
@@ -138,22 +139,22 @@ class Author(Model):
 IMAGE_TYPES = ('image/svg+xml', 'image/png', 'image/jpeg', 'image/webp')
 
 
-def check_photo_date(value: str) -> str:
-    """按日保存拍摄日期，不做时区换算。"""
-    try:
+def normalize_stored_photo(row: dict) -> None:
+    """仅读取旧库、回收站和备份时兼容完整日期。先验证真实日期，再在内存中保留年月。"""
+    meta = row.get('metadata')
+    value = meta.get('takenAt') if isinstance(meta, dict) else None
+    if isinstance(value, str) and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', value):
         date.fromisoformat(value)
-    except ValueError:
-        raise ValueError('请填写有效的拍摄日期') from None
-    return value
+        row['metadata'] = {**meta, 'takenAt': value[:7]}
 
 
-PhotoDate = Annotated[str, Field(pattern=r'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'), AfterValidator(check_photo_date)]
+PhotoMonth = Annotated[YearMonth, Field(description='合照拍摄年月为 YYYY-MM，未填写时为 null。')]
 
 
 class AssetMetadata(Model):
-    """首页合照可选填拍摄日期。文档或外部链接可另存显示名称和来源。"""
+    """首页合照可选填拍摄年月。文档或外部链接可另存显示名称和来源。"""
     mimeType: Literal[*IMAGE_TYPES, 'application/pdf'] = 'image/png'
-    takenAt: PhotoDate | None = None
+    takenAt: PhotoMonth | None = None
     caption: str | None = None
     purpose: Literal['group_photo', 'other'] = 'other'
 
@@ -163,7 +164,7 @@ class AssetMetadata(Model):
     def check_group_photo(self):
         """PDF 可作一般資產，但不能被當成首頁合照。"""
         if self.takenAt is not None and self.purpose != 'group_photo':
-            raise ValueError('只有首页合照可以设置拍摄日期')
+            raise ValueError('只有首页合照可以设置拍摄年月')
         if self.purpose == 'group_photo' and not self.mimeType.startswith('image/'):
             raise ValueError('合照必須是圖片類型')
         return self
@@ -351,9 +352,9 @@ class PersonDetail(Model):
 class GroupPhoto(Model):
     """公开合照不含非图片的显示名称字段。"""
     class AssetMetadata(Model):
-        """未填写的说明和拍摄日期为 null。"""
+        """未填写的说明和拍摄年月为 null。"""
         mimeType: Literal[*IMAGE_TYPES]
-        takenAt: PhotoDate | None
+        takenAt: PhotoMonth | None
         caption: str | None
         purpose: Literal['group_photo']
 

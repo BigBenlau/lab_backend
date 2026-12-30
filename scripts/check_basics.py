@@ -118,6 +118,10 @@ assert set(public['components']['schemas']['PublicPublication']['properties']) =
 # 不再运行时下载整份 Schema。编译检查会发现管理页与后端年月规则不一致。
 month_pattern = admin['components']['schemas']['Person']['properties']['alumniSince']['anyOf'][0]['pattern']
 assert f"pattern:'{month_pattern}'" in (ROOT / 'admin_frontend/admin/app.js').read_text()
+assert photo['takenAt']['anyOf'][0]['pattern'] == month_pattern
+for schema in management.values():
+    if schema.get('title') == 'AssetMetadata':
+        assert schema['properties']['takenAt']['anyOf'][0]['pattern'] == month_pattern
 from lab_backend.models import Home, PersonSummary, PersonDetail, PublicPublication
 samples = json.loads((ROOT / 'docs/public-api.samples.json').read_text())
 Home.model_validate(samples['/api/v1/public/home'])

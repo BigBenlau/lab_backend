@@ -18,7 +18,7 @@ const paper: PublicPublication = {
 export default {
   home:{assets:[{
     id:'asset-group', url:'https://example.org/assets/group-photo.png',
-    metadata:{mimeType:'image/png', caption:'Our group', purpose:'group_photo'},
+    metadata:{mimeType:'image/png', caption:'Our group', takenAt:null, purpose:'group_photo'},
   }]},
   people:[member, {...member, id:'person-sam', name:'Sam EXAMPLE', status:'alumni', alumniSince:'2026-06'}],
   detail:{person:{

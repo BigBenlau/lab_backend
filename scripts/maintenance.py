@@ -21,10 +21,11 @@ import uuid
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lab_backend.cli import atomic_json, backup_job, backup_state, content_hash, file_hash, read_backup, write_database_backup
+from lab_backend.cli import atomic_json, backup_job, backup_state, content_hash, file_hash, read_backup_pair, write_database_backup
 from lab_backend.config import Config
 from pydantic import Field
-from lab_backend.models import Id, Link, Model, MODELS, Short, data_only, empty_state, lab_now, new_metadata, now, validate_state
+from lab_backend.models import (Id, Link, Model, MODELS, Short, data_only, empty_state, lab_now,
+                                new_metadata, normalize_stored_photo, now, validate_state)
 from lab_backend.store import Store, StoreError, exclusive_lock, json_loads, read_file, sync_dir, validate_capacity, write_new
 
 MAX_STATIC_FILE = 256 * 1024 * 1024
@@ -790,19 +791,20 @@ def snapshot(store, versions, *, scheduled=False):
 def rebuild(store, archive, database, password=None, *, document=None, expected_version=None, apply=False):
     """新卷內排演整套恢復；驗證舊配對或新版三件組後才准許部署者切卷。"""
     database_hash = file_hash(database)
-    state = read_backup(database, password)
+    state, original = read_backup_pair(database, password)
     with empty_target(store) as staging:
         web = staging / 'public'
         result = restore_static(archive, database, web, apply=True, history_root=staging)
         if expected_version is not None and result['version'] != expected_version:
             raise ValueError('版本目錄名稱與備份內容不一致')
         manifest = json_loads(read_file(web / 'manifest.json'))
-        if manifest['databaseSha256'] != database_hash or manifest['contentHash'] != content_hash(state):
+        # 按封存时的原始精度核对三件组，写入新卷时才使用已经验证的年月。
+        if manifest['databaseSha256'] != database_hash or manifest['contentHash'] != content_hash(original):
             raise ValueError('靜態檔與資料快照不符')
         (web / 'manifest.json').unlink()
         site = load_site(web)
         if document is not None:
-            expected = snapshot_json(result['version'], site, state)
+            expected = snapshot_json(result['version'], site, original)
             if read_site_snapshot(document) != expected:
                 raise ValueError('site.json 與配對備份不符')
         check_site(web, site, state)
@@ -833,6 +835,8 @@ def rebuild_site(store, document, assets_root, apply=False):
             or not isinstance(data['version'], str) or set(data['content']) != set(MODELS)):
         raise ValueError('整站備份格式不符')
     state = empty_state()
+    for row in data['content']['assets']:
+        normalize_stored_photo(row)
     for key, model in MODELS.items():
         state[key] = [{**model.model_validate(row).model_dump(), **new_metadata('cli:rebuild')}
                       for row in data['content'][key]]

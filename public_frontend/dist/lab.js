@@ -117,15 +117,17 @@ function alumniDate(value) {
 const homeLabel = (key, fallback) => data.siteSettings.homeText?.[key] ?? fallback;
 const pageLabel = (key, fallback) => data.siteSettings.pageText?.[key] ?? fallback;
 
-function photoDate(id) {
-  return asset(id)?.takenAt?.replaceAll('-', '.') || 'YYYY.MM.DD';
+function photoMonth(id) {
+  // 首頁、輪播和後台預覽只顯示年月。舊介面仍可能傳回完整日期。
+  const match=/^([0-9]{4})-(0[1-9]|1[0-2])(?:-[0-9]{2})?$/.exec(asset(id)?.takenAt);
+  return match ? match[1]+'.'+match[2] : 'YYYY.MM';
 }
 
 function photoStack() {
   const ids=data.siteSettings.heroPhotoAssetIds.filter(id=>asset(id));
   if(!ids.length)return '';
   galleryIndex=((galleryIndex%ids.length)+ids.length)%ids.length;
-  return `<div class="photo-stack" aria-label="Lab photo album">${ids.map((id,i)=>{const depth=(i-galleryIndex+ids.length)%ids.length;return `<div class="stack-sheet" ${editor?'':`style="--depth:${depth}"`} ${depth?'aria-hidden="true"':''}><button class="stack-photo" data-photo="${esc(id)}" aria-label="View group photo ${i+1}" ${depth?'tabindex="-1"':''}>${image(id,'group-photo',depth===0)}</button></div>`;}).join('')}${ids.length>1?'<button class="gallery-arrow gallery-prev" data-gallery-step="-1" aria-label="Previous photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button><button class="gallery-arrow gallery-next" data-gallery-step="1" aria-label="Next photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button>':''}</div><div class="gallery-date" role="status">${photoDate(ids[galleryIndex])}</div>`;
+  return `<div class="photo-stack" aria-label="Lab photo album">${ids.map((id,i)=>{const depth=(i-galleryIndex+ids.length)%ids.length;return `<div class="stack-sheet" ${editor?'':`style="--depth:${depth}"`} ${depth?'aria-hidden="true"':''}><button class="stack-photo" data-photo="${esc(id)}" aria-label="View group photo ${i+1}" ${depth?'tabindex="-1"':''}>${image(id,'group-photo',depth===0)}</button></div>`;}).join('')}${ids.length>1?'<button class="gallery-arrow gallery-prev" data-gallery-step="-1" aria-label="Previous photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button><button class="gallery-arrow gallery-next" data-gallery-step="1" aria-label="Next photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button>':''}</div><div class="gallery-date" role="status">${photoMonth(ids[galleryIndex])}</div>`;
 }
 function photo(id=data.siteSettings.heroPhotoAssetIds[0]) {
   if (!asset(id)) return '';
@@ -244,7 +246,7 @@ content.addEventListener('click',e=>{
       animation.id='photo-switch';
     }
     const id=front.querySelector('.stack-photo').dataset.photo;
-    gallery.querySelector('.gallery-date').textContent=photoDate(id);
+    gallery.querySelector('.gallery-date').textContent=photoMonth(id);
     galleryControl.focus({preventScroll:true});return;
   }
   const photoButton=e.target.closest('[data-photo]');if(photoButton){openDialog(`<h2 id="dialog-title">${esc(asset(photoButton.dataset.photo)?.caption||homeLabel('photoTitle', 'Our group'))}</h2>${image(photoButton.dataset.photo)}`);return;}

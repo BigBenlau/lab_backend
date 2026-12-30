@@ -17,7 +17,7 @@ from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from .config import Config
-from .models import FILES, MODELS, blank_content_field, new_metadata, now, validate_state
+from .models import FILES, MODELS, blank_content_field, new_metadata, normalize_stored_photo, now, validate_state
 from .auth import NewLocalUser, audit, build_user, strong_password
 from .store import (DB_VERSION, PendingMedia, Store, decode_csv, encode_csv, exclusive_lock, json_loads,
                     read_file, write_new, validate_capacity, sync_dir)
@@ -247,6 +247,12 @@ def write_database_backup(state, output, password=None):
 
 
 def read_backup(path: Path, password: str | None = None):
+    """单独恢复数据库时，只返回符合当前模型的记录。"""
+    state, _ = read_backup_pair(path, password)
+    return state
+
+
+def read_backup_pair(path: Path, password: str | None = None):
     """只有舊加密封裝才讀取密碼；兩種格式都先驗版本、大小、五張表及關聯。"""
     if path.is_symlink() or path.stat().st_size > 256 * 1024 * 1024:
         raise ValueError('備份檔案不合法/過大')
@@ -269,7 +275,13 @@ def read_backup(path: Path, password: str | None = None):
             raise ValueError('備份內容不完整/重複/多餘檔案')
         if any(i.file_size > 32 * 1024 * 1024 for i in infos) or sum(i.file_size for i in infos) > 256 * 1024 * 1024:
             raise ValueError('備份內容超限')
-        state = {key: decode_csv(key, archive.read(name).decode('utf-8')) for key, name in FILES.items()}
+        original = {key: decode_csv(key, archive.read(name).decode('utf-8')) for key, name in FILES.items()}
+    # 配对校验需要原始内容，不能把缺少日期、空值或同月不同日视为相同。
+    # 只复制需要更新的业务行，嵌套字段整体替换，不改原始快照。
+    validate_capacity(original)
+    state = {key: [row.copy() for row in rows] if key in MODELS else rows for key, rows in original.items()}
+    for row in state['assets']:
+        normalize_stored_photo(row)
     validate_state(state)
     for key, model in MODELS.items():
         for row in state[key]:
@@ -278,7 +290,7 @@ def read_backup(path: Path, password: str | None = None):
                 raise ValueError('备份中有空白必填内容')
             row.update(data)
     validate_capacity(state)
-    return state
+    return state, original
 
 
 def restore(store, path: Path, apply=False):

@@ -19,7 +19,8 @@ import time
 
 from pydantic import create_model
 
-from .models import Model, ALL_MODELS, FILES, MEMBER_ROLES, META, MODELS, ROW_LIMITS, empty_state, person_sort_key, public_row, data_only, validate_state
+from .models import (Model, ALL_MODELS, FILES, MEMBER_ROLES, META, MODELS, ROW_LIMITS, empty_state,
+                     person_sort_key, public_row, data_only, normalize_stored_photo, validate_state)
 
 csv.field_size_limit(1_000_000)
 MAX_FILE = 32 * 1024 * 1024
@@ -343,11 +344,14 @@ class Store:
                         if value not in (0, 1):
                             raise ValueError('布林欄位損壞')
                         row[key] = bool(value)
+                # 按原始大小计入容量。转换旧拍摄日期只影响读取结果，不触发写入或版本变化。
+                row_size = json_size(row)
+                if resource == 'assets':
+                    normalize_stored_photo(row)
                 validated = model.model_validate({k: v for k, v in row.items() if k in model.model_fields})
             except (ValueError, TypeError) as exc:
                 raise StoreError('資料欄位損壞') from exc
             # 嵌套 JSON 可以省略选填键。反查和 API 都使用完整对象，补齐前后均受容量限制。
-            row_size = json_size(row)
             if 'authors' in row or 'metadata' in row:
                 nested = validated.model_dump(include={'authors', 'metadata'})
                 if any(row[key] != value for key, value in nested.items()):
