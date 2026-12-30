@@ -91,7 +91,7 @@ assert set(public['components']['schemas']['PersonSummary']['properties']) == {
 assert public['components']['schemas']['PersonSummary']['properties']['portrait']['anyOf'][0]['type'] == 'string'
 assert 'title' not in admin['components']['schemas']['Person']['properties']
 assert 'role' in admin['components']['schemas']['Person']['required']
-assert set(management['AssetMetadata-Input']['properties']) == {'mimeType','purpose','caption'}
+assert set(management['AssetMetadata-Input']['properties']) == {'mimeType','purpose','caption','takenAt'}
 assert all('alt' not in shape.get('properties', {}) for contract in (admin,public)
            for shape in contract['components']['schemas'].values())
 for path in ('admin_frontend/admin/index.html','admin_frontend/admin/app.js','public_frontend/dist/lab.html',

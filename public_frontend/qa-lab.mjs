@@ -65,16 +65,16 @@ await evaluate('window.scrollTo(0,700)');await settle();
 await check("Math.abs(document.querySelector('.site-header').getBoundingClientRect().top)<1",'navigation remains visible while scrolling');
 await evaluate('window.scrollTo(0,0)');
 for(let i=0;i<albumSize;i++)await evaluate("document.querySelector('.gallery-next').click()");
-await check(`document.querySelector('.gallery-count').textContent==='1 / ${albumSize}'`,'next photo wraps');
+await check(`document.querySelectorAll('.stack-sheet').at(0).getAttribute('aria-hidden')===null`,'next photo wraps');
 await check("document.querySelector('.stack-sheet:not([aria-hidden])').getAnimations().some(a=>a.id==='photo-switch')",'photo switch animation starts');
 await evaluate("document.querySelector('[data-gallery-step=\"-1\"]').click()");
-await check(`document.querySelector('.gallery-count').textContent==='${albumSize} / ${albumSize}' && document.querySelectorAll('.stack-sheet[aria-hidden=true] button[tabindex]').length===${albumSize-1}`,'previous photo and inactive-frame keyboard behavior');
+await check(`document.querySelectorAll('.stack-sheet').at(-1).getAttribute('aria-hidden')===null && document.querySelectorAll('.stack-sheet[aria-hidden=true] button[tabindex]').length===${albumSize-1}`,'previous photo and inactive-frame keyboard behavior');
 await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
 await evaluate("document.querySelector('[data-gallery-step=\"-1\"]').click()");
 await check("!document.querySelector('.photo-stack').getAnimations({subtree:true}).length",'reduced-motion setting disables album animations');
 await evaluate("document.querySelector('[data-gallery-step=\"1\"]').click()");
 await send('Emulation.setEmulatedMedia',{features:[]});
-await evaluate("document.querySelector('.gallery-expand').focus();document.querySelector('.gallery-expand').click()");
+await evaluate("document.querySelector('.stack-sheet:not([aria-hidden]) .stack-photo').focus();document.querySelector('.stack-sheet:not([aria-hidden]) .stack-photo').click()");
 await check("document.querySelector('dialog').open",'full photo dialog');
 await check("document.querySelector('dialog img').src===document.querySelector('.stack-sheet:not([aria-hidden]) img').src",'dialog opens selected photo');
 await evaluate("document.querySelector('.dialog-close').click()");await settle();
@@ -119,7 +119,7 @@ for(const width of [390,768]){
   await navigate('home');await evaluate('window.scrollTo(0,700)');await settle();await check("Math.abs(document.querySelector('.site-header').getBoundingClientRect().top)<1",width+'px sticky navigation');await evaluate('window.scrollTo(0,0)');
   await evaluate("document.querySelector('.photo-stack').scrollIntoView({block:'center',behavior:'instant'})");await settle();
   await check("[...document.querySelectorAll('.gallery-arrow')].every(button=>{const r=button.getBoundingClientRect(),stack=document.querySelector('.photo-stack').getBoundingClientRect();return r.width>=44 && r.height>=44 && Math.abs(r.top+r.height/2-stack.top-stack.height/2)<2 && document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)?.closest('.gallery-arrow')===button;})",width+'px side arrows are large and clickable');
-  await evaluate("document.querySelector('.gallery-next').click()");await check(`document.querySelector('.gallery-count').textContent==='2 / ${albumSize}'`,width+'px next photo works');await evaluate("document.querySelector('.gallery-prev').click()");
+  await evaluate("document.querySelector('.gallery-next').click()");await check(`document.querySelectorAll('.stack-sheet').at(1).getAttribute('aria-hidden')===null`,width+'px next photo works');await evaluate("document.querySelector('.gallery-prev').click()");
   await evaluate("Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{})))");
   await navigate('home');await evaluate("document.querySelector('#menu-toggle').click()");await check("document.querySelector('#menu-toggle').getAttribute('aria-expanded')==='true'",width+'px mobile menu');await evaluate("document.querySelector('#navigation a[href=\"#member\"]').click()");await ready();await check("document.querySelector('#menu-toggle').getAttribute('aria-expanded')==='false' && document.querySelector('h1').textContent==='Members'",'menu closes on navigation');
 }

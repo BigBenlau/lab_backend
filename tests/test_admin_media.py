@@ -81,6 +81,22 @@ class MediaTests(unittest.TestCase):
         token, session = app.state.security.issue(self.user)
         return {'token': token, 'csrf': session.csrf}
 
+    def test_group_photo_date(self):
+        async def run(app):
+            auth = self.auth(app)
+            status, row = await send(app, auth, 'assets', GROUP, 'group.png', image_data())
+            self.assertEqual(status, 201)
+            for value, expected in [('2025-02-29', 422), ('2024-02-29', 200), (None, 200)]:
+                row['data']['metadata']['takenAt'] = value
+                status, result = await request(app, CONTENT + 'assets/group', method='PUT',
+                    body={'version':row['version'], 'data':row['data']}, **auth)
+                self.assertEqual(status, expected)
+                if status == 200:
+                    row = result
+                    public = (await request(public_app(), '/api/v1/public/home'))[1]
+                    self.assertEqual(public['assets'][0]['metadata']['takenAt'], value)
+        self.with_app(run)
+
     def test_pdf_compression_naming_conflict_rename_and_download(self):
         async def run(app):
             auth, raw = self.auth(app), pdf_data()

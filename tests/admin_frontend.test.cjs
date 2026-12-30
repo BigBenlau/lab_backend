@@ -796,8 +796,11 @@ test('图片描述及用途可修改，移除已有 PDF 只提交空引用，不
   }});
   await settle();await app.context.navigate('assets');await findButton(app.nodes.workspace,'编辑').emit('click');
   let form=app.nodes.workspace.querySelector('form');fill(form,{caption:'New',purpose:'group_photo'});
+  await form.querySelector('[name=purpose]').emit('change');
+  fill(form,{takenAt:'2025-11-12'});
   await form.emit('submit');
   const saved=JSON.parse(app.calls.find(c=>c.options.method==='PUT').options.body);
+  assert.equal(saved.data.metadata.takenAt,'2025-11-12');
   assert.equal(saved.data.metadata.caption,'New');assert.equal(saved.data.metadata.purpose,'group_photo');
   assert.equal(Object.hasOwn(saved.data.metadata,'width'),false);assert.equal(Object.hasOwn(saved.data.metadata,'height'),false);
   await app.context.navigate('publications');await findButton(app.nodes.workspace,'编辑').emit('click');

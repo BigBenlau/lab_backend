@@ -239,7 +239,9 @@ class SQLite11APITests(unittest.TestCase):
         async def run(app):
             public = public_app()
             self.assertEqual((await request(app, ADMIN + '/references?for=publication', **self.auth(app)))[0], 200)
-            self.assertIsNone((await request(public, PUBLIC + 'home'))[1]['assets'][0]['metadata']['caption'])
+            meta = (await request(public, PUBLIC + 'home'))[1]['assets'][0]['metadata']
+            self.assertIsNone(meta['caption'])
+            self.assertIsNone(meta['takenAt'])
             self.assertIsNone((await request(public, PUBLIC + 'publications'))[1][0]['authors'][0]['personId'])
         self.with_app(run)
         with self.store.connection() as conn:

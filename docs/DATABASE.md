@@ -27,7 +27,7 @@ created／updated／version由系統維護，不屬於可寫data；公開不輸�
 | `updated` | TEXT（JSON） | 否 | ChangeStamp {at:string,by:string} | `系統產生` | 最後更新時間及操作者；由伺服器維護，管理回應外層同名欄位 |
 | `id` | TEXT PK | 否 | string（字元≥1,字元≤200） | `必填` | 穩定識別鍵；同表唯一，建立後不可改 |
 | `url` | TEXT | 否 | string（字元≥1,字元≤2048） | `必填` | 資產網址／資產相對路徑；實體檔另存volume的public/assets |
-| `metadata` | TEXT（JSON） | 否 | 圖片為 AssetMetadata {mimeType,caption,purpose}，PDF 及普通外部連結可另帶 displayName、credit | `圖片預設描述物件` | 集中保存資產描述，不含width／height |
+| `metadata` | TEXT（JSON） | 否 | 圖片為 AssetMetadata {mimeType,caption,purpose,takenAt}，PDF 及普通外部連結可另帶 displayName、credit | `圖片預設描述物件` | 集中保存資產描述，不含width／height |
 | `version` | INTEGER | 否 | integer ≥1 | `1` | 內容編輯版本；初始1，實質修改後加一；回應為外層 version |
 
 ### people
@@ -101,7 +101,7 @@ created、updated各為單一JSON物件，例如`{"at":"2026-11-06T10:00:00Z","b
 | 物件 | 欄位與規則 |
 |---|---|
 | 歷史照片 | 私有說明只有 id、at、suffix，按成員 ID 及建立標記區分。照片只存檔案和路徑，不存圖說、來源或替代文字 |
-| AssetMetadata（assets.metadata） | 圖片只保存 mimeType（image/svg+xml、image/png、image/jpeg 或 image/webp）、caption（可空）及 purpose（group_photo 或 other）。預設 image/png 和 other。PDF 可用 application/pdf。PDF 和普通外部連結保留 displayName、caption、credit，合照必須為圖片 |
+| AssetMetadata（assets.metadata） | 圖片保存 mimeType（image/svg+xml、image/png、image/jpeg 或 image/webp）、caption（可空）及 purpose（group_photo 或 other）。预设 image/png 和 other。仅 group_photo 可填 takenAt，格式为 YYYY-MM-DD，旧记录缺少该字段时读取为 null。PDF 可用 application/pdf。PDF 和普通外部連結保留 displayName、caption、credit，合照必須為圖片 |
 | Author | name 必填 1–500 字符，personId 为 Id 或 null，保留原署名及次序 |
 | Link | label必填1–500；url必填1–2048，遵守上述URL規則 |
 

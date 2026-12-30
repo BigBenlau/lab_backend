@@ -3,7 +3,7 @@
   "info": {
     "title": "Lab Public API",
     "description": "SQLite11 公开契约，4 个 GET，匿名只读，保存即公开，仅供 Docker 内网。",
-    "version": "8.0.0"
+    "version": "8.1.0"
   },
   "servers": [
     {
@@ -377,6 +377,19 @@
             ],
             "title": "Mimetype"
           },
+          "takenAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000,
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Takenat"
+          },
           "caption": {
             "anyOf": [
               {
@@ -399,11 +412,12 @@
         "type": "object",
         "required": [
           "mimeType",
+          "takenAt",
           "caption",
           "purpose"
         ],
         "title": "AssetMetadata",
-        "description": "首页只返回图片，每张都含 caption，未填写时为 null。"
+        "description": "未填写的说明和拍摄日期为 null。"
       },
       "Author": {
         "properties": {

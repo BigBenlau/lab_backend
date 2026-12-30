@@ -517,7 +517,7 @@ upgrade_sqlite.upgrade(*map(Path,sys.argv[1:]), apply=True)
         self.migrate()
         moved = self.target/path.relative_to(self.source)
         meta = json.loads((moved/'record.json').read_text())['row']['metadata']
-        self.assertEqual(meta,{'mimeType':'image/webp','caption':'Old portrait','purpose':'group_photo'})
+        self.assertEqual(meta,{'mimeType':'image/webp','caption':'Old portrait','purpose':'group_photo','takenAt':None})
         self.assertEqual(json.loads((moved/'summary.json').read_text())['name'],'Old portrait')
         self.assertTrue((moved/'0').samefile(self.target/'public/assets/group.webp'))
         self.assertFalse((moved/'0').samefile(picture))

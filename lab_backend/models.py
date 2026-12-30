@@ -1,5 +1,5 @@
 """SQLite 與 API 的明確契約；不讀取本機參考資料。"""
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from typing import Annotated, Generic, Literal, TypeVar
 from urllib.parse import unquote, urlsplit
 import re
@@ -138,9 +138,22 @@ class Author(Model):
 IMAGE_TYPES = ('image/svg+xml', 'image/png', 'image/jpeg', 'image/webp')
 
 
+def check_photo_date(value: str) -> str:
+    """按日保存拍摄日期，不做时区换算。"""
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise ValueError('请填写有效的拍摄日期') from None
+    return value
+
+
+PhotoDate = Annotated[str, Field(pattern=r'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'), AfterValidator(check_photo_date)]
+
+
 class AssetMetadata(Model):
-    """图片只有格式、说明和用途。文档或外部链接可另存显示名称和来源。"""
+    """首页合照可选填拍摄日期。文档或外部链接可另存显示名称和来源。"""
     mimeType: Literal[*IMAGE_TYPES, 'application/pdf'] = 'image/png'
+    takenAt: PhotoDate | None = None
     caption: str | None = None
     purpose: Literal['group_photo', 'other'] = 'other'
 
@@ -149,6 +162,8 @@ class AssetMetadata(Model):
     @model_validator(mode='after')
     def check_group_photo(self):
         """PDF 可作一般資產，但不能被當成首頁合照。"""
+        if self.takenAt is not None and self.purpose != 'group_photo':
+            raise ValueError('只有首页合照可以设置拍摄日期')
         if self.purpose == 'group_photo' and not self.mimeType.startswith('image/'):
             raise ValueError('合照必須是圖片類型')
         return self
@@ -336,8 +351,9 @@ class PersonDetail(Model):
 class GroupPhoto(Model):
     """公开合照不含非图片的显示名称字段。"""
     class AssetMetadata(Model):
-        """首页只返回图片，每张都含 caption，未填写时为 null。"""
+        """未填写的说明和拍摄日期为 null。"""
         mimeType: Literal[*IMAGE_TYPES]
+        takenAt: PhotoDate | None
         caption: str | None
         purpose: Literal['group_photo']
 

@@ -1,4 +1,4 @@
-// 自動產生自docs/public-openapi.json，契約8.0.0；請勿手改。
+// 自動產生自docs/public-openapi.json，契約8.1.0；請勿手改。
 export interface ApiError {
   detail: string;
   fields?: Array<Array<string | number>> | null;
@@ -6,6 +6,7 @@ export interface ApiError {
 
 export interface AssetMetadata {
   mimeType: "image/svg+xml" | "image/png" | "image/jpeg" | "image/webp";
+  takenAt: string | null;
   caption: string | null;
   purpose: "group_photo";
 }

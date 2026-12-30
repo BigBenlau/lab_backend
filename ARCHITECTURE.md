@@ -1,6 +1,6 @@
 # 架構與核心要求
 
-Python 3.14／FastAPI／Pydantic／sqlite3，原生HTML／CSS／JavaScript管理頁。維持八個功能模組與三個管理靜態檔，不增加重複多層架構。公开契约 8.0.0、管理契约 9.1.0、URL前綴/api/v1、SQLite格式11、LABSQL11備份。
+Python 3.14／FastAPI／Pydantic／sqlite3，原生HTML／CSS／JavaScript管理頁。維持八個功能模組與三個管理靜態檔，不增加重複多層架構。公开契约 8.1.0、管理契约 9.2.0、URL前綴/api/v1、SQLite格式11、LABSQL11備份。
 
 本文只記設計與不可破壞的規則。完整[API](docs/API.md)、[欄位字典](docs/DATABASE.md)、[操作步驟](docs/OPERATIONS.md)及[實際檢查狀態](docs/IMPLEMENTATION_STATUS.md)各自維護，不在多份文件重複欄位定義。
 

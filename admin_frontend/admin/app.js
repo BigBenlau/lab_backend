@@ -2206,20 +2206,29 @@ function paperEditor({sections:section,save},row,refs,restore) {
 const external = url=>/^https?:\/\//i.test(url||'');
 const isImage = a=>a.metadata?.mimeType?.startsWith('image/') && !/\.pdf$/i.test(a.url) &&
   (!external(a.url)||a.metadata.purpose==='group_photo');
-function metadataFields(meta={},image=true) {
+function metadataFields(meta={},image=true,purpose=null) {
   const name=image?null:input('displayName',meta.displayName,'text',{maxlength:500});
   const credit=image?null:input('credit',meta.credit,'text',{maxlength:500}), caption=input('caption',meta.caption);
-  return {box:group('grid two',name&&field('显示名称',name),credit&&field('来源 / 作者',credit),field('说明',caption)),
+  const takenAt=input('takenAt',meta.takenAt,'date');
+  const dateField=field('拍摄日期',takenAt);
+  function showDate() {
+    dateField.hidden=(purpose?.value||purpose||meta.purpose)!=='group_photo';
+    takenAt.disabled=dateField.hidden;
+  }
+  if(purpose?.addEventListener) purpose.addEventListener('change',showDate);
+  showDate();
+  return {box:group('grid two',name&&field('显示名称',name),credit&&field('来源 / 作者',credit),field('说明',caption),dateField),
     // 图片用途由调用处指定。只复制白名单内的描述字段，文件类型由服务端复核。
     read:()=>({...(meta.mimeType?{mimeType:meta.mimeType}:{}),caption:caption.value.trim()||null,
+      ...(!dateField.hidden?{takenAt:takenAt.value||null}:{}),
       ...(name?{displayName:name.value.trim()||null,credit:credit.value.trim()||null}:{})})};
 }
 function assetEditor(section,row,restore,mode) {
   const d=row?.data||{}, link=mode==='link'||external(d.url);
   const pdf=mode==='document'||d.metadata?.mimeType==='application/pdf'||/\.pdf$/i.test(d.url)||restore?.name.endsWith('.pdf');
-  const metadata=metadataFields(d.metadata,!pdf&&(!link||isImage(d)));
   const purpose=select('purpose',{group_photo:'首页合照',other:'一般图片'},
     d.metadata?.purpose||(restore?.kind==='groups'?'group_photo':'other'));
+  const metadata=metadataFields(d.metadata,!pdf&&(!link||isImage(d)),pdf?'other':purpose);
   const url=input('url',d.url,'url',{placeholder:'https://'});
   const picker=link?null:attachPicker('assets',row,restore,pdf);
   section.append(card(link?'外部链接':pdf?'文件':'图片',link?field('网址',url,true):picker.box),
@@ -2304,7 +2313,7 @@ function batchImages(purpose) {
   }
   const zone=dropzone(false,files=>{
     if(items.length+files.length>10) return showToast('选择数量超限','本次最多选择 10 张图片，请移除多余项目。');
-    for(const file of files) items.push({id:uniqueId(),file,preview:previewFile(file),metadata:metadataFields()});
+    for(const file of files) items.push({id:uniqueId(),file,preview:previewFile(file),metadata:metadataFields({},true,purpose)});
     draw();
   },true);
   panel.sections.append(card('选择图片',zone,progress,bar),queue);
@@ -2432,7 +2441,7 @@ function trashDetails(item) {
   function add(label,value) {if(value) lines.push(label+'：'+value);}
   function photo(meta) {
     if(!meta) return;
-    add('显示名称',meta.displayName); add('说明',meta.caption); add('来源',meta.credit); add('类型',meta.mimeType);
+    add('显示名称',meta.displayName); add('说明',meta.caption); add('拍摄日期',meta.takenAt); add('来源',meta.credit); add('类型',meta.mimeType);
   }
   if(item.kind==='people') {
     add('姓名',memberName(d)); add('英文名',d.englishName);

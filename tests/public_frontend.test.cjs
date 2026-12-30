@@ -206,11 +206,12 @@ test('個人頁與單頁列表維持API論文順序，初始展示全部且不�
 test('首頁保留全部合照且不顯示近期論文，英文名可空且不改作者署名', async () => {
   const {pageData} = await api, {render, element} = await renderers();
   render.setData(pageData(base(), 'home', undefined, {
-    assets: [{id: 'a', url: '/assets/合照.jpg', metadata: {caption: 'Group A',purpose:'group_photo',mimeType:'image/jpeg'}}, {id: 'b', url: '/assets/b.jpg', metadata: {caption: 'Group B',purpose:'group_photo',mimeType:'image/jpeg'}}],
+    assets: [{id: 'a', url: '/assets/合照.jpg', metadata: {caption: 'Group A',takenAt:'2025-11-12',purpose:'group_photo',mimeType:'image/jpeg'}}, {id: 'b', url: '/assets/b.jpg', metadata: {caption: 'Group B',purpose:'group_photo',mimeType:'image/jpeg'}}],
   }));
   render.home(); const html = element('#content').innerHTML;
   assert.match(html, /\/assets\/合照.jpg/); assert.match(html, /\/assets\/b.jpg/);
-  assert.match(html, /1 \/ 2/);
+  assert.match(html, /2025\.11\.12/);
+  assert.doesNotMatch(html, /1 \/ 2|View full photo/);
   assert.doesNotMatch(html, /hm-stories|FROM THE LAB|Recent publications/);
   assert.doesNotMatch(html, /View all 55 publications|>third<\/a>|>second<\/a>|>first<\/a>/);
   for (const englishName of ['Avery', null, '', '   ']) {

@@ -971,7 +971,7 @@ class RegressionTests(unittest.TestCase):
             token, session = app.state.security.issue(self.user)
             auth = {'token': token, 'csrf': session.csrf}
             base = '/api/v1/admin/content/'
-            asset = {'id': 'asset', 'url': '/assets/image.jpg', 'metadata': {'mimeType': 'image/jpeg', 'caption': 'Caption', 'purpose': 'other'}}
+            asset = {'id': 'asset', 'url': '/assets/image.jpg', 'metadata': {'mimeType': 'image/jpeg', 'caption': 'Caption', 'purpose': 'other', 'takenAt': None}}
             status, created = await request(app, base + 'assets', method='POST', body={'data': asset}, **auth)
             self.assertEqual(status, 201)
             self.assertEqual(created['data'], asset)

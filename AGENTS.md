@@ -4,7 +4,7 @@
 
 - 每輪修改完成後，先回報變更範圍及實際檢查結果，等待使用者明確確認提交。確認後才用中文標題和正文總結修改原因、主要變更及檢查結果，並只為已確認的變更建立本機 Git commit。保留工作區其他修改。除非使用者另有明確指示，否則不執行 git push。
 - Python3.14／FastAPI／Pydantic／sqlite3；維持八個功能模組、admin_frontend/admin三個原生靜態檔，函式及規則保留易懂中文註釋，不新增重複多層架構。
-- 公开契约 8.0.0 保持 4 个 GET，管理契约 9.1.0 有 19 个操作模板，按内容资源展开 27 个操作。模型或接口變更須同步docs/API.md、PUBLIC_API.md、DATABASE.md、兩份OpenAPI、管理頁及生成型別；不任意增刪接口或改包裝。
+- 公开契约 8.1.0 保持 4 个 GET，管理契约 9.2.0 有 19 个操作模板，按内容资源展开 27 个操作。模型或接口變更須同步docs/API.md、PUBLIC_API.md、DATABASE.md、兩份OpenAPI、管理頁及生成型別；不任意增刪接口或改包裝。
 - public匿名唯讀／admin帳密可寫。保留Argon2、每帳戶一個記憶體Session（8小時絕對期限、30分鐘閒置期限，輪詢不續期）、Origin/CSRF、每次帳戶狀態檢查及私有欄位白名單；不加回MD5、TOTP、MFA、近期驗證、UMPASS、預設帳密或匿名註冊。
 - SQLite為業務內容唯一執行來源：content/content.db三張內容表、private/admin.db的users/audit，共五表。public只掛內容唯讀，每次請求讀新快照；CSV只交換，init只建空庫。內容以id識別，無slug；people無sourceUrl／affiliation。Store.read只讀明確指定的表，反查須同次指定people與publications。
 - 根目錄lab.json是真實私人參考：不讀取、不複製、不提交Git、不進Docker。使用者指定public_frontend/dist/data/lab.json及dist/assets為首次來源，僅seed明確掛載唯讀轉成CSV與公開檔案，原始JSON不入Git，兩者不入映像、不自動匯入；檢查只用合成資料。憑證、Cookie、執行庫／journal、匯出與備份不提交或記日誌。

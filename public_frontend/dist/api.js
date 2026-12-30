@@ -59,7 +59,7 @@ export function pageData(base, page, id, payload) {
   if (page === 'home' || page === 'news') {
     const photos = payload.assets.map(({id,url,metadata}) => {
       if (metadata.purpose!=='group_photo' || !metadata.mimeType.startsWith('image/')) throw new Error('Invalid group photo');
-      return {id:'api:group:'+id, url, caption:metadata.caption};
+      return {id:'api:group:'+id, url, caption:metadata.caption, takenAt:metadata.takenAt};
     });
     assets.push(...photos);
     data.siteSettings = {...base.siteSettings, heroPhotoAssetIds: photos.map(photo => photo.id)};

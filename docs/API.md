@@ -1,6 +1,6 @@
 # API v1 与后台对接
 
-[公开契约 8.0.0](public-openapi.json)和[管理契约 9.1.0](admin-openapi.json)共用 `/api/v1` 前缀。业务字段见[数据字典](DATABASE.md)，官网对接见[公开 API](PUBLIC_API.md)。
+[公开契约 8.1.0](public-openapi.json)和[管理契约 9.2.0](admin-openapi.json)共用 `/api/v1` 前缀。业务字段见[数据字典](DATABASE.md)，官网对接见[公开 API](PUBLIC_API.md)。
 
 | 入口 | 方法与路径组合 | 路径模板 | 展开内容资源后 |
 |---|---:|---:|---:|
@@ -105,7 +105,7 @@ Docker 内网地址为 `http://lab-public-api:8000`，浏览器通过同源网�
 
 单人 JSON 文件只在浏览器中读取简介，忽略照片路径，不直接传到服务端。已有站内图片可在管理入口的 `/assets/` 路径预览，先验证会话。该静态路径和内部鉴权请求不增加 API 操作模板。
 
-- 图片均不接受 `alt`。成员 `portrait` 是路径、已有 URL 或 null。历史照片的私有说明仅含 `id`、`at`、`suffix`。合照和一般图片的 `metadata` 仅含 `mimeType`、`caption` 和 `purpose`，以说明或类型加 ID 显示。PDF 和普通外链保留 `displayName`、`caption` 和 `credit`。
+- 图片均不接受 `alt`。成员 `portrait` 是路径、已有 URL 或 null。历史照片的私有说明仅含 `id`、`at`、`suffix`。合照和一般图片的 `metadata` 含 `mimeType`、`caption`、`purpose` 和可空的 `takenAt`。只有合照可填写拍摄日期，格式为 YYYY-MM-DD。资产名称按说明或类型加 ID 显示。PDF 和普通外链保留 `displayName`、`caption` 和 `credit`。
 - `portraitHistory` 按换下时间从新到旧返回本人的 `{id,at}`。预览或选用缺失、属于他人的照片返回 404 `portrait_missing`。普通 JSON 可保留原照片地址，或传 null 移除照片。新地址由服务器生成，直接指定其他可用图片会返回 422 `portrait_owner`。
 - 选用的照片转为当前照片，换下或移除的本人站内照片进入历史。仅有历史照片的成员仍列在 `people?view=images` 中。历史照片删除和恢复都会更新成员版本。原成员已删除或 ID 被重用时，恢复返回 409 `portrait_owner`。
 

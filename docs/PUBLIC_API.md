@@ -1,6 +1,6 @@
 # 公開前端對接
 
-公开契约 **8.0.0**，见 [OpenAPI](public-openapi.json) 和 [TypeScript 类型](../public_frontend/contracts/public-api.d.ts)。四条路由保持原地址。首页只提供合照，成员名片改用已计算的身份状态和扁平照片。升级时请一起更新 gateway 和两个 API，并刷新旧页面。
+公开契约 **8.1.0**，见 [OpenAPI](public-openapi.json) 和 [TypeScript 类型](../public_frontend/contracts/public-api.d.ts)。四条路由保持原地址。首页只提供合照，成员名片改用已计算的身份状态和扁平照片。升级时请一起更新 gateway 和两个 API，并刷新旧页面。
 
 Docker 内网地址为 `http://lab-public-api:8000`。浏览器使用下表的同源地址，无须 Cookie 或 token。
 
@@ -24,7 +24,7 @@ SQLite11 的公开响应始终返回下表所列的字段。选填文字空白�
 | 类型 | 返回字段 |
 |---|---|
 | Home | `{assets: GroupPhoto[]}`，没有合照时为 `{"assets":[]}` |
-| GroupPhoto | `{id,url,metadata}`。`metadata` 必含 `mimeType`、`caption` 和 `purpose`。无说明时 `caption` 为 `null` |
+| GroupPhoto | `{id,url,metadata}`。`metadata` 必含 `mimeType`、`caption`、`purpose` 和 `takenAt`。无说明时 `caption` 为 `null`。`takenAt` 为拍摄日期 YYYY-MM-DD，未填写时返回 null，首页显示 YYYY.MM.DD |
 | PersonSummary | `{id,name,englishName,title,status,alumniSince,portrait}` |
 | PublicPerson | PersonSummary 的全部字段，加上 `bioMarkdown`、`interests: string[]`、`publicEmail`、`links: {label,url}[]` |
 | PersonDetail | `{person: PublicPerson, publications: PublicPublication[]}` |

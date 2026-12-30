@@ -7,6 +7,7 @@
         "metadata": {
           "mimeType": "image/jpeg",
           "caption": "Example group gathering",
+          "takenAt": "2025-11-12",
           "purpose": "group_photo"
         }
       },
@@ -16,6 +17,7 @@
         "metadata": {
           "mimeType": "image/jpeg",
           "caption": "Another example gathering",
+          "takenAt": null,
           "purpose": "group_photo"
         }
       }

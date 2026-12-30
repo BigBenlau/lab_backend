@@ -117,11 +117,15 @@ function alumniDate(value) {
 const homeLabel = (key, fallback) => data.siteSettings.homeText?.[key] ?? fallback;
 const pageLabel = (key, fallback) => data.siteSettings.pageText?.[key] ?? fallback;
 
+function photoDate(id) {
+  return asset(id)?.takenAt?.replaceAll('-', '.') || 'YYYY.MM.DD';
+}
+
 function photoStack() {
   const ids=data.siteSettings.heroPhotoAssetIds.filter(id=>asset(id));
   if(!ids.length)return '';
   galleryIndex=((galleryIndex%ids.length)+ids.length)%ids.length;
-  return `<div class="photo-stack" aria-label="Lab photo album">${ids.map((id,i)=>{const depth=(i-galleryIndex+ids.length)%ids.length;return `<div class="stack-sheet" ${editor?'':`style="--depth:${depth}"`} ${depth?'aria-hidden="true"':''}><button class="stack-photo" data-photo="${esc(id)}" aria-label="View group photo ${i+1}" ${depth?'tabindex="-1"':''}>${image(id,'group-photo',depth===0)}</button></div>`;}).join('')}${ids.length>1?'<button class="gallery-arrow gallery-prev" data-gallery-step="-1" aria-label="Previous photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button><button class="gallery-arrow gallery-next" data-gallery-step="1" aria-label="Next photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button>':''}</div><div class="gallery-controls"><span class="gallery-count" role="status" aria-live="polite">${galleryIndex+1} / ${ids.length}</span><button class="gallery-expand" data-photo="${esc(ids[galleryIndex])}">${copy('photoLink',homeLabel('photoLink', 'View full photo'))} ↗</button></div>`;
+  return `<div class="photo-stack" aria-label="Lab photo album">${ids.map((id,i)=>{const depth=(i-galleryIndex+ids.length)%ids.length;return `<div class="stack-sheet" ${editor?'':`style="--depth:${depth}"`} ${depth?'aria-hidden="true"':''}><button class="stack-photo" data-photo="${esc(id)}" aria-label="View group photo ${i+1}" ${depth?'tabindex="-1"':''}>${image(id,'group-photo',depth===0)}</button></div>`;}).join('')}${ids.length>1?'<button class="gallery-arrow gallery-prev" data-gallery-step="-1" aria-label="Previous photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button><button class="gallery-arrow gallery-next" data-gallery-step="1" aria-label="Next photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button>':''}</div><div class="gallery-date" role="status">${photoDate(ids[galleryIndex])}</div>`;
 }
 function photo(id=data.siteSettings.heroPhotoAssetIds[0]) {
   if (!asset(id)) return '';
@@ -239,8 +243,8 @@ content.addEventListener('click',e=>{
       const animation=front.animate([{opacity:.2,translate:`${step*20}px 0`},{opacity:1,translate:'0 0'}],{duration:360,easing:'ease-out'});
       animation.id='photo-switch';
     }
-    gallery.querySelector('.gallery-count').textContent=`${galleryIndex+1} / ${sheets.length}`;
-    gallery.querySelector('.gallery-expand').dataset.photo=front.querySelector('.stack-photo').dataset.photo;
+    const id=front.querySelector('.stack-photo').dataset.photo;
+    gallery.querySelector('.gallery-date').textContent=photoDate(id);
     galleryControl.focus({preventScroll:true});return;
   }
   const photoButton=e.target.closest('[data-photo]');if(photoButton){openDialog(`<h2 id="dialog-title">${esc(asset(photoButton.dataset.photo)?.caption||homeLabel('photoTitle', 'Our group'))}</h2>${image(photoButton.dataset.photo)}`);return;}

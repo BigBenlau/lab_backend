@@ -245,7 +245,7 @@ def create_app(admin=False):
                   404: '内容或文件不存在', 405: '此操作不可用', 409: '修改冲突、文件名或账号重复',
                   413: '正文、文件或请求超过限制', 415: '不支持的格式', 422: '字段、关联或文件无效',
                   429: '请求过于频繁或转换忙碌', 503: '存储或服务暂不可用'}
-    app = FastAPI(title='Lab Admin API' if admin else 'Lab Public API', version='9.1.0' if admin else '8.0.0',
+    app = FastAPI(title='Lab Admin API' if admin else 'Lab Public API', version='9.2.0' if admin else '8.1.0',
                   description='SQLite11 管理契约，19 个操作模板，Cookie 账号密码登录。' if admin else 'SQLite11 公开契约，4 个 GET，匿名只读，保存即公开，仅供 Docker 内网。',
                   servers=[{'url': '/', 'description': '管理頁同源 gateway'}] if admin else [{'url': 'http://lab-public-api:8000', 'description': 'Docker lab-content 內網；瀏覽器不可直連'}],
                   responses={code: {'model': AdminError if admin else ApiError, 'description': detail} for code, detail in errors.items()},
